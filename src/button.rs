@@ -1,3 +1,10 @@
+//! Element Plus Button.
+//!
+//! Accessibility: the control exposes `Role::Button`, its accessible name, and
+//! a loading description. This GPUI version has no accesskit disabled state,
+//! so disabled and loading buttons are removed from the focus/tab order
+//! instead; the host still needs to explain an unavailable action in context.
+
 mod style;
 
 use gpui::{

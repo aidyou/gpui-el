@@ -4,6 +4,9 @@
 //! `common/var.scss`. The knob slides with the theme ease curve instead of
 //! CSS `transition: all 300 ms`, and the checked state is exposed through the
 //! accessibility toggle attribute because GPUI has no native checkbox input.
+//!
+//! Disabled switches are removed from the focus/tab order; this GPUI version
+//! has no accesskit disabled state to announce alongside the toggle.
 
 use gpui::{
     AnyElement, App, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Toggled, Window, div,

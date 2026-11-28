@@ -20,6 +20,11 @@
 //! tracking the pointer after it leaves the slider through a window-level move
 //! listener, which gpui-fast needs because it only reports an element exit at
 //! the window edge.
+//!
+//! Accessibility: each handle exposes `Role::Slider` with its numeric value,
+//! minimum, maximum, orientation, and an optional accessible name. This GPUI
+//! version has no accesskit disabled state, so disabled sliders leave the
+//! focus/tab order.
 
 use std::{cell::Cell as BoundsCell, rc::Rc, sync::Arc};
 
@@ -147,6 +152,7 @@ pub struct Slider {
     inactive_color: Option<Hsla>,
     format_tooltip: Option<TooltipFormatter>,
     marks: Vec<SliderMark>,
+    accessibility_label: Option<SharedString>,
     oninput: Option<InputHandler>,
     onchange: Option<ChangeHandler>,
 }
@@ -180,6 +186,7 @@ impl Default for Slider {
             inactive_color: None,
             format_tooltip: None,
             marks: Vec::new(),
+            accessibility_label: None,
             oninput: None,
             onchange: None,
         }
@@ -332,6 +339,13 @@ impl Slider {
                 .partial_cmp(&b.point)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        self
+    }
+
+    /// Sets the accessible name read by assistive technology; the value is
+    /// already exposed as the slider's numeric value.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -529,6 +543,7 @@ impl RenderOnce for Slider {
             inactive_color,
             format_tooltip,
             marks,
+            accessibility_label,
             oninput,
             onchange,
             ..
@@ -737,6 +752,18 @@ impl RenderOnce for Slider {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .role(gpui::Role::Slider)
+                        .when_some(accessibility_label.clone(), |el, label| {
+                            el.aria_label(label)
+                        })
+                        .aria_numeric_value(f64::from(value))
+                        .aria_min_numeric_value(f64::from(min))
+                        .aria_max_numeric_value(f64::from(max))
+                        .aria_orientation(if vertical {
+                            gpui::Orientation::Vertical
+                        } else {
+                            gpui::Orientation::Horizontal
+                        })
                         .track_focus({
                             let focus = &state.read(cx).focus;
                             match handle {
@@ -744,7 +771,7 @@ impl RenderOnce for Slider {
                                 Handle::High => &focus[1],
                             }
                         })
-                        .tab_stop(true)
+                        .tab_stop(!disabled)
                         .when(!disabled, |el| el.cursor(CursorStyle::OpenHand))
                         .on_mouse_down(MouseButton::Left, {
                             let state = state.clone();

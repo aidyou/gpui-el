@@ -2002,6 +2002,12 @@ const SLIDER: &[Row] = &[
         "The labeled breakpoints; points outside [min, max] are dropped and the rest are sorted.",
         "带标签的断点；超出 [min, max] 的点被丢弃，其余排序。",
     ),
+    (
+        "accessibility_label",
+        "SharedString",
+        "The accessible name for assistive technology; each handle also exposes its numeric value, minimum, maximum, and orientation.",
+        "读屏使用的无障碍名称；每个手柄同时暴露数值、最小/最大值与方向。",
+    ),
 ];
 const SLIDER_EVENTS: &[Row] = &[
     (
@@ -2638,17 +2644,29 @@ const DRAWER: &[Row] = &[
         "配置遮罩与用户关闭路径。",
     ),
     (
-        "before_close, accessibility_label",
-        "Fn -> bool / SharedString",
-        "Gate close requests synchronously and name the drawer.",
-        "同步拦截关闭请求并为抽屉命名。",
+        "before_close, before_close_async",
+        "Fn -> bool / Fn -> Future<bool>",
+        "Gate close requests synchronously, or confirm them later; a stale confirmation is discarded.",
+        "同步拦截关闭请求，或稍后异步确认；过期的确认会被丢弃。",
+    ),
+    (
+        "onopen, onclosing, onclosed, onclose",
+        "&mut Window, &mut App",
+        "Opening starts / closing starts / closing settles / a user close request is approved.",
+        "开始打开／开始关闭／关闭完成／用户关闭请求获准。",
+    ),
+    (
+        "initial_focus, accessibility_label",
+        "FocusHandle / SharedString",
+        "Choose the first focused control and name the dialog.",
+        "指定初始焦点控件并为抽屉命名。",
     ),
 ];
 const DRAWER_EVENTS: &[Row] = &[(
-    "onopen, onclose",
+    "onopen, onclose, onopened, onclosing, onclosed",
     "&mut Window, &mut App",
-    "The controlled open state changes or a user close request is accepted.",
-    "受控打开状态变化，或用户关闭请求被接受。",
+    "Lifecycle: open starts, a user close request is accepted, opening settles, controlled closing starts, closing settles and focus returns.",
+    "生命周期：开始打开、用户关闭请求获准、打开完成、受控关闭开始、关闭完成并恢复焦点。",
 )];
 const MESSAGE: &[Row] = &[
     (
@@ -3097,8 +3115,8 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         .when(page == Page::Capsule, |el| el.child(if zh { "这是独立组件，不是 RadioGroup 的圆形单选样式：它保留 ChatSpeed 执行频率控件的连通胶囊几何，但颜色使用本库 Element Plus 主题。选项使用原生 Tab 顺序与 Enter/Space 激活，不提供方向键组导航。" } else { "This is an independent component rather than RadioGroup's circular radio style: it keeps the connected capsule geometry of ChatSpeed's execution-frequency control while resolving colors through this crate's Element Plus theme. Options use native Tab order and Enter/Space activation; arrow-key group navigation is not provided." }))
         .when(page == Page::InputNumber, |el| el.child(if zh { "原生差异：formatter 接收 f64，parser 返回待解析文本；name、inputmode、tabindex 与命令式 focus/blur 暂未映射；validate-event 属于后续 Form。反向 min/max 收敛到 min，精度最多使用 f64 的 15 位有效小数。" } else { "Native differences: formatter receives an f64 and parser returns text to parse; name, inputmode, tabindex, and imperative focus/blur are not mapped yet; validate-event belongs to the future Form component. An inverted min/max range collapses to min, and precision uses at most f64's 15 useful decimal places." }))
         .when(page == Page::Alert, |el| el.child(if zh { "原生差异：内容使用 GPUI 元素而非 HTML；关闭按钮使用桌面按钮命中区域，未移植 Vue transition 类与 CSS class。" } else { "Native differences: content uses GPUI elements instead of HTML; the close control uses a desktop button hit area, and Vue transition classes/CSS classes are not mapped." }))
-        .when(page == Page::Dialog, |el| el.child(if zh { "原生差异：需挂载到窗口根级；提供基础拖动、焦点进入/恢复与淡入淡出，但未移植完整焦点陷阱、open/close delay、自定义 transition 配置、DOM Teleport 与 z-index。" } else { "Native differences: mount at the window root; basic dragging, focus entry/restoration, and fades are provided, while full focus trapping, open/close delays, custom transition configuration, DOM Teleport, and z-index are not mapped." }))
-        .when(page == Page::Drawer, |el| el.child(if zh { "原生差异：需挂载到窗口根级；支持四向、像素/百分比尺寸、焦点进入/恢复与内部滚动，但未移植可调整大小、open/close delay、DOM Teleport 与 z-index。" } else { "Native differences: mount at the window root; four directions, pixel/percentage sizing, focus entry/restoration, and internal scrolling are supported, while resizing, open/close delays, DOM Teleport, and z-index are not mapped." }))
+        .when(page == Page::Dialog, |el| el.child(if zh { "原生差异：需挂载到窗口根级；提供拖动、模态内 Tab 循环与焦点恢复、受控关闭生命周期、异步关闭确认与自绘动画，未移植 open/close delay、自定义 transition 配置、DOM Teleport 与 z-index；浮层归属按窗口层级管理。" } else { "Native differences: mount at the window root; dragging, modal Tab looping and focus restoration, a controlled close lifecycle, async close confirmation, and native animation are provided, while open/close delays, custom transition configuration, DOM Teleport, and z-index are not mapped; popup layers are ordered per window instead." }))
+        .when(page == Page::Drawer, |el| el.child(if zh { "原生差异：需挂载到窗口根级；支持四向、像素/百分比尺寸、焦点进入、Tab 焦点循环与恢复、受控关闭生命周期和内部滚动；未移植可调整大小、open/close delay、DOM Teleport 与 z-index，但浮层归属按窗口层级管理。" } else { "Native differences: mount at the window root; four directions, pixel/percentage sizing, focus entry, Tab focus looping/restoration, controlled close lifecycle, and internal scrolling are supported. Resizing, open/close delays, DOM Teleport, and z-index are not mapped; popup layers are ordered per window instead." }))
         .when(page == Page::Message, |el| el.child(if zh { "原生差异：使用 MessageState 句柄而非全局 Vue 服务；支持计时、分组、位置与关闭，未移植 HTML 字符串、自定义 class、appendTo 与全局 z-index。" } else { "Native differences: a MessageState handle replaces the global Vue service; timers, grouping, placement, and closing are supported, while HTML strings, custom classes, appendTo, and global z-index are not mapped." }))
         .when(page == Page::Notification, |el| el.child(if zh { "原生差异：使用 NotificationState 句柄而非全局 Vue 服务；支持计时、悬停暂停、进度与角落定位，未移植 HTML 字符串、自定义 class、appendTo 与全局 z-index。" } else { "Native differences: a NotificationState handle replaces the global Vue service; timers, hover pause, progress, and corner placement are supported, while HTML strings, custom classes, appendTo, and global z-index are not mapped." }))
         .when(page == Page::Tooltip, |el| el.child(if zh { "原生差异：使用 GPUI 锚点定位与路径箭头，不依赖 DOM Teleport；支持十二向、回退、延迟与四种触发，但未移植 HTML 字符串、popper.js 选项、虚拟触发器、singleton、自定义 class/style 与全局 z-index；进入淡入，关闭即时移除。" } else { "Native differences: positioning and arrows use GPUI anchors and paths instead of DOM Teleport; twelve placements, fallbacks, delays, and four triggers are supported, while HTML strings, popper.js options, virtual triggering, singleton mode, custom classes/styles, and global z-index are not mapped. Entry fades in; closing removes the popup immediately." }))

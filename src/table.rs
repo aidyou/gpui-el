@@ -14,6 +14,11 @@
 //! resolved font family, because a weight only reaches the screen when that
 //! family has a bold face. Row checkbox selection, filtering, fixed columns,
 //! tree data, lazy loading, and summary rows are not reproduced.
+//!
+//! Accessibility: the surface exposes `Role::Table` with row/column counts,
+//! each row `Role::Row` with its index, headers `Role::ColumnHeader` named by
+//! the column label, and body cells `Role::Cell` with row and column indices.
+//! Cell values come from their content; there is no separate cell-value API.
 
 use std::{
     any::Any,
@@ -1328,12 +1333,14 @@ fn sort_control<T: 'static>(
 }
 
 fn header_cell<T: 'static>(
+    table: &ElementId,
+    column_index: usize,
     column: &Column<T>,
     border: bool,
     size: TableSize,
     theme: &Theme,
     sorting: Option<&SortHeader<T>>,
-) -> Div {
+) -> impl IntoElement {
     let line = rgb(theme.border_lighter());
     let align = column.header_align.unwrap_or(column.align);
     // Theme Chalk uses weight 600 in `--el-text-color-secondary`; native font
@@ -1379,9 +1386,16 @@ fn header_cell<T: 'static>(
         (None, None) => aligned(align, inner.child(column.label.clone())).into_any_element(),
     };
     div()
+        .id(ElementId::NamedChild(
+            Arc::new(table.clone()),
+            format!("header-{column_index}").into(),
+        ))
         .flex()
         .items_center()
         .min_w_0()
+        .role(gpui::Role::ColumnHeader)
+        .aria_label(column.label.clone())
+        .aria_column_index(column_index)
         .when_some(column.width, |el, width| el.w(px(width)).flex_none())
         .when_some(column.min_width, |el, min| el.flex_1().min_w(px(min)))
         .when(column.width.is_none() && column.min_width.is_none(), |el| {
@@ -1401,13 +1415,14 @@ struct CellStyle<'a> {
 }
 
 fn body_cell<T: 'static>(
+    id: ElementId,
     column: &Column<T>,
     row: &T,
     index: usize,
     column_index: usize,
     style: &CellStyle<'_>,
     cells: &Cells,
-) -> Div {
+) -> impl IntoElement {
     let CellStyle {
         border,
         size,
@@ -1478,9 +1493,13 @@ fn body_cell<T: 'static>(
         (None, None) => inner,
     };
     div()
+        .id(id)
         .flex()
         .items_center()
         .min_w_0()
+        .role(gpui::Role::Cell)
+        .aria_row_index(index)
+        .aria_column_index(column_index)
         .when_some(column.width, |el, width| el.w(px(width)).flex_none())
         .when_some(column.min_width, |el, min| el.flex_1().min_w(px(min)))
         .when(column.width.is_none() && column.min_width.is_none(), |el| {
@@ -1613,15 +1632,27 @@ impl<T: 'static> RenderOnce for Table<T> {
         };
         let header = show_header.then(|| {
             div()
+                .id(ElementId::NamedChild(
+                    Arc::new(key.clone()),
+                    "header-row".into(),
+                ))
                 .flex()
                 .flex_none()
+                .role(gpui::Role::Row)
+                .aria_row_index(0)
                 .border_b_1()
                 .border_color(border)
-                .children(
-                    columns
-                        .iter()
-                        .map(|c| header_cell(c, bordered, size, &theme, sorting.as_ref())),
-                )
+                .children(columns.iter().enumerate().map(|(column_index, c)| {
+                    header_cell(
+                        &key,
+                        column_index,
+                        c,
+                        bordered,
+                        size,
+                        &theme,
+                        sorting.as_ref(),
+                    )
+                }))
         });
         let count = rows.len();
         let data = rows.clone();
@@ -1633,15 +1664,18 @@ impl<T: 'static> RenderOnce for Table<T> {
             let row = data.get(index)?;
             let status = row_background.as_ref().and_then(|paint| paint(row, index));
             let is_striped = striped && index % 2 == 1;
+            let row_id = match &key_for_row {
+                Some(key) => ElementId::NamedChild(Arc::new(key(row)), "record".into()),
+                None => ElementId::NamedChild(row_scope.clone(), format!("row-{index}").into()),
+            };
             // GPUI applies hover styles through hitboxes, which need an id.
             let row_base = div()
-                .id(match &key_for_row {
-                    Some(key) => ElementId::NamedChild(Arc::new(key(row)), "record".into()),
-                    None => ElementId::NamedChild(row_scope.clone(), format!("row-{index}").into()),
-                })
+                .id(row_id.clone())
                 .flex()
                 .w_full()
                 .flex_none()
+                .role(gpui::Role::Row)
+                .aria_row_index(index + usize::from(show_header))
                 .border_b_1()
                 .border_color(border)
                 .when_some(status, |el, color| el.bg(color))
@@ -1661,7 +1695,11 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .iter()
                         .enumerate()
                         .map(|(column_index, column)| {
-                            body_cell(column, row, index, column_index, &style, &cells)
+                            let cell_id = ElementId::NamedChild(
+                                Arc::new(row_id.clone()),
+                                format!("cell-{column_index}").into(),
+                            );
+                            body_cell(cell_id, column, row, index, column_index, &style, &cells)
                         }),
                 );
             let row_el: AnyElement = match &onrowclick {
@@ -1749,6 +1787,9 @@ impl<T: 'static> RenderOnce for Table<T> {
             .w_full()
             .flex()
             .flex_col()
+            .role(gpui::Role::Table)
+            .aria_row_count(count + usize::from(show_header))
+            .aria_column_count(columns.len())
             .text_size(px(size.font_size()))
             .text_color(rgb(theme.regular_text()))
             // Headers ask for the bold face, which only exists when the family

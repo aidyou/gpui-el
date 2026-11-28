@@ -4,6 +4,10 @@
 //! The selection dot is a small filled circle instead of upstream's scaled
 //! pseudo element, and the checked state is exposed through the accessibility
 //! toggle attribute because GPUI has no native radio input.
+//!
+//! Accessibility: each option exposes `Role::RadioButton` with `Toggled` and
+//! its accessible name. This GPUI version has no accesskit disabled state, so
+//! disabled options leave the focus/tab order.
 
 use std::rc::Rc;
 

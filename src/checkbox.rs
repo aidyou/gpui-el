@@ -5,6 +5,10 @@
 //! Element Plus `Check` outline instead of upstream's rotated border trick,
 //! and the indeterminate dash is a rounded bar rather than a scaled pseudo
 //! element.
+//!
+//! Accessibility: the box exposes `Role::CheckBox` with `Toggled` (including
+//! `Mixed` for indeterminate) and its accessible name. This GPUI version has
+//! no accesskit disabled state, so disabled boxes leave the focus/tab order.
 
 use std::rc::Rc;
 

@@ -682,6 +682,8 @@ impl RenderOnce for FormItem {
         let inline_message = inline_message.unwrap_or(config.inline_message);
         let inline_error = error.clone().filter(|_| show_message && inline_message);
         let status_icon = status_icon.unwrap_or(config.status_icon);
+        let label_text = label.clone();
+        let error_text = error.clone();
         let theme = Theme::current(cx);
         let mut label_row = div().flex().items_center().gap(px(4.));
         if required && !config.hide_required_asterisk && config.required_mark_left {
@@ -735,7 +737,15 @@ impl RenderOnce for FormItem {
                     .child(el_icon("circle-check").size(12.)),
             );
         }
-        let mut item = div().id(id).w_full();
+        let mut item = div()
+            .id(id)
+            .w_full()
+            // The field group carries the label and the current validation
+            // message, so assistive technology can associate both with the
+            // control it contains.
+            .role(gpui::Role::Group)
+            .when_some(label_text, |el, label| el.aria_label(label))
+            .when_some(error_text, |el, error| el.aria_description(error));
         if let Some(error) = inline_error {
             item = item
                 .flex()
