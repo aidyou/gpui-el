@@ -15,7 +15,7 @@ use gpui::{
     anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{CascaderOption, InputSize, Locale, Theme, el_icon, el_input};
+use crate::{CascaderOption, InputSize, Locale, Theme, el_icon, el_input, layers};
 
 /// Controlled TreeSelect value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -63,6 +63,7 @@ struct TreeSelectState {
     props: TreeSelectProps,
     handlers: TreeSelectHandlers,
     last_value: TreeSelectValue,
+    layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
 impl Default for TreeSelectState {
@@ -84,6 +85,7 @@ impl Default for TreeSelectState {
             },
             handlers: TreeSelectHandlers::default(),
             last_value: TreeSelectValue::default(),
+            layer: Default::default(),
         }
     }
 }
@@ -564,6 +566,7 @@ impl RenderOnce for TreeSelect {
         });
         state.update(cx, |state, _| state.sync_value(value.clone()));
         let open = state.read(cx).open && !disabled;
+        let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
         let query = state.read(cx).query.clone();
         let display = if !query.is_empty() {
             query.clone()
@@ -665,13 +668,10 @@ impl RenderOnce for TreeSelect {
                         .read(cx)
                         .popup_bounds
                         .is_some_and(|bounds| bounds.contains(&event.position))
-                        || state.read(cx).bounds.is_some_and(|target| {
-                            gpui::Bounds::new(
-                                point(target.left(), target.bottom() + px(4.)),
-                                gpui::size(px(280.), px(300.)),
-                            )
-                            .contains(&event.position)
-                        });
+                        || state
+                            .read(cx)
+                            .bounds
+                            .is_some_and(|target| target.contains(&event.position));
                     if !inside_popup {
                         state.update(cx, |state, cx| state.set_open(false, window, cx));
                         window.refresh();
@@ -680,13 +680,13 @@ impl RenderOnce for TreeSelect {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let below = viewport.height - target.bottom() >= px(304.) || target.top() < px(304.);
+            let max_h = px(300.).min((viewport.height - px(8.)).max(px(96.)));
             let rows = state.read(cx).rows();
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "tree-select-panel".into())
                 .w(px(280.))
-                .max_h(px(300.))
+                .max_h(max_h)
                 .py(px(6.))
                 .rounded(px(4.))
                 .border_1()
@@ -785,19 +785,12 @@ impl RenderOnce for TreeSelect {
             root = root.child(
                 deferred(
                     anchored()
-                        .attach(
-                            target,
-                            if below {
-                                gpui::Anchor::BottomLeft
-                            } else {
-                                gpui::Anchor::TopLeft
-                            },
-                        )
-                        .offset(point(px(0.), if below { px(4.) } else { px(-4.) }))
+                        .attach(target, gpui::Anchor::BottomLeft)
+                        .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
                         .child(panel),
                 )
-                .with_priority(crate::theme::popup_priority(0)),
+                .with_priority(popup_layer),
             );
         } else {
             state.update(cx, |state, _| state.popup_bounds = None);

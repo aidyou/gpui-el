@@ -15,7 +15,7 @@ use gpui::{
     anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{InputSize, Locale, Theme, el_icon, el_input};
+use crate::{InputSize, Locale, Theme, el_icon, el_input, layers};
 
 /// One autocomplete suggestion.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,6 +88,7 @@ struct AutoCompleteState {
     option_bounds: BTreeMap<SharedString, Bounds<Pixels>>,
     props: AutoCompleteProps,
     handlers: AutoCompleteHandlers,
+    layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
 impl AutoCompleteState {
@@ -599,6 +600,7 @@ impl RenderOnce for AutoComplete {
                 .retain(|value, _| options.iter().any(|option| option.value == *value));
         });
         let open = state.read(cx).open && !disabled && (loading || !filtered.is_empty());
+        let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
         let locale = Locale::current(cx);
         let theme = Theme::current(cx);
         let mut suffix_items = Vec::new();
@@ -744,7 +746,7 @@ impl RenderOnce for AutoComplete {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let below = viewport.height - target.bottom() >= px(284.) || target.top() < px(284.);
+            let max_h = px(280.).min((viewport.height - px(8.)).max(px(64.)));
             let mut popup = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "popup".into()))
                 .debug_selector(|| "autocomplete-popup".into())
@@ -752,7 +754,7 @@ impl RenderOnce for AutoComplete {
                 .flex_col()
                 .py(px(10.))
                 .w(target.size.width)
-                .max_h(px(280.))
+                .max_h(max_h)
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
@@ -880,19 +882,12 @@ impl RenderOnce for AutoComplete {
             root = root.child(
                 deferred(
                     anchored()
-                        .attach(
-                            target,
-                            if below {
-                                gpui::Anchor::BottomLeft
-                            } else {
-                                gpui::Anchor::TopLeft
-                            },
-                        )
-                        .offset(point(px(0.), if below { px(4.) } else { px(-4.) }))
+                        .attach(target, gpui::Anchor::BottomLeft)
+                        .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
                         .child(popup),
                 )
-                .with_priority(crate::theme::popup_priority(0)),
+                .with_priority(popup_layer),
             );
         } else {
             state.update(cx, |state, _| state.popup_bounds = None);

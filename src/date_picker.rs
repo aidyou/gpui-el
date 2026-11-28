@@ -18,7 +18,7 @@ use gpui::{
     Stateful, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Icon, InputSize, Locale, Theme, el_button, el_icon, el_input};
+use crate::{Icon, InputSize, Locale, Theme, el_button, el_icon, el_input, layers};
 
 type ChangeHandler = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
 type RangeChangeHandler =
@@ -249,6 +249,7 @@ struct DatePickerState {
     props: DatePickerProps,
     handlers: DatePickerHandlers,
     last_value: BoundValue,
+    layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
 impl Default for DatePickerState {
@@ -270,6 +271,7 @@ impl Default for DatePickerState {
             props: DatePickerProps::default(),
             handlers: DatePickerHandlers::default(),
             last_value: BoundValue::Single(None),
+            layer: Default::default(),
         }
     }
 }
@@ -1175,6 +1177,7 @@ impl RenderOnce for DatePicker {
         state.update(cx, |state, _| state.sync_value(props.bound_value()));
         let locale = Locale::current(cx);
         let open = state.read(cx).open && !disabled && !readonly;
+        let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
         let display = state
             .read(cx)
             .draft
@@ -1291,10 +1294,15 @@ impl RenderOnce for DatePicker {
                 }
             });
         if open && let Some(target) = state.read(cx).bounds {
+            let viewport = window.viewport_size();
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "date-picker-panel".into())
                 .flex()
+                .max_h((viewport.height - px(8.)).max(px(120.)))
+                .overflow_x_scroll()
+                .overflow_y_scroll()
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
@@ -1387,7 +1395,7 @@ impl RenderOnce for DatePicker {
                         .snap_to_window_with_margin(px(4.))
                         .child(panel),
                 )
-                .with_priority(crate::theme::popup_priority(0)),
+                .with_priority(popup_layer),
             );
         } else {
             state.update(cx, |state, _| state.popup_bounds = None);

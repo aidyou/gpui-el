@@ -19,7 +19,7 @@ use gpui::{
     anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{InputSize, Locale, Theme, el_icon, el_input};
+use crate::{InputSize, Locale, Theme, el_icon, el_input, layers};
 
 /// One Select option.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -150,6 +150,7 @@ struct SelectState {
     props: SelectProps,
     handlers: SelectHandlers,
     last_value: SelectValue,
+    layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
 impl SelectState {
@@ -897,6 +898,7 @@ impl RenderOnce for Select {
                 .retain(|value, _| options.iter().any(|option| option.value == *value));
         });
         let open = state.read(cx).open && !disabled;
+        let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
         let focused = state.read(cx).focused;
         let hovered = state.read(cx).hovered;
         let labels = selected_labels(&value, &options);
@@ -1084,13 +1086,10 @@ impl RenderOnce for Select {
                         .read(cx)
                         .popup_bounds
                         .is_some_and(|bounds| bounds.contains(&event.position))
-                        || state.read(cx).bounds.is_some_and(|target| {
-                            gpui::Bounds::new(
-                                point(target.left(), target.bottom() + px(4.)),
-                                gpui::size(target.size.width, px(274.)),
-                            )
-                            .contains(&event.position)
-                        });
+                        || state
+                            .read(cx)
+                            .bounds
+                            .is_some_and(|target| target.contains(&event.position));
                     if !inside_popup {
                         state.update(cx, |state, cx| state.set_open(false, window, cx));
                         window.refresh();
@@ -1100,7 +1099,7 @@ impl RenderOnce for Select {
 
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let below = viewport.height - target.bottom() >= px(278.) || target.top() < px(278.);
+            let max_h = px(274.).min((viewport.height - px(8.)).max(px(64.)));
             let popup_id = ElementId::NamedChild(Arc::new(id.clone()), "popup".into());
             let mut popup = div()
                 .id(popup_id)
@@ -1109,7 +1108,7 @@ impl RenderOnce for Select {
                 .flex_col()
                 .py(px(6.))
                 .w(target.size.width)
-                .max_h(px(274.))
+                .max_h(max_h)
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
@@ -1342,19 +1341,12 @@ impl RenderOnce for Select {
             root = root.child(
                 deferred(
                     anchored()
-                        .attach(
-                            target,
-                            if below {
-                                gpui::Anchor::BottomLeft
-                            } else {
-                                gpui::Anchor::TopLeft
-                            },
-                        )
-                        .offset(point(px(0.), if below { px(4.) } else { px(-4.) }))
+                        .attach(target, gpui::Anchor::BottomLeft)
+                        .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
                         .child(popup),
                 )
-                .with_priority(crate::theme::popup_priority(0)),
+                .with_priority(popup_layer),
             );
         } else {
             state.update(cx, |state, _| state.popup_bounds = None);

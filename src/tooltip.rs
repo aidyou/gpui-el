@@ -14,9 +14,8 @@ use gpui::{
 };
 
 use crate::{
-    Theme, TransitionEffect, el_transition,
+    Theme, TransitionEffect, el_transition, layers,
     popup::{arrow, resolve_placement},
-    theme::popup_priority,
 };
 
 pub use crate::popup::PopupPlacement;
@@ -228,6 +227,8 @@ struct TooltipState {
     show_task: Option<gpui::Task<()>>,
     hide_task: Option<gpui::Task<()>>,
     auto_task: Option<gpui::Task<()>>,
+    /// The modal layer this popup belongs to, captured when it opened.
+    layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
 fn apply_open(
@@ -346,6 +347,7 @@ impl RenderOnce for Tooltip {
             );
         }
         let open = state.read(cx).open && !self.disabled;
+        let priority = layers::sync(window, cx, open, &state, |state| &state.layer);
         let theme = Theme::current(cx);
         let onhide = self.onhide.clone();
         let measure = state.clone();
@@ -516,7 +518,7 @@ impl RenderOnce for Tooltip {
         if open && let Some(target) = state.read(cx).target_bounds {
             let viewport = window.viewport_size();
             let popup_size = state.read(cx).popup_size;
-            let (placement, origin) = resolve_placement(
+            let resolved = resolve_placement(
                 self.placement,
                 &self.fallback_placements,
                 target,
@@ -524,6 +526,11 @@ impl RenderOnce for Tooltip {
                 viewport,
                 self.offset,
             );
+            let placement = resolved.placement;
+            // The first frame has no measured popup yet. Keep it invisible
+            // until the real size is known, so it never flashes in the wrong
+            // direction before flipping.
+            let unmeasured = popup_size.is_none();
             let dark = self.effect == TooltipEffect::Dark;
             let background = if dark {
                 theme.primary_text()
@@ -563,6 +570,7 @@ impl RenderOnce for Tooltip {
                     el.w(px(self.width.unwrap_or(0.)))
                 })
                 .when(self.shadow, |el| el.shadow(theme.overlay_shadow()))
+                .when(unmeasured, |el| el.opacity(0.))
                 .occlude()
                 .on_key_down({
                     let state = state.clone();
@@ -599,8 +607,8 @@ impl RenderOnce for Tooltip {
                     }
                 })
                 .child(self.content);
-            if self.show_arrow {
-                popup = popup.child(arrow(placement, measured_size, background));
+            if self.show_arrow && !unmeasured {
+                popup = popup.child(arrow(placement, measured_size, background, resolved.anchor));
             }
             let measure = state.clone();
             popup = popup.child(
@@ -627,7 +635,7 @@ impl RenderOnce for Tooltip {
             root = root.child(
                 deferred(
                     anchored()
-                        .position(origin)
+                        .position(resolved.origin)
                         .anchor(Anchor::TopLeft)
                         .snap_to_window_with_margin(px(4.))
                         .child(
@@ -642,7 +650,7 @@ impl RenderOnce for Tooltip {
                             .child(popup),
                         ),
                 )
-                .with_priority(popup_priority(10)),
+                .with_priority(priority),
             );
         } else {
             state.update(cx, |state, _| {

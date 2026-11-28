@@ -3,6 +3,11 @@
 //! Follows `message.md`, `components/message/src`, and Theme Chalk
 //! `message.scss`: transient semantic feedback, placement/offset, plain mode,
 //! optional close, grouping, and a 3000 ms default auto-close timer.
+//!
+//! Accessibility: each message exposes `Role::Status` with its text as the
+//! accessible name. A timed message disappears without user action, so use a
+//! zero duration (or persistent feedback) for information that must be read in
+//! full.
 
 use std::{collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
 
@@ -11,7 +16,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use crate::{FeedbackType, Locale, Theme, el_button, el_icon, theme::popup_priority};
+use crate::{FeedbackType, Locale, Theme, el_button, el_icon, layers};
 
 /// Message placement relative to the window.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -314,6 +319,7 @@ impl RenderOnce for MessageStack {
                     .bg(rgb(background))
                     .text_color(rgb(color))
                     .when(options.plain, |el| el.shadow(theme.overlay_shadow()))
+                    .role(gpui::Role::Status)
                     .aria_label(options.message.clone())
                     .child(el_icon(options.kind.icon()).size(16.))
                     .child(
@@ -360,7 +366,7 @@ impl RenderOnce for MessageStack {
             root = root.child(stack);
         }
         deferred(root)
-            .with_priority(popup_priority(30))
+            .with_priority(layers::message_priority(0))
             .into_any_element()
     }
 }

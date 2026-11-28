@@ -113,8 +113,41 @@ impl PopupPlacement {
     }
 }
 
-/// Resolves the requested placement, then caller-provided fallbacks, and finally
-/// clamps the requested placement to the window.
+/// A resolved placement: where the popup goes and where its arrow points.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResolvedPopup {
+    pub placement: PopupPlacement,
+    pub origin: Point<Pixels>,
+    /// The target's center on the popup's cross axis, in popup-local pixels.
+    /// Clamped by [`arrow`] so the tip stays on the popup.
+    pub anchor: Pixels,
+}
+
+impl PopupPlacement {
+    /// Whether the popup sits above/below the target rather than beside it.
+    fn is_vertical(self) -> bool {
+        !matches!(
+            self,
+            Self::Left
+                | Self::LeftStart
+                | Self::LeftEnd
+                | Self::Right
+                | Self::RightStart
+                | Self::RightEnd
+        )
+    }
+
+    fn anchor_for(self, target: Bounds<Pixels>, origin: Point<Pixels>) -> Pixels {
+        if self.is_vertical() {
+            target.center().x - origin.x
+        } else {
+            target.center().y - origin.y
+        }
+    }
+}
+
+/// Resolves the requested placement, then caller-provided fallbacks, and
+/// finally clamps the requested placement to the window.
 pub(crate) fn resolve_placement(
     requested: PopupPlacement,
     fallbacks: &[PopupPlacement],
@@ -122,7 +155,7 @@ pub(crate) fn resolve_placement(
     popup_size: Option<Size<Pixels>>,
     viewport: Size<Pixels>,
     distance: f32,
-) -> (PopupPlacement, Point<Pixels>) {
+) -> ResolvedPopup {
     let popup_size = popup_size.unwrap_or_else(|| size(px(150.), px(40.)));
     for placement in std::iter::once(requested)
         .chain(fallbacks.iter().copied())
@@ -136,27 +169,78 @@ pub(crate) fn resolve_placement(
     {
         let origin = placement.origin(target, popup_size, distance);
         if placement.fits(origin, popup_size, viewport) {
-            return (placement, origin);
+            return ResolvedPopup {
+                placement,
+                origin,
+                anchor: placement.anchor_for(target, origin),
+            };
         }
     }
-    let origin = requested.origin(target, popup_size, distance);
-    (
-        requested,
-        point(
-            origin.x.clamp(
-                px(4.),
-                (viewport.width - popup_size.width - px(4.)).max(px(4.)),
-            ),
-            origin.y.clamp(
-                px(4.),
-                (viewport.height - popup_size.height - px(4.)).max(px(4.)),
-            ),
+    // Nothing fits completely. Keep the requested *axis* where possible and
+    // pick the side with the most space instead of covering the target on the
+    // requested side. The panel itself caps its size and scrolls internally.
+    let margin = px(4.);
+    let mut best = requested;
+    let mut best_origin = requested.origin(target, popup_size, distance);
+    let mut best_overflow = f32::INFINITY;
+    for placement in ALL_PLACEMENTS {
+        if placement.is_vertical() != requested.is_vertical() {
+            continue;
+        }
+        let origin = placement.origin(target, popup_size, distance);
+        let overflow = (margin - origin.x).max(px(0.))
+            + (origin.x + popup_size.width - (viewport.width - margin)).max(px(0.))
+            + (margin - origin.y).max(px(0.))
+            + (origin.y + popup_size.height - (viewport.height - margin)).max(px(0.));
+        let overflow = f32::from(overflow);
+        if overflow < best_overflow {
+            best_overflow = overflow;
+            best = placement;
+            best_origin = origin;
+        }
+    }
+    let origin = point(
+        best_origin.x.clamp(
+            margin,
+            (viewport.width - popup_size.width - margin).max(margin),
         ),
-    )
+        best_origin.y.clamp(
+            margin,
+            (viewport.height - popup_size.height - margin).max(margin),
+        ),
+    );
+    ResolvedPopup {
+        placement: best,
+        anchor: best.anchor_for(target, origin),
+        origin,
+    }
 }
 
-/// Draws the ten-pixel popper arrow as a filled native path.
-pub(crate) fn arrow(placement: PopupPlacement, popup_size: Size<Pixels>, color: u32) -> AnyElement {
+const ALL_PLACEMENTS: [PopupPlacement; 12] = [
+    PopupPlacement::Top,
+    PopupPlacement::TopStart,
+    PopupPlacement::TopEnd,
+    PopupPlacement::Bottom,
+    PopupPlacement::BottomStart,
+    PopupPlacement::BottomEnd,
+    PopupPlacement::Left,
+    PopupPlacement::LeftStart,
+    PopupPlacement::LeftEnd,
+    PopupPlacement::Right,
+    PopupPlacement::RightStart,
+    PopupPlacement::RightEnd,
+];
+
+/// Draws the ten-pixel popper arrow as a filled native path. `anchor` is the
+/// target center on the popup's cross axis, in popup-local pixels; the arrow
+/// slides along the edge to keep pointing at the target when the popup is
+/// clamped or shifted away from it.
+pub(crate) fn arrow(
+    placement: PopupPlacement,
+    popup_size: Size<Pixels>,
+    color: u32,
+    anchor: Pixels,
+) -> AnyElement {
     let mut element = div().absolute().w(px(10.)).h(px(10.)).child(
         canvas(
             move |_, _, _| placement,
@@ -210,17 +294,15 @@ pub(crate) fn arrow(placement: PopupPlacement, popup_size: Size<Pixels>, color: 
             element.left(px(-5.))
         }
     };
-    element = match placement {
-        PopupPlacement::TopStart | PopupPlacement::BottomStart => element.left(px(12.)),
-        PopupPlacement::TopEnd | PopupPlacement::BottomEnd => element.right(px(12.)),
-        PopupPlacement::Top | PopupPlacement::Bottom => {
-            element.left((popup_size.width - px(10.)) / 2.)
-        }
-        PopupPlacement::LeftStart | PopupPlacement::RightStart => element.top(px(12.)),
-        PopupPlacement::LeftEnd | PopupPlacement::RightEnd => element.bottom(px(12.)),
-        PopupPlacement::Left | PopupPlacement::Right => {
-            element.top((popup_size.height - px(10.)) / 2.)
-        }
+    let cross = if placement.is_vertical() {
+        (anchor - px(5.)).clamp(px(6.), (popup_size.width - px(16.)).max(px(6.)))
+    } else {
+        (anchor - px(5.)).clamp(px(6.), (popup_size.height - px(16.)).max(px(6.)))
+    };
+    element = if placement.is_vertical() {
+        element.left(cross)
+    } else {
+        element.top(cross)
     };
     element.into_any_element()
 }
@@ -234,11 +316,12 @@ mod tests {
         let target = Bounds::new(point(px(400.), px(300.)), size(px(100.), px(40.)));
         let viewport = size(px(800.), px(600.));
         let popup = size(px(150.), px(40.));
-        let (placement, origin) =
+        let resolved =
             resolve_placement(PopupPlacement::Top, &[], target, Some(popup), viewport, 12.);
-        assert_eq!(placement, PopupPlacement::Top);
-        assert_eq!(origin, point(px(375.), px(248.)));
-        let (placement, origin) = resolve_placement(
+        assert_eq!(resolved.placement, PopupPlacement::Top);
+        assert_eq!(resolved.origin, point(px(375.), px(248.)));
+        assert_eq!(resolved.anchor, px(75.));
+        let resolved = resolve_placement(
             PopupPlacement::LeftStart,
             &[],
             target,
@@ -246,8 +329,9 @@ mod tests {
             viewport,
             12.,
         );
-        assert_eq!(placement, PopupPlacement::LeftStart);
-        assert_eq!(origin, point(px(238.), px(280.)));
+        assert_eq!(resolved.placement, PopupPlacement::LeftStart);
+        assert_eq!(resolved.origin, point(px(238.), px(280.)));
+        assert_eq!(resolved.anchor, px(40.));
     }
 
     #[test]
@@ -255,8 +339,29 @@ mod tests {
         let target = Bounds::new(point(px(20.), px(20.)), size(px(80.), px(30.)));
         let viewport = size(px(320.), px(240.));
         let popup = size(px(150.), px(60.));
-        let (placement, _) =
+        let resolved =
             resolve_placement(PopupPlacement::Top, &[], target, Some(popup), viewport, 12.);
-        assert_eq!(placement, PopupPlacement::Right);
+        assert_eq!(resolved.placement, PopupPlacement::Right);
+    }
+
+    #[test]
+    fn oversize_popup_picks_the_roomiest_side_and_keeps_the_arrow_on_target() {
+        // Neither above nor below has room for the 400 px popup.
+        let target = Bounds::new(point(px(120.), px(90.)), size(px(80.), px(40.)));
+        let viewport = size(px(320.), px(220.));
+        let popup = size(px(120.), px(400.));
+        let resolved = resolve_placement(
+            PopupPlacement::Bottom,
+            &[],
+            target,
+            Some(popup),
+            viewport,
+            4.,
+        );
+        assert!(resolved.placement.is_vertical());
+        assert!(resolved.origin.y >= px(4.));
+        // The arrow still points at the target center after clamping.
+        assert_eq!(resolved.origin.x, px(100.));
+        assert_eq!(resolved.anchor, px(60.));
     }
 }

@@ -16,7 +16,7 @@ use gpui::{
     div, point, prelude::*, px, rgb,
 };
 
-use crate::{InputSize, Locale, Theme, el_button, el_icon, el_input};
+use crate::{InputSize, Locale, Theme, el_button, el_icon, el_input, layers};
 
 /// Output format for committed ColorPicker values.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -230,6 +230,7 @@ struct ColorPickerState {
     handlers: ColorPickerHandlers,
     last_value: Option<SharedString>,
     text_draft: Option<String>,
+    layer: std::cell::Cell<Option<layers::PopupTicket>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -281,6 +282,7 @@ impl ColorPickerState {
             handlers: ColorPickerHandlers::default(),
             last_value: None,
             text_draft: None,
+            layer: Default::default(),
             _subscriptions: vec![focus_in, focus_out],
         }
     }
@@ -712,6 +714,7 @@ impl RenderOnce for ColorPicker {
         });
         state.update(cx, |state, _| state.sync_value(value.clone()));
         let open = state.read(cx).open && !disabled;
+        let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
         let color = state.read(cx).color;
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
@@ -814,13 +817,10 @@ impl RenderOnce for ColorPicker {
                         .read(cx)
                         .popup_bounds
                         .is_some_and(|bounds| bounds.contains(&event.position))
-                        || state.read(cx).bounds.is_some_and(|target| {
-                            gpui::Bounds::new(
-                                point(target.left(), target.bottom() + px(4.)),
-                                gpui::size(px(304.), px(360.)),
-                            )
-                            .contains(&event.position)
-                        });
+                        || state
+                            .read(cx)
+                            .bounds
+                            .is_some_and(|target| target.contains(&event.position));
                     if !inside_popup {
                         state.update(cx, |state, cx| {
                             state.drag = None;
@@ -832,13 +832,14 @@ impl RenderOnce for ColorPicker {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let below = viewport.height - target.bottom() >= px(364.) || target.top() < px(364.);
+            let max_h = (viewport.height - px(8.)).max(px(120.));
             let (hue, saturation, value) = color.to_hsv();
             let pure = Color::from_hsv(hue, 1., 1., 1.).hsla();
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "color-picker-panel".into())
                 .w(px(304.))
+                .max_h(max_h)
                 .p(px(12.))
                 .flex()
                 .flex_col()
@@ -847,6 +848,8 @@ impl RenderOnce for ColorPicker {
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
+                .overflow_y_scroll()
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .occlude();
             let sv = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "sv".into()))
@@ -1167,19 +1170,12 @@ impl RenderOnce for ColorPicker {
             root = root.child(
                 deferred(
                     anchored()
-                        .attach(
-                            target,
-                            if below {
-                                gpui::Anchor::BottomLeft
-                            } else {
-                                gpui::Anchor::TopLeft
-                            },
-                        )
-                        .offset(point(px(0.), if below { px(4.) } else { px(-4.) }))
+                        .attach(target, gpui::Anchor::BottomLeft)
+                        .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
                         .child(panel),
                 )
-                .with_priority(crate::theme::popup_priority(0)),
+                .with_priority(popup_layer),
             );
         } else {
             state.update(cx, |state, _| state.popup_bounds = None);

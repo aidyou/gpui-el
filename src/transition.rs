@@ -164,7 +164,10 @@ impl RenderOnce for Transition {
         let mut phase = *state.read(cx);
         if !phase.initialized || phase.visible != self.visible {
             // A fresh phase starts now; a reversal continues from the amount
-            // the previous phase was still showing.
+            // the previous phase was still showing. A transition that starts
+            // hidden has nothing to animate: it is settled immediately
+            // instead of playing a leave from full opacity.
+            let fresh_hidden = !phase.initialized && !self.visible;
             let in_flight = phase.initialized && !reduced && (now - phase.started) / duration < 1.;
             let displayed = if in_flight {
                 let t = ((now - phase.started) / duration).clamp(0., 1.) as f32;
@@ -179,7 +182,9 @@ impl RenderOnce for Transition {
             phase.initialized = true;
             phase.visible = self.visible;
             phase.entering = self.visible;
-            phase.started = if in_flight {
+            phase.started = if fresh_hidden {
+                now - duration
+            } else if in_flight {
                 now - displayed as f64 * duration
             } else {
                 now
@@ -274,6 +279,25 @@ mod tests {
         assert_eq!(TransitionEffect::ZoomInCenter.size(), None);
         assert_eq!(TransitionEffect::Collapse.size(), Some(true));
         assert_eq!(TransitionEffect::CollapseHorizontal.size(), Some(false));
+    }
+
+    #[gpui::test]
+    fn transitioning_to_hidden_first_paints_nothing(cx: &mut gpui::TestAppContext) {
+        struct Panel;
+        impl gpui::Render for Panel {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().child(
+                    el_transition("panel", false, TransitionEffect::Fade)
+                        .child(div().debug_selector(|| "panel-content".into()).h(px(40.))),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Panel);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("panel-content").is_none(),
+            "a transition that starts hidden must not paint or animate in"
+        );
     }
 
     #[gpui::test]

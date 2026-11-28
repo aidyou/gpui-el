@@ -3,6 +3,11 @@
 //! Follows `dialog.md`, `components/dialog/src`, and Theme Chalk
 //! `dialog.scss`: a controlled modal surface with title/body/footer regions,
 //! backdrop and Escape closing, focus entry/restoration, and basic dragging.
+//!
+//! Accessibility: the panel is exposed as [`gpui::Role::Dialog`] with a name,
+//! and modal input/focus containment is enforced natively. This GPUI version
+//! has no accesskit "modal" flag, so assistive technology sees a dialog role
+//! but not the modality attribute; see [`Dialog::modal`] for input blocking.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -11,7 +16,7 @@ use gpui::{
     RenderOnce, SharedString, Window, canvas, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Locale, Theme, el_icon, motion, theme::popup_priority, tokens};
+use crate::{Locale, Theme, el_icon, layers, motion, tokens};
 
 type DialogCloseFuture = std::pin::Pin<Box<dyn Future<Output = bool>>>;
 type AsyncBeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> DialogCloseFuture>;
@@ -267,6 +272,7 @@ struct DialogState {
     backdrop_pressed: bool,
     drag: Option<(Point<Pixels>, Bounds<Pixels>, Point<Pixels>)>,
     offset: Point<Pixels>,
+    layer: Option<layers::ModalTicket>,
     _activation: gpui::Subscription,
 }
 
@@ -288,6 +294,7 @@ impl DialogState {
             backdrop_pressed: false,
             drag: None,
             offset: Point::default(),
+            layer: None,
             _activation: cx.observe_window_activation(window, |state, window, _| {
                 if !window.is_window_active() {
                     state.drag = None;
@@ -452,6 +459,7 @@ fn drag_events(
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let layer_registry = layers::registry(window, cx);
         let state = window.use_keyed_state(self.id.clone(), cx, DialogState::new);
         let focus = state.read(cx).focus.clone();
         let theme = Theme::current(cx);
@@ -480,6 +488,10 @@ impl RenderOnce for Dialog {
                 }
                 state.generation
             });
+            if self.open && state.read(cx).layer.is_none() {
+                let ticket = layer_registry.update(cx, |registry, _| registry.open_modal());
+                state.update(cx, |state, _| state.layer = Some(ticket));
+            }
             let handler = if self.open {
                 self.onopen
             } else {
@@ -509,7 +521,7 @@ impl RenderOnce for Dialog {
         let (progress, finished) = state.read(cx).progress(now, duration);
         if finished && !state.read(cx).settled {
             let owned_focus = focus.contains_focused(window, cx);
-            let (previous, generation) = state.update(cx, |state, _| {
+            let (previous, generation, closing_layer) = state.update(cx, |state, _| {
                 state.settled = true;
                 if !self.open {
                     state.bounds = None;
@@ -518,8 +530,12 @@ impl RenderOnce for Dialog {
                 (
                     (!self.open).then(|| state.previous_focus.take()).flatten(),
                     state.generation,
+                    if self.open { None } else { state.layer.take() },
                 )
             });
+            if let Some(ticket) = closing_layer {
+                layer_registry.update(cx, |registry, _| registry.close_modal(ticket));
+            }
             let handler = if self.open {
                 self.onopened
             } else {
@@ -617,6 +633,13 @@ impl RenderOnce for Dialog {
         let draggable = self.draggable && !self.fullscreen;
         let has_title_bar =
             self.header.is_some() || self.title.is_some() || self.show_close || draggable;
+        // Only the newest modal traps Tab and swallows keys; an older modal
+        // behind it must let the focused one handle traversal first.
+        let owns_keys = state
+            .read(cx)
+            .layer
+            .map(|ticket| layer_registry.read(cx).is_topmost(ticket))
+            .unwrap_or(true);
         let mut panel = div()
             .id(child_id("panel"))
             .debug_selector(|| "dialog-panel".into())
@@ -653,12 +676,13 @@ impl RenderOnce for Dialog {
                 let panel = focus.clone();
                 let end = end.clone();
                 move |event, window, cx| {
-                    if !self.open
-                        || (self.modal
-                            && event.keystroke.key == "tab"
-                            && !event.keystroke.modifiers.control
-                            && !event.keystroke.modifiers.platform
-                            && !event.keystroke.modifiers.alt)
+                    if owns_keys
+                        && (!self.open
+                            || (self.modal
+                                && event.keystroke.key == "tab"
+                                && !event.keystroke.modifiers.control
+                                && !event.keystroke.modifiers.platform
+                                && !event.keystroke.modifiers.alt))
                     {
                         if self.open {
                             cycle_focus(&panel, &end, event.keystroke.modifiers.shift, window, cx);
@@ -669,7 +693,7 @@ impl RenderOnce for Dialog {
                 }
             })
             .capture_key_up(move |_, window, cx| {
-                if !self.open {
+                if owns_keys && !self.open {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -860,6 +884,11 @@ impl RenderOnce for Dialog {
                     .on_scroll(|_, _, cx| cx.stop_propagation()),
             );
         }
+        let priority = state
+            .read(cx)
+            .layer
+            .map(|ticket| layer_registry.read(cx).modal_priority(ticket))
+            .unwrap_or_else(layers::default_modal_priority);
         let client = Bounds::new(
             point(inset, inset),
             gpui::size(available_width, available_height),
@@ -942,9 +971,7 @@ impl RenderOnce for Dialog {
             .when(draggable && self.open, |el| {
                 el.child(drag_events(state, client, self.overflow))
             });
-        deferred(overlay)
-            .with_priority(popup_priority(20))
-            .into_any_element()
+        deferred(overlay).with_priority(priority).into_any_element()
     }
 }
 

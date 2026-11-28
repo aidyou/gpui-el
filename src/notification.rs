@@ -4,6 +4,10 @@
 //! `notification.scss`: corner placement, semantic types, title/message,
 //! click/close callbacks, a 4500 ms default timer, hover pause, and an optional
 //! countdown progress bar.
+//!
+//! Accessibility: each notification exposes `Role::Alert`; the title names it
+//! and the message stays available as content. Use a zero duration when the
+//! notification must not disappear before it is read.
 
 use std::{
     collections::BTreeMap,
@@ -17,7 +21,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use crate::{FeedbackType, Locale, Theme, el_button, el_icon, theme::popup_priority};
+use crate::{FeedbackType, Locale, Theme, el_button, el_icon, layers};
 
 /// Notification corner placement.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -342,6 +346,15 @@ impl RenderOnce for NotificationStack {
                     .bg(rgb(theme.overlay_background()))
                     .shadow(theme.overlay_shadow())
                     .text_color(rgb(theme.primary_text()))
+                    // Announced as an alert; the title names it and the
+                    // message stays available as its content.
+                    .role(gpui::Role::Alert)
+                    .aria_label(
+                        options
+                            .title
+                            .clone()
+                            .unwrap_or_else(|| options.message.clone()),
+                    )
                     .on_hover({
                         let state = self.state.clone();
                         let id = item.id;
@@ -428,7 +441,7 @@ impl RenderOnce for NotificationStack {
             root = root.child(stack);
         }
         deferred(root)
-            .with_priority(popup_priority(30))
+            .with_priority(layers::message_priority(0))
             .into_any_element()
     }
 }

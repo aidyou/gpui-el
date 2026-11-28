@@ -15,7 +15,7 @@ use gpui::{
     Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Icon, InputSize, Locale, Theme, el_button, el_icon, el_input};
+use crate::{Icon, InputSize, Locale, Theme, el_button, el_icon, el_input, layers};
 
 /// Time display and binding format.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -112,6 +112,7 @@ struct TimePickerState {
     props: TimePickerProps,
     handlers: TimePickerHandlers,
     last_value: Option<SharedString>,
+    layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
 impl Default for TimePickerState {
@@ -134,6 +135,7 @@ impl Default for TimePickerState {
             },
             handlers: TimePickerHandlers::default(),
             last_value: None,
+            layer: Default::default(),
         }
     }
 }
@@ -593,6 +595,7 @@ impl RenderOnce for TimePicker {
         });
         state.update(cx, |state, _| state.sync_value(value.clone()));
         let open = state.read(cx).open && !disabled && !readonly;
+        let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
         let display = state
             .read(cx)
             .draft
@@ -711,7 +714,7 @@ impl RenderOnce for TimePicker {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let below = viewport.height - target.bottom() >= px(244.) || target.top() < px(244.);
+            let list_h = px(192.).min((viewport.height - px(64.)).max(px(96.)));
             let time = state.read(cx).current_time();
             let unit = state.read(cx).unit;
             let columns = [
@@ -741,7 +744,7 @@ impl RenderOnce for TimePicker {
                         format!("{name}-list").into(),
                     ))
                     .flex_1()
-                    .h(px(192.))
+                    .h(list_h)
                     .overflow_y_scroll()
                     .on_scroll(|_, _, cx| cx.stop_propagation());
                 for value in 0..count {
@@ -834,19 +837,12 @@ impl RenderOnce for TimePicker {
             root = root.child(
                 deferred(
                     anchored()
-                        .attach(
-                            target,
-                            if below {
-                                gpui::Anchor::BottomLeft
-                            } else {
-                                gpui::Anchor::TopLeft
-                            },
-                        )
-                        .offset(point(px(0.), if below { px(4.) } else { px(-4.) }))
+                        .attach(target, gpui::Anchor::BottomLeft)
+                        .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
                         .child(panel),
                 )
-                .with_priority(crate::theme::popup_priority(0)),
+                .with_priority(popup_layer),
             );
         } else {
             state.update(cx, |state, _| state.popup_bounds = None);

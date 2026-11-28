@@ -3,18 +3,31 @@
 //! Follows `drawer.md`, `components/drawer/src`, and Theme Chalk
 //! `drawer.scss`: a controlled edge-anchored modal surface with four
 //! directions, percentage/pixel sizing, header/body/footer regions, backdrop
-//! and Escape closing, and focus entry/restoration.
+//! and Escape closing, a direction-aware slide transition, and focus
+//! entry/trapping/restoration.
+//!
+//! The open flag is controlled by the host. User-initiated closes are requests:
+//! `before_close` can veto them and `before_close_async` can confirm them
+//! later. Wire `onclose` to set `open(false)`. `onclosing` reports every
+//! switch to closed, and `onclosed` reports the settled state after the leave
+//! animation, when focus has been returned.
+//!
+//! Accessibility: the panel is exposed as [`gpui::Role::Dialog`] with a name,
+//! and modal input/focus containment is enforced natively. This GPUI version
+//! has no accesskit "modal" flag, so assistive technology sees a dialog role
+//! but not the modality attribute.
 
-use std::{rc::Rc, sync::Arc};
+use std::{pin::Pin, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, MouseButton, Pixels, RenderOnce,
-    SharedString, Window, canvas, deferred, div, prelude::*, px, rgb,
+    AnyElement, App, ElementId, FocusHandle, IntoElement, MouseButton, RenderOnce, SharedString,
+    WeakFocusHandle, Window, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{
-    Locale, Theme, TransitionEffect, el_button, el_icon, el_transition, theme::popup_priority,
-};
+use crate::{Locale, Theme, el_button, el_icon, layers, motion};
+
+type DrawerCloseFuture = Pin<Box<dyn Future<Output = bool>>>;
+type AsyncBeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> DrawerCloseFuture>;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type BeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
@@ -48,8 +61,13 @@ pub struct Drawer {
     show_close: bool,
     accessibility_label: Option<SharedString>,
     before_close: Option<BeforeClose>,
+    async_before_close: Option<AsyncBeforeClose>,
     onopen: Option<Handler>,
     onclose: Option<Handler>,
+    onopened: Option<Handler>,
+    onclosing: Option<Handler>,
+    onclosed: Option<Handler>,
+    initial_focus: Option<FocusHandle>,
 }
 
 /// Creates a controlled drawer.
@@ -76,8 +94,13 @@ impl Default for Drawer {
             show_close: true,
             accessibility_label: None,
             before_close: None,
+            async_before_close: None,
             onopen: None,
             onclose: None,
+            onopened: None,
+            onclosing: None,
+            onclosed: None,
+            initial_focus: None,
         }
     }
 }
@@ -158,11 +181,31 @@ impl Drawer {
         self
     }
 
+    /// Focuses a control inside the drawer on open. Without a valid target,
+    /// the panel takes focus.
+    pub fn initial_focus(mut self, focus: FocusHandle) -> Self {
+        self.initial_focus = Some(focus);
+        self
+    }
+
     pub fn before_close(
         mut self,
         handler: impl Fn(&mut Window, &mut App) -> bool + 'static,
     ) -> Self {
         self.before_close = Some(Rc::new(handler));
+        self.async_before_close = None;
+        self
+    }
+
+    /// Replaces any synchronous guard. Repeated requests are ignored while the
+    /// future is pending, and a request from an older open cycle is discarded.
+    pub fn before_close_async<F, Fut>(mut self, handler: F) -> Self
+    where
+        F: Fn(&mut Window, &mut App) -> Fut + 'static,
+        Fut: Future<Output = bool> + 'static,
+    {
+        self.before_close = None;
+        self.async_before_close = Some(Rc::new(move |window, cx| Box::pin(handler(window, cx))));
         self
     }
 
@@ -171,6 +214,26 @@ impl Drawer {
         self
     }
 
+    /// Runs when the opening animation settles, unless interrupted by a close.
+    pub fn onopened(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.onopened = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs when `open` switches to false, regardless of the source of the change.
+    pub fn onclosing(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.onclosing = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs when the closing animation settles and focus can be restored.
+    pub fn onclosed(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.onclosed = Some(Rc::new(handler));
+        self
+    }
+
+    /// Compatibility: reports an approved user close request. The host sets
+    /// `open(false)`.
     pub fn onclose(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.onclose = Some(Rc::new(handler));
         self
@@ -179,134 +242,404 @@ impl Drawer {
 
 struct DrawerState {
     focus: FocusHandle,
-    previous_focus: Option<FocusHandle>,
-    last_open: bool,
-    bounds: Option<Bounds<Pixels>>,
+    end: FocusHandle,
+    scroll: gpui::ScrollHandle,
+    previous_focus: Option<WeakFocusHandle>,
+    target_open: bool,
+    generation: u64,
+    started: f64,
+    from: f32,
+    settled: bool,
+    pending: Option<gpui::Task<()>>,
+    confirming: bool,
+    backdrop_pressed: bool,
+    layer: Option<layers::ModalTicket>,
 }
 
 impl DrawerState {
     fn new(_window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
         Self {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_index(isize::MIN).tab_stop(false),
+            end: cx.focus_handle().tab_index(isize::MAX).tab_stop(true),
+            scroll: gpui::ScrollHandle::new(),
             previous_focus: None,
-            last_open: false,
-            bounds: None,
+            target_open: false,
+            generation: 0,
+            started: 0.,
+            from: 0.,
+            settled: true,
+            pending: None,
+            confirming: false,
+            backdrop_pressed: false,
+            layer: None,
+        }
+    }
+
+    fn progress(&self, now: f64, duration: f64) -> (f32, bool) {
+        let target = if self.target_open { 1. } else { 0. };
+        if self.settled || duration <= 0. {
+            return (target, true);
+        }
+        let t = ((now - self.started) / duration).clamp(0., 1.) as f32;
+        let eased = motion::cubic_bezier(0.25, 0.1, 0.25, 1., t);
+        (self.from + (target - self.from) * eased, t >= 1.)
+    }
+}
+
+#[derive(Clone)]
+struct CloseRequest {
+    state: gpui::Entity<DrawerState>,
+    before: Option<BeforeClose>,
+    before_async: Option<AsyncBeforeClose>,
+    handler: Option<Handler>,
+}
+
+impl CloseRequest {
+    fn run(&self, window: &mut Window, cx: &mut App) {
+        let state = self.state.read(cx);
+        if !state.target_open || state.confirming {
+            return;
+        }
+        let Some(handler) = self.handler.clone() else {
+            return;
+        };
+        let generation = state.generation;
+        self.state.update(cx, |state, _| {
+            state.backdrop_pressed = false;
+        });
+        if let Some(before) = &self.before_async {
+            self.state.update(cx, |state, _| state.confirming = true);
+            let future = before(window, cx);
+            let weak = self.state.downgrade();
+            let task = window.spawn(cx, async move |cx| {
+                let allowed = future.await;
+                let _ = cx.update(|window, cx| {
+                    let Some(state) = weak.upgrade().filter(|state| {
+                        let state = state.read(cx);
+                        state.target_open && state.generation == generation
+                    }) else {
+                        return;
+                    };
+                    state.update(cx, |state, _| state.confirming = false);
+                    if allowed {
+                        handler(window, cx);
+                    }
+                });
+            });
+            self.state.update(cx, |state, _| state.pending = Some(task));
+        } else if self.before.as_ref().is_none_or(|before| before(window, cx)) {
+            handler(window, cx);
         }
     }
 }
 
-fn request_close(
-    before_close: Option<BeforeClose>,
-    onclose: Option<Handler>,
+/// Wraps Tab and Shift+Tab inside the topmost modal without letting a stray
+/// focus escape to the background.
+fn cycle_focus(
+    panel: &FocusHandle,
+    end: &FocusHandle,
+    reverse: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if before_close
-        .as_ref()
-        .is_none_or(|handler| handler(window, cx))
-        && let Some(handler) = onclose
-    {
-        handler(window, cx);
+    if reverse {
+        window.focus_prev(cx);
+        if !panel.contains_focused(window, cx) || end.is_focused(window) {
+            end.focus(window, cx);
+            window.focus_prev(cx);
+        }
+    } else {
+        window.focus_next(cx);
+        if !panel.contains_focused(window, cx) || end.is_focused(window) {
+            panel.focus(window, cx);
+            window.focus_next(cx);
+        }
     }
-    window.refresh();
+    if !panel.contains_focused(window, cx) || end.is_focused(window) {
+        panel.focus(window, cx);
+    }
+}
+
+fn scroll_body(scroll: &gpui::ScrollHandle, key: &str) -> bool {
+    let max = scroll.max_offset().y;
+    if max <= px(0.) {
+        return false;
+    }
+    let offset = scroll.offset();
+    let page = scroll.bounds().size.height;
+    let y = match key {
+        "pageup" => offset.y + page,
+        "pagedown" => offset.y - page,
+        "up" => offset.y + px(24.),
+        "down" => offset.y - px(24.),
+        "home" => px(0.),
+        "end" => -max,
+        _ => return false,
+    };
+    scroll.set_offset(point(offset.x, y.clamp(-max, px(0.))));
+    true
 }
 
 impl RenderOnce for Drawer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(self.id.clone(), cx, DrawerState::new);
-        if state.read(cx).last_open != self.open {
-            state.update(cx, |state, _| state.last_open = self.open);
-            if self.open {
-                let previous = window.focused(cx);
-                let focus = state.read(cx).focus.clone();
-                state.update(cx, |state, _| state.previous_focus = previous);
-                window.focus(&focus, cx);
-                if let Some(handler) = self.onopen.clone() {
-                    handler(window, cx);
+        let Drawer {
+            id,
+            open,
+            title,
+            header,
+            content,
+            footer,
+            direction,
+            size,
+            with_header,
+            modal,
+            close_on_click_modal,
+            close_on_press_escape,
+            show_close,
+            accessibility_label,
+            before_close,
+            async_before_close,
+            onopen,
+            onclose,
+            onopened,
+            onclosing,
+            onclosed,
+            initial_focus,
+        } = self;
+
+        let layer_registry = layers::registry(window, cx);
+        let state = window.use_keyed_state(id.clone(), cx, DrawerState::new);
+        let focus = state.read(cx).focus.clone();
+        let theme = Theme::current(cx);
+        let now = motion::elapsed();
+        let duration = if Theme::motion_reduced(cx) {
+            0.
+        } else {
+            theme.motion_speed.scale(0.3)
+        };
+
+        if state.read(cx).target_open != open {
+            let previous = (open && state.read(cx).settled)
+                .then(|| window.focused(cx).map(|focus| focus.downgrade()));
+            let from = state.read(cx).progress(now, duration).0;
+            let generation = state.update(cx, |state, _| {
+                state.target_open = open;
+                state.generation = state.generation.wrapping_add(1);
+                state.started = now;
+                state.from = from;
+                state.settled = false;
+                state.backdrop_pressed = false;
+                state.pending.take();
+                state.confirming = false;
+                if let Some(previous) = previous {
+                    state.previous_focus = previous;
                 }
-            } else if let Some(previous) = state.read(cx).previous_focus.clone() {
-                window.focus(&previous, cx);
+                state.generation
+            });
+            if open && state.read(cx).layer.is_none() {
+                let ticket = layer_registry.update(cx, |registry, _| registry.open_modal());
+                state.update(cx, |state, _| state.layer = Some(ticket));
+            }
+            let handler = if open { onopen } else { onclosing };
+            if open {
+                focus.focus(window, cx);
+                if let Some(initial) = initial_focus {
+                    let weak = state.downgrade();
+                    let panel = focus.clone();
+                    window.defer(cx, move |window, cx| {
+                        if weak
+                            .upgrade()
+                            .is_some_and(|state| state.read(cx).generation == generation)
+                            && panel.is_focused(window)
+                            && panel.contains(&initial, window)
+                        {
+                            initial.focus(window, cx);
+                        }
+                    });
+                }
+            }
+            if let Some(handler) = handler {
+                window.defer(cx, move |window, cx| handler(window, cx));
             }
         }
-        let theme = Theme::current(cx);
+
+        let (progress, finished) = state.read(cx).progress(now, duration);
+        if finished && !state.read(cx).settled {
+            let owned_focus = focus.contains_focused(window, cx);
+            let (previous, generation, closing_layer) = state.update(cx, |state, _| {
+                state.settled = true;
+                let previous = (!open).then(|| state.previous_focus.take()).flatten();
+                let layer = if open { None } else { state.layer.take() };
+                (previous, state.generation, layer)
+            });
+            if let Some(ticket) = closing_layer {
+                layer_registry.update(cx, |registry, _| registry.close_modal(ticket));
+            }
+            let handler = if open { onopened } else { onclosed };
+            let weak = state.downgrade();
+            window.defer(cx, move |window, cx| {
+                if !weak
+                    .upgrade()
+                    .is_some_and(|state| state.read(cx).generation == generation)
+                {
+                    return;
+                }
+                if owned_focus
+                    && !open
+                    && window
+                        .focused(cx)
+                        .is_none_or(|current| !current.is_rendered(window))
+                {
+                    if let Some(previous) = previous
+                        .and_then(|previous| previous.upgrade())
+                        .filter(|previous| previous.is_rendered(window))
+                    {
+                        previous.focus(window, cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                }
+                if let Some(handler) = handler {
+                    handler(window, cx);
+                }
+            });
+        }
+        if !open && finished {
+            return div().absolute().into_any_element();
+        }
+        if !finished {
+            window.request_animation_frame();
+        }
+
+        let child_id =
+            |name: &'static str| ElementId::NamedChild(Arc::new(id.clone()), name.into());
+        let close = CloseRequest {
+            state: state.clone(),
+            before: before_close,
+            before_async: async_before_close,
+            handler: onclose,
+        };
         let locale = Locale::current(cx);
         let viewport = window.viewport_size();
-        let horizontal = matches!(
-            self.direction,
-            DrawerDirection::Left | DrawerDirection::Right
-        );
-        let size = self.size.map(px).unwrap_or_else(|| {
+        let horizontal = matches!(direction, DrawerDirection::Left | DrawerDirection::Right);
+        let size = size.map(px).unwrap_or_else(|| {
             if horizontal {
                 viewport.width * 0.3
             } else {
                 viewport.height * 0.3
             }
         });
+        // Element Plus slides the panel out by its full size while the mask
+        // fades; the panel itself stays opaque.
+        let (dx, dy) = match direction {
+            DrawerDirection::Left => (-size * (1. - progress), px(0.)),
+            DrawerDirection::Right => (size * (1. - progress), px(0.)),
+            DrawerDirection::Top => (px(0.), -size * (1. - progress)),
+            DrawerDirection::Bottom => (px(0.), size * (1. - progress)),
+        };
+        let label = accessibility_label.or_else(|| title.clone().filter(|title| !title.is_empty()));
+        // Only the newest modal traps Tab and swallows keys; an older modal
+        // behind it must let the focused one handle traversal first.
+        let owns_keys = state
+            .read(cx)
+            .layer
+            .map(|ticket| layer_registry.read(cx).is_topmost(ticket))
+            .unwrap_or(true);
+
         let mut panel = div()
-            .id(ElementId::NamedChild(
-                Arc::new(self.id.clone()),
-                "panel".into(),
-            ))
+            .id(child_id("panel"))
             .debug_selector(|| "drawer-panel".into())
-            .absolute()
+            .relative()
             .flex()
             .flex_col()
+            .flex_none()
             .bg(rgb(theme.background()))
             .shadow(theme.overlay_shadow())
             .text_color(rgb(theme.primary_text()))
-            .track_focus(&state.read(cx).focus)
-            .tab_stop(true)
+            .track_focus(&focus)
+            .tab_index(isize::MIN)
+            .tab_group()
+            .tab_stop(false)
+            .role(gpui::Role::Dialog)
+            .when_some(label, |el, label| el.aria_label(label))
             .occlude()
-            .on_key_down({
-                let close = self.close_on_press_escape;
-                let before_close = self.before_close.clone();
-                let onclose = self.onclose.clone();
+            .left(dx)
+            .top(dy)
+            .capture_key_down({
+                let panel = focus.clone();
+                let end = state.read(cx).end.clone();
                 move |event, window, cx| {
-                    if close && event.keystroke.key == "escape" {
-                        request_close(before_close.clone(), onclose.clone(), window, cx);
+                    if owns_keys
+                        && (!open
+                            || (modal
+                                && event.keystroke.key == "tab"
+                                && !event.keystroke.modifiers.control
+                                && !event.keystroke.modifiers.platform
+                                && !event.keystroke.modifiers.alt))
+                    {
+                        if open {
+                            cycle_focus(&panel, &end, event.keystroke.modifiers.shift, window, cx);
+                        }
+                        window.prevent_default();
                         cx.stop_propagation();
                     }
                 }
             })
-            .child(
-                canvas(
-                    {
-                        let state = state.clone();
-                        move |bounds: Bounds<Pixels>, _, cx| {
-                            state.update(cx, |state, _| state.bounds = Some(bounds));
+            .capture_key_up(move |_, window, cx| {
+                if owns_keys && !open {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            })
+            .on_key_down({
+                let close = close.clone();
+                let panel = focus.clone();
+                let scroll = state.read(cx).scroll.clone();
+                move |event, window, cx| {
+                    if event.keystroke.key == "escape" && !window.default_prevented() {
+                        if close_on_press_escape {
+                            close.run(window, cx);
                         }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            );
-        match self.direction {
+                        if modal || close_on_press_escape {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    } else if panel.is_focused(window) && scroll_body(&scroll, &event.keystroke.key)
+                    {
+                        window.refresh();
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    } else if modal {
+                        cx.stop_propagation();
+                    }
+                }
+            });
+        match direction {
             DrawerDirection::Left => {
-                panel = panel.left_0().top_0().bottom_0().w(size);
+                panel = panel.h_full().w(size);
             }
             DrawerDirection::Right => {
-                panel = panel.right_0().top_0().bottom_0().w(size);
+                panel = panel.h_full().w(size);
             }
             DrawerDirection::Top => {
-                panel = panel.top_0().left_0().right_0().h(size);
+                panel = panel.w_full().h(size);
             }
             DrawerDirection::Bottom => {
-                panel = panel.bottom_0().left_0().right_0().h(size);
+                panel = panel.w_full().h(size);
             }
         }
-        if self.with_header {
-            let mut header = div()
+        if with_header {
+            let mut header_row = div()
                 .mb(px(32.))
                 .px(px(20.))
                 .pt(px(20.))
                 .flex()
                 .items_center()
                 .gap(px(12.));
-            if let Some(custom) = self.header {
-                header = header.child(custom);
-            } else if let Some(title) = self.title.filter(|title| !title.is_empty()) {
-                header = header.child(
+            if let Some(custom) = header {
+                header_row = header_row.child(custom);
+            } else if let Some(title) = title.filter(|title| !title.is_empty()) {
+                header_row = header_row.child(
                     div()
                         .flex_1()
                         .text_size(px(16.))
@@ -315,44 +648,39 @@ impl RenderOnce for Drawer {
                         .child(title),
                 );
             } else {
-                header = header.child(div().flex_1());
+                header_row = header_row.child(div().flex_1());
             }
-            if self.show_close {
-                header = header.child(
+            if show_close {
+                header_row = header_row.child(
                     el_button()
-                        .id(ElementId::NamedChild(
-                            Arc::new(self.id.clone()),
-                            "close".into(),
-                        ))
+                        .id(ElementId::NamedChild(Arc::new(id.clone()), "close".into()))
                         .text()
                         .small()
                         .icon(el_icon("close").size(20.))
                         .accessibility_label(locale.tag_close())
                         .onclick({
-                            let before_close = self.before_close.clone();
-                            let onclose = self.onclose.clone();
+                            let close = close.clone();
                             move |_, window, cx| {
-                                request_close(before_close.clone(), onclose.clone(), window, cx);
+                                close.run(window, cx);
                             }
                         }),
                 );
             }
-            panel = panel.child(header);
+            panel = panel.child(header_row);
         }
         panel = panel.child(
             div()
-                .id(ElementId::NamedChild(
-                    Arc::new(self.id.clone()),
-                    "body".into(),
-                ))
+                .id(child_id("body"))
+                .debug_selector(|| "drawer-body".into())
                 .flex_1()
                 .min_h_0()
                 .p(px(20.))
                 .overflow_y_scroll()
+                .track_scroll(&state.read(cx).scroll)
                 .on_scroll(|_, _, cx| cx.stop_propagation())
-                .child(self.content),
+                .child(content),
         );
-        if let Some(footer) = self.footer {
+        if let Some(footer) = footer {
             panel = panel.child(
                 div()
                     .px(px(20.))
@@ -363,45 +691,92 @@ impl RenderOnce for Drawer {
                     .child(footer),
             );
         }
-        let mut overlay = div()
-            .id(ElementId::NamedChild(
-                Arc::new(self.id.clone()),
-                "overlay".into(),
-            ))
+        // This marker is only installed for a modal. Keyboard traversal wraps
+        // as soon as it reaches it, so it is never the final focused element.
+        if modal {
+            panel = panel.child(
+                div()
+                    .id(child_id("focus-end"))
+                    .absolute()
+                    .size_0()
+                    .track_focus(&state.read(cx).end),
+            );
+        }
+
+        let mut backdrop = div()
+            .id(child_id("backdrop"))
+            .debug_selector(|| "drawer-backdrop".into())
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .opacity(progress);
+        if modal {
+            backdrop = backdrop.bg(Theme::modal_mask());
+            if close_on_click_modal {
+                backdrop = backdrop
+                    .on_mouse_down(MouseButton::Left, {
+                        let state = state.clone();
+                        move |_, _, cx| {
+                            state.update(cx, |state, _| state.backdrop_pressed = open);
+                            cx.stop_propagation();
+                        }
+                    })
+                    .on_mouse_up(MouseButton::Left, {
+                        let close = close.clone();
+                        let state = state.clone();
+                        move |_, window, cx| {
+                            if state
+                                .update(cx, |state, _| std::mem::take(&mut state.backdrop_pressed))
+                            {
+                                close.run(window, cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                    })
+                    .on_mouse_up_out(MouseButton::Left, {
+                        let state = state.clone();
+                        move |_, _, cx| state.update(cx, |state, _| state.backdrop_pressed = false)
+                    });
+            } else {
+                backdrop = backdrop.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                });
+            }
+        }
+
+        let overlay = div()
+            .id(child_id("overlay"))
             .debug_selector(|| "drawer-overlay".into())
             .absolute()
             .inset_0()
-            .when(self.modal, |el| el.bg(Theme::modal_mask()).occlude())
-            .on_mouse_down(MouseButton::Left, {
-                let close = self.modal && self.close_on_click_modal;
-                let before_close = self.before_close.clone();
-                let onclose = self.onclose.clone();
-                move |event, window, cx| {
-                    if close
-                        && !state
-                            .read(cx)
-                            .bounds
-                            .is_some_and(|bounds| bounds.contains(&event.position))
-                    {
-                        request_close(before_close.clone(), onclose.clone(), window, cx);
-                        cx.stop_propagation();
-                    }
-                }
-            })
-            .child(panel);
-        if let Some(label) = self.accessibility_label {
-            overlay = overlay.aria_label(label);
-        }
-        deferred(
-            el_transition(
-                ElementId::NamedChild(Arc::new(self.id.clone()), "transition".into()),
-                self.open,
-                TransitionEffect::Fade,
-            )
-            .child(overlay),
-        )
-        .with_priority(popup_priority(20))
-        .into_any_element()
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .when(modal, |el| el.child(backdrop))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .when(horizontal, |el| el.items_center())
+                    .when(!horizontal, |el| el.flex_col())
+                    .when(
+                        matches!(direction, DrawerDirection::Left | DrawerDirection::Top),
+                        |el| el.justify_start(),
+                    )
+                    .when(
+                        matches!(direction, DrawerDirection::Right | DrawerDirection::Bottom),
+                        |el| el.justify_end(),
+                    )
+                    .child(panel),
+            );
+        // While leaving, the backdrop keeps blocking input until the animation
+        // settles, and the drawer must not take new focus.
+        let priority = state
+            .read(cx)
+            .layer
+            .map(|ticket| layer_registry.read(cx).modal_priority(ticket))
+            .unwrap_or_else(layers::default_modal_priority);
+        deferred(overlay).with_priority(priority).into_any_element()
     }
 }
 
@@ -411,6 +786,10 @@ mod tests {
 
     #[gpui::test]
     fn right_drawer_is_edge_anchored_and_closes_on_escape(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
         struct Harness {
             closes: Rc<std::cell::Cell<usize>>,
         }
@@ -439,5 +818,177 @@ mod tests {
         assert!((panel.size.width - px(240.)).abs() < px(1.));
         view.simulate_keystrokes("escape");
         assert_eq!(closes.get(), 1);
+    }
+
+    #[gpui::test]
+    fn closed_drawer_paints_and_focuses_nothing(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_drawer()
+                        .id("closed")
+                        .open(false)
+                        .title("Hidden")
+                        .child("Body"),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("drawer-panel").is_none());
+        assert!(view.debug_bounds("drawer-overlay").is_none());
+    }
+
+    #[gpui::test]
+    fn modal_tabs_wrap_and_lifecycle_restores_focus(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Harness {
+            open: bool,
+            trigger: FocusHandle,
+            first: FocusHandle,
+            last: FocusHandle,
+            events: Rc<std::cell::RefCell<Vec<&'static str>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let log = |event| {
+                    let events = self.events.clone();
+                    move |_: &mut Window, _: &mut App| events.borrow_mut().push(event)
+                };
+                let stop = |id, focus: &FocusHandle| {
+                    div().id(id).track_focus(focus).tab_index(0).child(id)
+                };
+                div()
+                    .tab_group()
+                    .size_full()
+                    .child(stop("trigger", &self.trigger))
+                    .child(
+                        el_drawer()
+                            .id("modal")
+                            .open(self.open)
+                            .show_close(false)
+                            .initial_focus(self.first.clone())
+                            .child(stop("first", &self.first))
+                            .footer(stop("last", &self.last))
+                            .onopen(log("open"))
+                            .onopened(log("opened"))
+                            .onclose(log("request"))
+                            .onclosing(log("closing"))
+                            .onclosed(log("closed")),
+                    )
+            }
+        }
+        let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (host, view) = cx.add_window_view(|_, cx| Harness {
+            open: false,
+            trigger: cx.focus_handle().tab_stop(true),
+            first: cx.focus_handle().tab_stop(true),
+            last: cx.focus_handle().tab_stop(true),
+            events: events.clone(),
+        });
+        let handles = host.read_with(view, |host, _| {
+            (host.trigger.clone(), host.first.clone(), host.last.clone())
+        });
+        view.update(|window, cx| {
+            handles.0.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        host.update(view, |host, cx| {
+            host.open = true;
+            cx.notify();
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(*events.borrow(), ["open", "opened"]);
+        assert!(view.update(|window, _| handles.1.is_focused(window)));
+        for (step, (key, expected)) in [
+            ("shift-tab", &handles.2),
+            ("tab", &handles.1),
+            ("tab", &handles.2),
+            ("tab", &handles.1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.simulate_keystrokes(key);
+            assert!(
+                view.update(|window, _| expected.is_focused(window)),
+                "{step}: {key}"
+            );
+        }
+        view.simulate_keystrokes("escape");
+        assert_eq!(*events.borrow(), ["open", "opened", "request"]);
+        host.update(view, |host, cx| {
+            host.open = false;
+            cx.notify();
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            *events.borrow(),
+            ["open", "opened", "request", "closing", "closed"]
+        );
+        assert!(view.update(|window, _| handles.0.is_focused(window)));
+    }
+
+    #[gpui::test]
+    fn async_close_discards_an_older_open_cycle(cx: &mut gpui::TestAppContext) {
+        use std::{cell::Cell, time::Duration};
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Harness(bool, Rc<Cell<usize>>, Rc<Cell<usize>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let requests = self.1.clone();
+                let approvals = self.2.clone();
+                div().size_full().child(
+                    el_drawer()
+                        .id("async-close")
+                        .open(self.0)
+                        .before_close_async(move |_, cx| {
+                            let attempt = requests.get() + 1;
+                            requests.set(attempt);
+                            let timer = cx.background_executor().timer(Duration::from_millis(20));
+                            async move {
+                                timer.await;
+                                attempt != 2
+                            }
+                        })
+                        .onclose(move |_, _| approvals.set(approvals.get() + 1)),
+                )
+            }
+        }
+        let requests = Rc::new(Cell::new(0));
+        let approvals = Rc::new(Cell::new(0));
+        let (host, view) =
+            cx.add_window_view(|_, _| Harness(true, requests.clone(), approvals.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_keystrokes("escape escape");
+        assert_eq!(requests.get(), 1);
+        for open in [false, true] {
+            host.update(view, |host, cx| {
+                host.0 = open;
+                cx.notify();
+            });
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let wait = |view: &mut gpui::VisualTestContext| {
+            view.executor().advance_clock(Duration::from_millis(25));
+            view.run_until_parked();
+        };
+        wait(view);
+        assert_eq!(approvals.get(), 0);
+        view.simulate_keystrokes("escape");
+        wait(view);
+        assert_eq!(approvals.get(), 0, "second request is denied");
+        view.simulate_keystrokes("escape");
+        wait(view);
+        assert_eq!((requests.get(), approvals.get()), (3, 1));
     }
 }
