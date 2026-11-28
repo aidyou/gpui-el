@@ -140,6 +140,8 @@ table_fixed: 固定表头
 table_status: 状态行
 table_empty_section: 空状态
 table_copy_section: 复制为 Markdown
+table_virtual_section: 3 万虚拟行、排序与导出
+table_sort_section: 按日期或姓名排序
 table_date: 日期
 table_name: 姓名
 table_address: 地址
@@ -482,6 +484,8 @@ dialog_center: 居中
 dialog_modeless: 无模态
 dialog_title: 确认更改
 dialog_body: 继续前请查看详细信息。
+dialog_long: 长确认内容
+dialog_long_body: 请在确认前阅读本段内容。正文可以独立滚动，标题、关闭按钮和底部操作始终可用。
 dialog_cancel: 取消
 dialog_confirm: 确定
 drawer_basic: 四个方向

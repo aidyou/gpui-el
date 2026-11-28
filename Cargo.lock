@@ -1991,6 +1991,7 @@ dependencies = [
  "gpui-fast-platform",
  "serde",
  "serde_yaml_ng",
+ "tempfile",
  "ttf-parser",
  "unicode-segmentation",
 ]

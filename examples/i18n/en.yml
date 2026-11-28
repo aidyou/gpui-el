@@ -140,6 +140,8 @@ table_fixed: Fixed header
 table_status: Status rows
 table_empty_section: Empty state
 table_copy_section: Copy as markdown
+table_virtual_section: 30,000 virtual rows, sorting, and export
+table_sort_section: Sort by date or name
 table_date: Date
 table_name: Name
 table_address: Address
@@ -482,6 +484,8 @@ dialog_center: Centered
 dialog_modeless: Modeless
 dialog_title: Confirm changes
 dialog_body: Review the details before continuing.
+dialog_long: Long confirmation text
+dialog_long_body: Review the details before continuing. Only the body scrolls, so the actions stay available while you read.
 dialog_cancel: Cancel
 dialog_confirm: Confirm
 drawer_basic: Four directions

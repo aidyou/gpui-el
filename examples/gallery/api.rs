@@ -517,6 +517,18 @@ const TABLE: &[Row] = &[
         "单元格文字、自定义单元格内容和自定义表头内容；文字按列对齐方式换行。",
     ),
     (
+        "Column::sortable, sortable_custom",
+        "column key + Fn(&T, &T) → Ordering / column key · —",
+        "Enable sorting with a stable, unique column key. Custom sorting leaves the provided order unchanged.",
+        "用唯一、稳定的列键启用排序。自定义排序不改变传入的数据顺序。",
+    ),
+    (
+        "Table::row_key, default_sort, sort",
+        "Fn(&T) → ElementId / TableSort / Option<TableSort> · —",
+        "Use unique row identities, set an initial local sort, or control the sorting state. Over 4,096 rows, local sorting requires from_shared_rows.",
+        "为行指定唯一标识、设置初始排序或受控状态。超过 4,096 行时，本地排序需使用 from_shared_rows。",
+    ),
+    (
         "Column::align, header_align",
         "TableAlign · Left",
         "Aligns cells, and the header separately when given.",
@@ -553,18 +565,32 @@ const TABLE: &[Row] = &[
         "为指定行绘制状态底色，替代上游的 row-class-name。",
     ),
     (
-        "Table::copyable",
-        "bool · false",
-        "A native addition: shows a control in the table's top-right corner while hovered. Its tooltip reads Copy as markdown, and the click puts the whole table on the clipboard as Markdown, confirming next to the icon for three seconds.",
-        "原生新增：指针经过表格时在右上角显示复制控件。悬停提示「复制为 Markdown」，点击把整张表格以 Markdown 写入剪贴板，并在图标旁显示三秒的复制成功提示。",
+        "Table::copyable, copy_limit",
+        "bool / usize · false / 4 MiB",
+        "Hover or focus the Markdown action. Oversized tables offer file export instead of overwriting the clipboard; zero always exports.",
+        "悬停或聚焦显示 Markdown 操作。超限改为文件导出，不覆盖剪贴板；设为 0 总是导出。",
+    ),
+    (
+        "Table::from_shared_rows, virtualized",
+        "Rc<Vec<T>> / bool · false",
+        "Reuse the data snapshot and render fixed-height visible rows. The body is capped at 320 logical pixels unless a height is set.",
+        "共享数据快照，只构建视口附近的固定高度行。未设置高度时，表体最多 320 逻辑像素。",
     ),
 ];
-const TABLE_EVENTS: &[Row] = &[(
-    "Table::onrowclick",
-    "&T, usize, &ClickEvent, &mut Window, &mut App",
-    "Activates a row; reports the row data and its index.",
-    "点击某行时触发；上报行数据与索引。",
-)];
+const TABLE_EVENTS: &[Row] = &[
+    (
+        "Table::onrowclick",
+        "&T, usize, &ClickEvent, &mut Window, &mut App",
+        "Activates a row; reports the row data and its display index.",
+        "点击某行时触发；上报行数据及其显示索引。",
+    ),
+    (
+        "Table::onsortchange",
+        "Option<TableSort>, &mut Window, &mut App",
+        "Header activation requests ascending, descending, or no sort. With sort(...), the host applies the requested state.",
+        "激活表头时请求升序、降序或取消排序。使用 sort(...) 时由宿主应用请求的状态。",
+    ),
+];
 const SPACE: &[Row] = &[
     (
         "el_space(), Space::new, child, children",
@@ -2542,30 +2568,50 @@ const DIALOG: &[Row] = &[
         "控制几何与页眉/页脚对齐。",
     ),
     (
-        "modal, close_on_click_modal, close_on_press_escape, show_close",
-        "bool · true / true / true / true",
-        "Configure the scrim and user close paths.",
-        "配置遮罩与用户关闭路径。",
+        "modal, show_backdrop, close_on_click_modal, close_on_press_escape, show_close",
+        "bool · all true",
+        "Set modality and backdrop visibility independently, and choose user dismissal paths.",
+        "分别设置模态阻断与遮罩显隐，并配置用户关闭路径。",
     ),
     (
         "draggable, overflow",
         "bool · false",
-        "Drag the dialog by its panel and optionally allow viewport overflow.",
-        "通过面板拖动对话框，并可选择允许越出视口。",
+        "Drag from the title bar, excluding the close button and custom header content. Optionally allow viewport overflow.",
+        "从标题栏拖动对话框；关闭按钮和自定义页眉内容不触发拖动。可选择允许越出视口。",
     ),
     (
-        "before_close, accessibility_label",
-        "Fn -> bool / SharedString",
-        "Gate close requests synchronously and name the dialog.",
-        "同步拦截关闭请求并为对话框命名。",
+        "before_close, before_close_async",
+        "Fn -> bool / Fn -> Future<Output = bool>",
+        "Approve or reject user close requests; the last guard set takes precedence.",
+        "同意或拒绝用户关闭请求；最后设置的守卫生效。",
+    ),
+    (
+        "initial_focus, accessibility_label",
+        "FocusHandle / SharedString",
+        "Choose an initial control within the dialog and override the accessible name.",
+        "指定对话框内的初始焦点，并可覆盖无障碍名称。",
     ),
 ];
-const DIALOG_EVENTS: &[Row] = &[(
-    "onopen, onclose",
-    "&mut Window, &mut App",
-    "The controlled open state changes or a user close request is accepted.",
-    "受控打开状态变化，或用户关闭请求被接受。",
-)];
+const DIALOG_EVENTS: &[Row] = &[
+    (
+        "onopen, onopened",
+        "&mut Window, &mut App",
+        "Opening starts / settles.",
+        "开始打开／打开完成。",
+    ),
+    (
+        "onclose",
+        "&mut Window, &mut App",
+        "A user close request is approved; the host sets open(false).",
+        "用户关闭请求获准，由宿主设置 open(false)。",
+    ),
+    (
+        "onclosing, onclosed",
+        "&mut Window, &mut App",
+        "Controlled closing starts / settles.",
+        "受控关闭开始／关闭完成。",
+    ),
+];
 const DRAWER: &[Row] = &[
     (
         "el_drawer(), Drawer::new, id, open",

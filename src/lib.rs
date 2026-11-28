@@ -144,9 +144,10 @@
 //! `table.scss` for its basic subset: typed columns with fixed or distributed
 //! widths, header and cell alignment, stripes, borders, three sizes, a fixed
 //! header over a scrolling body, status row colors, row clicks, and an empty
-//! state. Sorting, selection, filtering, fixed columns, tree data, and summary
-//! rows are not reproduced. The gallery's API and event reference tables are
-//! built with it.
+//! state. Ordinary and virtual rows share header sorting, stable row keys, and
+//! the Markdown copy/export order. Checkbox selection, filtering, fixed
+//! columns, tree data, and summary rows are not reproduced. The gallery's API
+//! and event reference tables are built with it.
 //!
 //! Button styles were checked against Element Plus Theme Chalk's `button.scss`,
 //! `mixins/_button.scss`, and light/dark variables. The native sample switches
@@ -320,7 +321,7 @@ pub use splitter::{
 };
 pub use steps::{StepItem, StepStatus, Steps, StepsDirection, el_steps};
 pub use switch::{Switch, SwitchSize, el_switch};
-pub use table::{Column, Table, TableAlign, TableSize, el_table};
+pub use table::{Column, Table, TableAlign, TableSize, TableSort, TableSortOrder, el_table};
 pub use tabs::{TabPane, TabValue, Tabs, TabsPosition, TabsType, el_tabs};
 pub use tag::{CheckTag, Tag, TagEffect, TagSize, TagType, el_check_tag, el_tag};
 pub use text::{Text, TextSize, TextType, el_text};

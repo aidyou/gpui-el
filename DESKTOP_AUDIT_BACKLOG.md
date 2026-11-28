@@ -1,0 +1,49 @@
+# gpui-el 桌面组件审核：待整改清单
+
+审核基线：Rust `804e492`，`gpui-fast =0.1.19`；上游为本地 `element-plus-dev`，宪章所列三份主题文件和 README 所列两份 pnpm 文件指纹已核对。整套快照仍未绑定公开 commit 或完整归档，未运行浏览器对照。范围为 [`src/lib.rs` 的公开组件](src/lib.rs#L264)、展厅及本地上游组件目录；先做全库基本功能、事件和样式入口筛查，再深查下列热点。未列出的组件或能力不代表通过三端验收；本文件只记录需要修改或补验的条目，不重复列已知可用能力。
+
+**优先级**：P0 发布阻断（核心操作、隔离或无障碍）；P1 高频桌面缺口、性能或主题能力；P2 后续能力与交付。**证据**：「源码」表示可直接看到实现或缺失；「风险／待实测」表示实际表现尚无目标后端复现。以下验收均按 [宪章](CONSTITUTION.md) 执行。建议顺序：共享浮层与模态 → Table 大数据路径（可并行）→ 输入和键盘 → 状态色 → 功能扩展。不要把 Vue/CSS 机制当成整改项。
+
+## P0 · 浮层、模态与基础键盘
+
+| ID / 证据 | 待整改范围 | 验收条件 |
+| --- | --- | --- |
+| M01 · 源码 | **Drawer：补齐模态焦点与输入隔离。** [Drawer](src/drawer.rs#L215) 打开时将焦点给面板，关闭状态变化即尝试恢复；缺少模态内 Tab／Shift+Tab 回绕、初始焦点和有效后备。 | Tab 和反向 Tab 只在最上层模态内循环；背景按钮、滚轮和冲突快捷键在离场结束前不触发；焦点仅恢复一次，原触发器失效时落到后备。 |
+| M02 · 源码 | **Drawer 与通用 Transition：补齐受控生命周期和动画中断。** [Drawer](src/drawer.rs#L198) 的 `onclose` 仅报告获准的用户请求，守卫只能同步判断，缺少阶段完成事件；[Transition](src/transition.rs#L156) 首次不可见及快速反转仍需核对。 | 区分请求、受控值切换与完成阶段；首次关闭无绘制、命中、焦点或续帧。覆盖异步确认与拒绝、过期请求、快速反转及清理。 |
+| M03 · 待实测 | **Dialog 目标桌面交互验收。** | 测试窄窗、长中文、全屏客户区、缩放、窗口失焦和标题拖出释放；核对普通模式默认顶部位置，确认从面板内拖出不会误触遮罩关闭，并覆盖模态、隐藏遮罩和非模态三种输入行为。 |
+| M04 · 源码 | **浮层层级缺少拥有者。** Picker/Select 用固定深度 0，Tooltip 系列用 10，Dialog/Drawer 用 20，消息用 30；同批延迟绘制按优先级排序，GPUI 又分轮处理嵌套层，不能只靠数字断言所有嵌套均遮挡或均正确。见 [`popup_priority`](src/theme.rs#L316)、[Select](src/select.rs#L1344)、[Tooltip](src/tooltip.rs#L628)、[Dialog](src/dialog.rs#L497)。 | 用「窗口 → 父层 → 子层」归属管绘制、命中、Esc 与外点。Dialog/Drawer 内打开 Select、DatePicker、Dropdown、Popconfirm；再开另一模态，旧子层不能盖住新模态。分别测试跨窗口独立、遮罩不误认子层点击、单次 Esc 只作用于当前层。 |
+| P01 · 源码 | **选择器浮层用固定高度预判，而非面板实测。** [Select](src/select.rs#L1102)、[AutoComplete](src/auto_complete.rs#L746)、[ColorPicker](src/color_picker.rs#L834)、[TimePicker](src/time_picker.rs#L713)、[Cascader](src/cascader.rs#L860)、[TreeSelect](src/tree_select.rs#L682) 分别使用 278/284/364/244/304/304 px 阈值；短菜单可能不必要翻转，两侧均未达固定阈值时可能选择空间更小的一边。**DatePicker 不应算作完全不翻转**：它用 [`.attach`](src/date_picker.rs#L1383)，当前 GPUI 已按实测尺寸比较反向溢出；仍缺少统一回退契约与超尺寸兜底验证。**Tooltip／Popover／Popconfirm／Dropdown** 已共享部分四向计算，[`popup.rs`](src/popup.rs#L115) 的完全放不下分支仍只钳制、箭头是固定对齐；Tooltip 先用默认尺寸再重测，[Focus 触发](src/tooltip.rs#L476) 实际监听 Enter/Space，不是焦点进入。Menu 已有自身的边缘定位，不另列“未翻转”。上游参考 `select/src/select.ts`、`tooltip/src/content.ts` 的 placement/fallback 语义。 | 统一实测几何与允许方向，按规则回退、侧向平移及限高宽、内滚；短/长内容、可过滤结果异步变高、一侧可放/两侧都放不下、八个边角、双面板与多级菜单、嵌套滚动移锚、窗口变化、高 DPI、锚点离屏均验证；箭头仍指向锚点，不先闪现错误方向。Focus 模式 Tab 进入可打开、焦点离开可关闭，不能把需要的操作误放在不可获焦 Tooltip。 |
+| K01 · 源码 | **Input 的编辑键与撤销。** [A/C/X/V 分支](src/input.rs#L1656) 仅判断 `modifiers.control`，没有 macOS Command 对应；方向键词边界也只看 Ctrl。输入已有 IME 通路，但内部 `onkeydown` 过滤先于本地 `marked` 检查，Select、AutoComplete、Picker 等包装层需验证不会抢 Enter/Esc。实现未提供撤销栈和离开输入框拖选自动滚动；不把展厅代码块已实现的 macOS 复制误列成缺项。 | macOS Cmd+A/C/X/V、Cmd+Z/Shift+Cmd+Z、Option 词移动；Windows/Linux Ctrl 编辑键及约定重做键。覆盖中文候选 Enter/Esc、一次组合只产生一次提交、粘贴换行、撤销组、只读仍可复制、选择 Unicode 文本和拖出字段自动滚动。 |
+| K02 · 源码／待实测 | **原生可访问语义不完整。** 重点核对 [Dialog](src/dialog.rs#L493)、[Drawer](src/drawer.rs#L391) 的角色及模态属性、[Button](src/button.rs#L410) 的禁用/加载、Checkbox/Radio/Switch/Slider 的选中/混合/数值，Form 错误关联、Message/Notification 公告以及 Table 网格/表头。部分 `aria_label` 或角色不等同完整的原生桥接；尚未实测读屏。 | 以 VoiceOver、Narrator、Orca 验证角色、名字、值、状态、焦点、错误与必要公告；后端不支持必须明确列平台和缺失能力。重要动作均可键盘完成；不能仅靠颜色、hover 或拖拽。 |
+
+## P1 · 性能、桌面功能与状态色
+
+| ID / 证据 | 待整改范围 | 验收条件 |
+| --- | --- | --- |
+| T01 · 待实测 | **Table 大数据与原生导出验收。** | 按 §6.1 测 1 万／10 万／30 万行 × 10 列的 release 帧百分位与内存，验证滚动命中、跨视口选区与可变行高／列虚拟化需求。实机验证系统保存窗口、取消和失败反馈、写入吞吐；复核 4 MiB／10,000 单元格阈值。 |
+| T02 · 源码 | **Table：当前行、多选、筛选、固定列与分页。** 树形、汇总与展开行按场景延期。 | 键盘与指针均能操作当前行和多选，禁用行跳过，以业务行键保持选中；排序后切页、翻页后固定列仍与表头对齐；支持宿主筛选和服务端分页。本地先对完整结果排序再切页。复制／导出明确区分当前页与完整结果。 |
+| T03 · 源码 | **大选项集合。** [Select](src/select.rs#L1118)、[AutoComplete](src/auto_complete.rs#L761)、[Cascader](src/cascader.rs#L887)、[TreeSelect](src/tree_select.rs#L684)、[Transfer](src/transfer.rs#L577) 对可见集合仍批量生成选项元素，部分树还需要展开数据平铺；没有 Table V2 式视口路径。对照 `select-v2.md`、`tree-v2.md`，优先复用已有组件而非复制 Web 组件体系。 | 1 万项/节点测试展开、滚动、过滤、异步刷新。只构建视口和有限预渲染，取消过期工作，活动项始终可见，稳定键维护选中；不滚动重做完整索引，提供分页或懒加载入口。 |
+| F01 · 源码 | **Dropdown/Menu/Tabs 的长菜单和键盘。** [Dropdown](src/dropdown.rs#L315) 上下/Home/End 直接按数组索引处理，不跳禁用项，限高路径未显式吞滚轮；[Tabs](src/tabs.rs#L362) 不应把“可方向切换”视作溢出导航和组合焦点全部完成，缺滚动导航；[Menu](src/menu.rs#L2021) 的级联指针过渡、键盘与边界命中待补验。 | Tab 进出、方向键跳过禁用，菜单高亮滚动跟随、Enter/Space 只执行一次、Esc 恢复触发器、右键入口有键盘替代；菜单达边界滚轮不泄漏；窄窗口用键盘仍可到达所有标签。 |
+| F02 · 源码 | **Drawer 可调整尺寸及方向动效。** Drawer [显式 `size(f32)` 只接受逻辑像素](src/drawer.rs#L125)，30% 只是内部默认，宽高直接传给边缘面板、缺 resizable 和按方向位移。上游 `drawer.md` 支持 px/百分比、可调尺寸及边界，默认关闭销毁策略亦与当前实现需核对。 | `Px/Ratio` 类型化设置；四向、最小/最大、窗口缩小、键盘调节；复用 Splitter 的可用交互机制；进出与减少动态效果可预测。与 M02 一并定义关闭后子树状态保留、延迟及销毁取舍，不添加 Vue transition class。 |
+| F03 · 源码 | **选择器实用能力。** Select 多选仍为逗号摘要，缺逐项可访问移除、垂直空间允许时的标签和折叠提示，以及自定义选项内容；Select/AutoComplete 没有上游 `debounce` 等远程交互保障。Cascader/TreeSelect 缺懒加载与定制节点；Transfer 缺自定义项内容。参考 [库源码模块](src/lib.rs#L265) 和上游 `select.md`、`autocomplete.md`、`cascader.md`、`tree-select.md`、`transfer.md`。 | 用标签或折叠清单逐一移除、保留禁用值；异步过期响应不覆盖新结果，有加载/空态/失败处理；大列表和延迟加载不打断键盘选项导航，选项自定义不丢语义。 |
+| F04 · 源码 | **时间与表单工作流。** [TimePicker](src/time_picker.rs#L405) 缺范围；[DatePicker](src/date_picker.rs#L886) 已有日期范围与多选，不重复实现，补 datetime 与常用快捷日期；Input 多行缺 `autosize`，先补自适应高度而非 Web resize 样式。Form [模型与规则](src/form.rs#L54) 仍以手工字符串模型/同步规则为主，缺可取消异步校验、提交后的错误滚动聚焦和常用控件统一校验事件（例如 InputNumber）。对照上游 `time-picker.md`、`datetime-picker.md`、`input.md`、`form.md`。 | 开始/结束值受控，范围不能倒置且禁用时段正确；确认、取消、清空和切换模式不产生重复事件。异步校验以最新值为准，失败聚焦首错（可配置）；用一个真实组合表单覆盖输入、选择、校验、提交和反馈。 |
+| C01 · 源码 | **主题只有明暗/动效/字体配置，无调色板角色及高对比路径。** [Theme](src/theme.rs#L7) 多个组件仍直接引用 `PRIMARY`/`WHITE`。示例：`#ffffff` 对 `#409eff` 的 sRGB 对比约 2.78:1；这不等于全部控件实测失败，但意味着不能把该对直接用于满足 §3.2 的高对比前景。 | 公共语义覆盖支持品牌、焦点、表面、反馈与禁用；兼容现有默认色和局部覆盖。测试明/暗/高对比和宿主动态切换；先计算前后景（含遮罩合成）再验图，并记录基线偏离。 |
+| C02 · 源码 | **实例色要分角色，不重复加 `active_color`。** [Slider](src/slider.rs#L305)、[Checkbox](src/checkbox.rs#L212)、[Radio](src/radio.rs#L199)、[Switch](src/switch.rs#L222) 已有 active/inactive；缺的是 Slider 轨道/手柄/焦点的细分、Checkbox 勾号或半选标记与填充分离（[当前取白色](src/checkbox.rs#L253)）、Radio 选中标记及 Switch 滑块/内文前景等独立能力。另查 [CapsuleSegments](src/capsule.rs#L160)、[Tabs](src/tabs.rs#L417)、[Select](src/select.rs#L922)、[DatePicker](src/date_picker.rs#L1864)、[TimePicker](src/time_picker.rs#L763)、[Splitter](src/splitter.rs#L639) 的活动色，它们缺相应实例覆盖。Scrollbar 拇指状态、CheckTag 选中状态、Steps 当前/完成、反馈表面与错误色优先纳入共享角色，再按场景决定是否需要局部 setter。 | 两个实例分别覆盖且互不影响，预设与显式覆盖的调用顺序无关；标记、手柄、焦点、滑过、禁用与高对比有独立断言。展厅 API 表写出具体覆盖哪一个绘制角色。 |
+| S01 · 源码／待实测 | **内部滚动、层内反馈与可达性。** [Transfer 两面板](src/transfer.rs#L577) 缺显式滚轮停止；Dropdown 见 F01。Scrollbar／Splitter 在平台间的触控板、边界命中、键盘和焦点需补矩阵。Loading 和 Transition 的动画续帧、滚动缓存冻结、退出清理和减少动态效果未在真实后端验证。Alert／Message／Notification 补可访问反馈和计时策略：关键反馈不要仅靠定时消失，焦点/hover 持有时能读完，多个消息不遮挡关键控件。 | 含嵌套场景时内滚优先且边界不泄漏；动画可见时推进、离场/减少动效停止；计时消息有合适暂停/关闭和读屏提示。真机需覆盖长内容、高 DPI、不同输入设备及窗口失焦。 |
+
+## P2 · 组件缺口取舍与发布验收
+
+- [ ] **缺席但建议纳入近期桌面能力**（源码：上游 `docs/en-US/component/` 有独立条目，Rust 公共入口未见对应用途）：Tree（文件/设置树，可共享 TreeSelect 数据模型与虚拟列表）、Pagination（大数据的替代访问）、Progress（导入/导出反馈）、可组合 Empty（空数据/搜索无结果）、MessageBox 等价能力（复用修正后的 Dialog 提供确认/取消等，勿先单独复制一套模态）。文件上传若有宿主需求，先提供原生文件对话框/拖放、进度、取消与重试的集成契约；网络传输交给宿主。
+- [ ] **按场景评估，而非直接排除。** Calendar、TimeSelect、独立 Date/ColorPickerPanel、InputTag、Mention、InputOTP、Descriptions、Card、Divider、Collapse、Image、Avatar、Badge、Statistic、Result、Timeline、Skeleton、PageHeader、Carousel、Anchor、Affix、Backtop、Tour、Watermark、InfiniteScroll 等，不安排为本轮发布阻断：出现明确桌面业务场景再评审是否用 GPUI 组合、复用现有控件或提供独立 API。Config Provider 的主题/语言能力并入宿主配置，是否需要局部配置由多窗口/同窗口多主题场景驱动；Segmented 先评估扩展 CapsuleSegments，而非重复造一套；Table V2／Select V2／Tree V2 的性能契约按 T01/T03 落实，不要求同名组件。
+- [ ] **补展厅验收场景。** 两个组合页即可覆盖核心路径：嵌套模态 + 表单（含贴边下拉、中文 IME、焦点循环、异步关闭）；大表（有固定数据集、可见行计数、筛选、选区、滚动与复制）。核对新增 API 表、事件表、双语提示和代码片段；抽查基础布局/展示组（Button/Link/Icon/Text/Tag/Row/Col/Container/Space）在窄窗口、长中文、大字体、分数缩放与焦点状态下没有回归。
+- [ ] **目标桌面与发布包尚待验收。** 按 §5.5 记录 macOS、Windows、X11、Wayland，包含窗口装饰、标题栏、系统快捷键、跨屏缩放、剪贴板、IME、读屏与主题；锁定完整上游版本/归档、保留计算样式或截图。正式发布前再走 `cargo package --list`、`cargo publish --dry-run` 与干净环境启动；本次不发布。
+
+## 待复现的长内容报告
+
+- 分别核对 Message、Popconfirm 和宿主自定义 Confirm。覆盖长中文换行、连续无空格字符串、窄窗边界和可见操作区；确认类使用有界正文并保持操作可达，短暂 Message 优先保证布局、可读时间和替代承载方式。
+
+## 初次源码筛查的验证记录
+
+- `cargo test --all-targets --offline`：236 通过、1 忽略（展厅性能探针）；`cargo test --doc --offline`：10 通过。`cargo fmt --check`、`cargo check --examples --offline`、`cargo clippy --offline --all-targets -- -D warnings` 均通过。
+- `cargo test --offline --example gallery perf_draw -- --ignored --nocapture` 通过。无界面测试窗口为 1440×1000，减少动效，每页预热后取 30 次 `draw().clear()` 均值。Table 展厅页约 0.115 ms/draw（默认）、0.120 ms/draw（脚本指定的展开集）。[探针](examples/gallery/perf.rs#L16) 是小样例重复绘制，不是大表滚动测试，也不测端到端呈现、百分位或峰值内存。release 探针两次在时限内未完成，无 release 数据。
+- 本轮环境无可用 `DISPLAY`／`WAYLAND_DISPLAY`，未实测 Linux 图形会话，也未运行 macOS、Windows 或读屏。上面标注的源码问题不等于已复现用户报告的每个交互异常。未修改运行时代码。

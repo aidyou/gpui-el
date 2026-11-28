@@ -6,24 +6,26 @@
 //! status row backgrounds, row clicks, and an empty state. Text selection and
 //! wheel containment are native additions: dragging inside text cells selects
 //! and copies plain text, and the scrolling body never forwards wheel deltas to
-//! an outer scroll container. `copyable` is another native addition: while the
-//! pointer is over the table, a control sits in the top-right corner, labels
-//! itself "Copy as markdown" on hover, and puts the whole table on the
-//! clipboard as Markdown, confirming next to the icon for three seconds.
+//! an outer scroll container. `copyable` adds a top-right Markdown copy or file export control.
+//! It only serializes rows after activation and never copies a partial table.
 //! Headers use the bold face and the body text color instead of Theme Chalk's
 //! weight 600 on secondary text, which native font stacks render as plain,
 //! faded labels. Like the other components, the table renders in the theme's
 //! resolved font family, because a weight only reaches the screen when that
-//! family has a bold face. Sorting, row selection, filtering, fixed columns,
+//! family has a bold face. Row checkbox selection, filtering, fixed columns,
 //! tree data, lazy loading, and summary rows are not reproduced.
 
 use std::{
+    any::Any,
     cell::{Cell as BoundsCell, RefCell},
+    cmp::Ordering,
+    io::{self, BufWriter, Write},
     ops::Range,
     panic::Location,
+    path::Path,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui::{
@@ -84,6 +86,267 @@ fn justified(align: TableAlign, el: Div) -> Div {
     }
 }
 
+/// Direction of a table's active sort.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableSortOrder {
+    Ascending,
+    Descending,
+}
+
+/// An active sort, identified by the column's stable, non-localized key.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TableSort {
+    pub column: SharedString,
+    pub order: TableSortOrder,
+}
+
+impl TableSort {
+    pub fn new(column: impl Into<SharedString>, order: TableSortOrder) -> Self {
+        Self {
+            column: column.into(),
+            order,
+        }
+    }
+}
+
+fn next_sort(column: &SharedString, active: Option<&TableSort>) -> Option<TableSort> {
+    match active
+        .filter(|sort| sort.column == *column)
+        .map(|sort| sort.order)
+    {
+        Some(TableSortOrder::Ascending) => {
+            Some(TableSort::new(column.clone(), TableSortOrder::Descending))
+        }
+        Some(TableSortOrder::Descending) => None,
+        None => Some(TableSort::new(column.clone(), TableSortOrder::Ascending)),
+    }
+}
+
+/// A view into a data snapshot. Only sorted tables allocate an index order.
+struct Rows<T> {
+    source: Rc<Vec<T>>,
+    order: Option<Rc<Vec<usize>>>,
+}
+
+impl<T> Clone for Rows<T> {
+    fn clone(&self) -> Self {
+        Self {
+            source: self.source.clone(),
+            order: self.order.clone(),
+        }
+    }
+}
+
+impl<T> Rows<T> {
+    fn new(source: Rc<Vec<T>>) -> Self {
+        Self {
+            source,
+            order: None,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.source.len()
+    }
+
+    fn get(&self, index: usize) -> Option<&T> {
+        let source_index = match &self.order {
+            Some(order) => *order.get(index)?,
+            None => index,
+        };
+        self.source.get(source_index)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (usize, &T)> {
+        (0..self.len()).filter_map(|index| self.get(index).map(|row| (index, row)))
+    }
+
+    fn same_view(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.source, &other.source)
+            && match (&self.order, &other.order) {
+                (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
+type RowKey<T> = Rc<dyn Fn(&T) -> ElementId>;
+type SortChange = Rc<dyn Fn(Option<TableSort>, &mut Window, &mut App)>;
+
+struct Sortable<T> {
+    key: SharedString,
+    compare: Option<Compare<T>>,
+}
+
+struct SortState<T> {
+    requested: Option<TableSort>,
+    output: Option<(TableSort, Rows<T>)>,
+    pending: Option<PendingSort<T>>,
+}
+
+type PendingSort<T> = (TableSort, Rc<Vec<T>>, Task<()>);
+const SORT_BATCH: usize = 1024;
+const INLINE_SORT_LIMIT: usize = 4096;
+
+fn compare_rows<T>(
+    data: &[T],
+    compare: &Compare<T>,
+    order: TableSortOrder,
+    a: usize,
+    b: usize,
+) -> Ordering {
+    let result = match (data.get(a), data.get(b)) {
+        (Some(a), Some(b)) => compare(a, b),
+        _ => a.cmp(&b),
+    };
+    match order {
+        TableSortOrder::Ascending => result,
+        TableSortOrder::Descending => result.reverse(),
+    }
+}
+
+/// Stable merge sort over indexes. UI-bound comparators stay on the UI
+/// thread, but large snapshots yield between bounded batches.
+async fn sort_large<T>(
+    data: &[T],
+    compare: Compare<T>,
+    direction: TableSortOrder,
+    executor: &gpui::BackgroundExecutor,
+) -> Vec<usize> {
+    let cmp = |a, b| compare_rows(data, &compare, direction, a, b);
+    let mut order = Vec::with_capacity(data.len());
+    let mut since = std::time::Instant::now();
+    for start in (0..data.len()).step_by(SORT_BATCH) {
+        let mut batch: Vec<_> = (start..(start + SORT_BATCH).min(data.len())).collect();
+        batch.sort_by(|a, b| cmp(*a, *b));
+        order.extend(batch);
+        if since.elapsed() >= Duration::from_millis(2) {
+            executor.timer(Duration::from_millis(1)).await;
+            since = std::time::Instant::now();
+        }
+    }
+    let mut next = Vec::with_capacity(data.len());
+    let mut width = SORT_BATCH;
+    while width < order.len() {
+        next.clear();
+        for pair in order.chunks(width.saturating_mul(2)) {
+            let (left, right) = pair.split_at(width.min(pair.len()));
+            let (mut left, mut right) = (left.iter().peekable(), right.iter().peekable());
+            loop {
+                let item = match (left.peek(), right.peek()) {
+                    (Some(a), Some(b)) if cmp(**a, **b).is_gt() => right.next(),
+                    (Some(_), _) => left.next(),
+                    (None, Some(_)) => right.next(),
+                    (None, None) => break,
+                };
+                next.extend(item.copied());
+                if next.len() % SORT_BATCH == 0 && since.elapsed() >= Duration::from_millis(2) {
+                    executor.timer(Duration::from_millis(1)).await;
+                    since = std::time::Instant::now();
+                }
+            }
+        }
+        std::mem::swap(&mut order, &mut next);
+        width = width.saturating_mul(2);
+    }
+    order
+}
+
+impl<T: 'static> SortState<T> {
+    fn rows(
+        entity: &Entity<Self>,
+        rows: Rc<Vec<T>>,
+        active: Option<(&TableSort, &Compare<T>)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Rows<T>, bool) {
+        let Some((sort, compare)) = active else {
+            if entity.read(cx).pending.is_some() || entity.read(cx).output.is_some() {
+                entity.update(cx, |state, _| {
+                    state.pending = None;
+                    state.output = None;
+                });
+            }
+            return (Rows::new(rows), false);
+        };
+        if let Some((_, result)) = entity
+            .read(cx)
+            .output
+            .as_ref()
+            .filter(|(last_sort, result)| last_sort == sort && Rc::ptr_eq(&result.source, &rows))
+            .cloned()
+        {
+            if entity.read(cx).pending.is_some() {
+                entity.update(cx, |state, _| state.pending = None);
+            }
+            return (result, false);
+        }
+        if rows.len() <= INLINE_SORT_LIMIT {
+            let mut order: Vec<_> = (0..rows.len()).collect();
+            order.sort_by(|a, b| compare_rows(&rows, compare, sort.order, *a, *b));
+            let result = Rows {
+                source: rows,
+                order: Some(Rc::new(order)),
+            };
+            entity.update(cx, |state, _| {
+                state.pending = None;
+                state.output = Some((sort.clone(), result.clone()));
+            });
+            return (result, false);
+        }
+        if !entity
+            .read(cx)
+            .pending
+            .as_ref()
+            .is_some_and(|(pending, data, _)| pending == sort && Rc::ptr_eq(data, &rows))
+        {
+            let data = rows.clone();
+            let compare = compare.clone();
+            let requested = sort.clone();
+            let weak = entity.downgrade();
+            let task = window.spawn(cx, async move |cx| {
+                let order =
+                    sort_large(&data, compare, requested.order, cx.background_executor()).await;
+                let _ = cx.update(|window, cx| {
+                    if let Some(entity) = weak.upgrade() {
+                        entity.update(cx, |state, cx| {
+                            state.output = Some((
+                                requested,
+                                Rows {
+                                    source: data,
+                                    order: Some(Rc::new(order)),
+                                },
+                            ));
+                            cx.notify();
+                        });
+                        window.refresh();
+                    }
+                });
+            });
+            entity.update(cx, |state, _| {
+                state.pending = Some((sort.clone(), rows.clone(), task))
+            });
+        }
+        // Keep the previous order while the new one is being computed.
+        let previous = entity
+            .read(cx)
+            .output
+            .as_ref()
+            .and_then(|(_, view)| Rc::ptr_eq(&view.source, &rows).then(|| view.clone()));
+        (previous.unwrap_or_else(|| Rows::new(rows)), true)
+    }
+
+    fn new(requested: Option<TableSort>) -> Self {
+        Self {
+            requested,
+            output: None,
+            pending: None,
+        }
+    }
+}
+
 /// A byte offset inside one text cell. Ordered row-major so selection
 /// endpoints compare directly and ranges span cells in reading order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,6 +375,10 @@ struct Selection {
     /// for that gesture so dragging text does not also activate the row.
     dragged: bool,
     cells: Rc<RefCell<Vec<CellText>>>,
+    row_identity: Option<ElementId>,
+    source: Option<Rc<dyn Any>>,
+    order: Option<Rc<Vec<usize>>>,
+    sort: Option<TableSort>,
 }
 
 impl Selection {
@@ -123,7 +390,77 @@ impl Selection {
             dragging: false,
             dragged: false,
             cells: Rc::new(RefCell::new(Vec::new())),
+            row_identity: None,
+            source: None,
+            order: None,
+            sort: None,
         }
+    }
+
+    fn clear(&mut self) {
+        self.anchor = None;
+        self.head = None;
+        self.row_identity = None;
+        self.dragging = false;
+        self.dragged = false;
+    }
+
+    fn reconcile<T: 'static>(
+        &mut self,
+        rows: &Rows<T>,
+        key: Option<&RowKey<T>>,
+        sort: Option<&TableSort>,
+        shared: bool,
+    ) {
+        let previous = self
+            .source
+            .as_ref()
+            .and_then(|source| source.clone().downcast::<Vec<T>>().ok())
+            .map(|source| Rows {
+                source,
+                order: self.order.clone(),
+            });
+        let sort_changed = self.sort.as_ref() != sort;
+        if let (Some(anchor), Some(head), Some(previous)) = (self.anchor, self.head, previous)
+            && !previous.same_view(rows)
+        {
+            if let (Some(key), Some(identity)) = (key, self.row_identity.as_ref())
+                && anchor.row == head.row
+            {
+                if !rows
+                    .get(anchor.row)
+                    .is_some_and(|row| key(row) == *identity)
+                {
+                    match rows.iter().find(|(_, row)| key(row) == *identity) {
+                        Some((index, _)) => {
+                            self.anchor = Some(CellPos {
+                                row: index,
+                                ..anchor
+                            });
+                            self.head = Some(CellPos { row: index, ..head });
+                            self.dragging = false;
+                        }
+                        None => self.clear(),
+                    }
+                }
+            } else if sort_changed
+                || (key.is_none() && (shared || previous.order.is_some() != rows.order.is_some()))
+            {
+                self.clear();
+            } else if let Some(key) = key {
+                let first = anchor.row.min(head.row);
+                let last = anchor.row.max(head.row);
+                if (first..=last).any(|index| match (previous.get(index), rows.get(index)) {
+                    (Some(old), Some(new)) => key(old) != key(new),
+                    _ => true,
+                }) {
+                    self.clear();
+                }
+            }
+        }
+        self.source = Some(rows.source.clone());
+        self.order = rows.order.clone();
+        self.sort = sort.cloned();
     }
 
     /// Selection endpoints in reading order.
@@ -164,95 +501,298 @@ impl Selection {
     }
 
     /// Selected text as tab-separated cells and newline-separated rows.
-    fn selected_text(&self) -> Option<String> {
+    fn selected_text<T>(&self, rows: &Rows<T>, columns: &[Column<T>]) -> Option<String> {
         let (start, end) = self.range()?;
         if start == end {
             return None;
         }
-        let cells = self.cells.borrow();
-        let mut picked: Vec<(usize, usize, String)> = Vec::new();
-        for cell in cells.iter() {
-            let Some(range) =
-                local_range(Some((start, end)), cell.row, cell.column, cell.text.len())
-            else {
-                continue;
-            };
-            picked.push((
-                cell.row,
-                cell.column,
-                slice_text(&cell.text, range).to_owned(),
-            ));
-        }
-        picked.sort_by_key(|(row, column, _)| (*row, *column));
-        let mut text = String::new();
-        let mut row = None;
-        for (cell_row, _, part) in picked {
-            match row {
-                Some(previous) if previous == cell_row => text.push('\t'),
-                Some(_) => text.push('\n'),
-                None => {}
+        let mut out = BoundedMarkdown {
+            bytes: Vec::new(),
+            limit: COPY_LIMIT,
+        };
+        let mut previous = None;
+        for index in start.row..=end.row {
+            let row = rows.get(index)?;
+            for (col, column) in columns.iter().enumerate() {
+                let Some(text) = column.text.as_ref().filter(|_| column.render.is_none()) else {
+                    continue;
+                };
+                if (index, col) < (start.row, start.column) || (index, col) > (end.row, end.column)
+                {
+                    continue;
+                }
+                let text = text(row, index);
+                if let Some(range) = local_range(Some((start, end)), index, col, text.len()) {
+                    if let Some(previous) = previous {
+                        out.write_all(if previous == index { b"\t" } else { b"\n" })
+                            .ok()?;
+                    }
+                    out.write_all(slice_text(&text, range).as_bytes()).ok()?;
+                    previous = Some(index);
+                }
             }
-            text.push_str(&part);
-            row = Some(cell_row);
         }
-        (!text.is_empty()).then_some(text)
+        (!out.bytes.is_empty())
+            .then(|| String::from_utf8(out.bytes).ok())
+            .flatten()
     }
 }
 
-/// Hover, copy feedback, and the pending auto-hide task for one table's
-/// Markdown copy control.
+/// Default hard limit on the UTF-8 Markdown payload sent to the clipboard.
+const COPY_LIMIT: usize = 4 * 1024 * 1024;
+const COPY_CELL_LIMIT: usize = 10_000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CopyFeedback {
+    Copied,
+    TooLarge,
+    Exported,
+    Failed,
+}
+
 struct CopyState {
     hovered: bool,
-    /// When the copy happened; the "Copied" label hides three seconds later.
-    copied: Option<Instant>,
-    /// Bumped on every copy so a timer from an earlier click cannot hide a
-    /// newer label.
+    focus: FocusHandle,
+    feedback: Option<CopyFeedback>,
+    export_only: bool,
+    exporting: bool,
     generation: u32,
-    /// The pending auto-hide, kept alive so dropping it never cancels the
-    /// timer.
     task: Option<Task<()>>,
+    export: Option<Task<()>>,
 }
 
 impl CopyState {
-    fn new() -> Self {
+    fn new(cx: &mut App) -> Self {
         Self {
             hovered: false,
-            copied: None,
+            focus: cx.focus_handle().tab_stop(true),
+            feedback: None,
+            export_only: false,
+            exporting: false,
             generation: 0,
             task: None,
+            export: None,
         }
     }
 }
 
-/// The table as GitHub-flavored Markdown: a header row, a delimiter row, then
-/// one row per record. Pipes are escaped so a value can never split a column,
-/// and newlines become spaces because a Markdown row must stay on one line.
-/// Columns with custom `render` content have no text to export and come out
-/// empty.
-fn markdown<T>(columns: &[Column<T>], rows: &[T]) -> String {
-    fn cell(text: &str) -> String {
-        text.replace('|', "\\|").replace(['\n', '\r'], " ")
+struct BoundedMarkdown {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl Write for BoundedMarkdown {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
     }
-    let headers = columns
-        .iter()
-        .map(|column| cell(&column.label))
-        .collect::<Vec<_>>()
-        .join(" | ");
-    let mut out = format!("| {headers} |\n|");
-    out.extend(columns.iter().map(|_| " --- |"));
-    out.push('\n');
-    for (index, row) in rows.iter().enumerate() {
-        let cells = columns
-            .iter()
-            .map(|column| match &column.text {
-                Some(text) => cell(&text(row, index)),
-                None => String::new(),
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+// Write runs of unescaped UTF-8 as slices, without copying an oversized cell.
+fn markdown_cell(out: &mut impl Write, text: &str) -> io::Result<()> {
+    let mut start = 0;
+    for (index, ch) in text.match_indices(['|', '\n', '\r']) {
+        if let Some(run) = text.as_bytes().get(start..index) {
+            out.write_all(run)?;
+        }
+        out.write_all(if ch == "|" { b"\\|" } else { b" " })?;
+        start = index + 1;
+    }
+    out.write_all(text.as_bytes().get(start..).unwrap_or_default())
+}
+
+fn markdown_line(
+    out: &mut impl Write,
+    cells: impl Iterator<Item = SharedString>,
+) -> io::Result<()> {
+    out.write_all(b"|")?;
+    for cell in cells {
+        out.write_all(b" ")?;
+        markdown_cell(out, &cell)?;
+        out.write_all(b" |")?;
+    }
+    out.write_all(b"\n")
+}
+
+fn markdown_header<T>(out: &mut impl Write, columns: &[Column<T>]) -> io::Result<()> {
+    markdown_line(out, columns.iter().map(|column| column.label.clone()))?;
+    markdown_delimiter(out, columns.len())
+}
+
+fn markdown_delimiter(out: &mut impl Write, count: usize) -> io::Result<()> {
+    out.write_all(b"|")?;
+    for _ in 0..count {
+        out.write_all(b" --- |")?;
+    }
+    out.write_all(b"\n")
+}
+
+fn markdown_values<'a, T>(
+    columns: &'a [Column<T>],
+    row: &'a T,
+    index: usize,
+) -> impl Iterator<Item = SharedString> + 'a {
+    columns.iter().map(move |column| {
+        column
+            .text
+            .as_ref()
+            .map(|text| text(row, index))
+            .unwrap_or_default()
+    })
+}
+
+fn markdown_row<T>(
+    out: &mut impl Write,
+    columns: &[Column<T>],
+    row: &T,
+    index: usize,
+) -> io::Result<()> {
+    markdown_line(out, markdown_values(columns, row, index))
+}
+
+fn markdown<'a, T: 'static>(
+    columns: &[Column<T>],
+    rows: impl Iterator<Item = (usize, &'a T)>,
+    limit: usize,
+) -> io::Result<String> {
+    let mut out = BoundedMarkdown {
+        bytes: Vec::new(),
+        limit,
+    };
+    markdown_header(&mut out, columns)?;
+    for (index, row) in rows {
+        markdown_row(&mut out, columns, row, index)?;
+    }
+    String::from_utf8(out.bytes).map_err(io::Error::other)
+}
+
+async fn export_markdown<T>(
+    path: &Path,
+    columns: &[Column<T>],
+    rows: &Rows<T>,
+    executor: &gpui::BackgroundExecutor,
+) -> io::Result<()> {
+    let path = path.to_owned();
+    let labels: Vec<_> = columns.iter().map(|column| column.label.clone()).collect();
+    let mut file = executor
+        .spawn(async move {
+            let parent = path
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let mut file = BufWriter::new(tempfile::NamedTempFile::new_in(parent)?);
+            markdown_line(&mut file, labels.iter().cloned())?;
+            markdown_delimiter(&mut file, labels.len())?;
+            Ok::<_, io::Error>((file, path))
+        })
+        .await?;
+    for start in (0..rows.len()).step_by(64) {
+        // Formatters may capture UI state. Only one batch crosses to the IO
+        // worker at a time, and we never build an escaped copy of a whole cell.
+        let values: Vec<Vec<_>> = (start..start.saturating_add(64).min(rows.len()))
+            .filter_map(|index| {
+                rows.get(index)
+                    .map(|row| markdown_values(columns, row, index).collect())
             })
-            .collect::<Vec<_>>()
-            .join(" | ");
-        out.push_str(&format!("| {cells} |\n"));
+            .collect();
+        file = executor
+            .spawn(async move {
+                for record in values {
+                    markdown_line(&mut file.0, record.into_iter())?;
+                }
+                Ok::<_, io::Error>(file)
+            })
+            .await?;
     }
-    out
+    // Flush away from the UI; only publish after this task is still alive and
+    // has received the finished temporary file.
+    let (file, path) = executor
+        .spawn(async move {
+            let flushed = file.0.into_inner().map_err(|error| error.into_error())?;
+            Ok::<_, io::Error>((flushed, file.1))
+        })
+        .await?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn copy_feedback(
+    state: &Entity<CopyState>,
+    result: CopyFeedback,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let generation = state.update(cx, |state, cx| {
+        state.feedback = Some(result);
+        state.generation = state.generation.wrapping_add(1);
+        cx.notify();
+        state.generation
+    });
+    let weak = state.downgrade();
+    let task = window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        let _ = cx.update(|_, cx| {
+            if let Some(state) = weak
+                .upgrade()
+                .filter(|state| state.read(cx).generation == generation)
+            {
+                state.update(cx, |state, cx| {
+                    state.feedback = None;
+                    cx.notify();
+                });
+            }
+        });
+    });
+    state.update(cx, |state, _| state.task = Some(task));
+}
+
+fn start_export<T: 'static>(
+    state: &Entity<CopyState>,
+    columns: Rc<Vec<Column<T>>>,
+    rows: Rows<T>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let directory = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let path = cx.prompt_for_new_path(&directory, Some("table.md"));
+    state.update(cx, |state, cx| {
+        state.feedback = None;
+        state.task.take();
+        state.exporting = true;
+        cx.notify();
+    });
+    let weak = state.downgrade();
+    let task = window.spawn(cx, async move |cx| {
+        let feedback = match path.await {
+            Ok(Ok(Some(path))) => {
+                let executor = cx.background_executor();
+                match export_markdown(&path, &columns, &rows, executor).await {
+                    Ok(()) => Some(CopyFeedback::Exported),
+                    Err(_) => Some(CopyFeedback::Failed),
+                }
+            }
+            Ok(Ok(None)) => None,
+            _ => Some(CopyFeedback::Failed),
+        };
+        let _ = cx.update(|window, cx| {
+            if let Some(state) = weak.upgrade() {
+                state.update(cx, |state, cx| {
+                    state.exporting = false;
+                    cx.notify();
+                });
+                if let Some(feedback) = feedback {
+                    copy_feedback(&state, feedback, window, cx);
+                }
+            }
+        });
+    });
+    state.update(cx, |state, _| state.export = Some(task));
 }
 
 /// Selected byte range inside one cell, or `None` when the cell is outside the
@@ -329,6 +869,7 @@ pub struct Column<T: 'static> {
     text: Option<Text<T>>,
     render: Option<Cell<T>>,
     header: Option<Header>,
+    sortable: Option<Sortable<T>>,
 }
 
 impl<T: 'static> Column<T> {
@@ -343,7 +884,37 @@ impl<T: 'static> Column<T> {
             text: None,
             render: None,
             header: None,
+            sortable: None,
         }
+    }
+
+    /// Sorts locally with a pure comparator, like Element Plus `sort-method`.
+    /// `key` must be unique among sortable columns and independent of the label.
+    /// Comparators must be fast and define a total order for the lifetime of a
+    /// snapshot. Above 4,096 rows, local sort controls are disabled unless you
+    /// use [`Table::from_shared_rows`]; the same snapshot should be reused until
+    /// its data or comparison rules change. Sorting is stable in both directions.
+    pub fn sortable(
+        mut self,
+        key: impl Into<SharedString>,
+        compare: impl Fn(&T, &T) -> Ordering + 'static,
+    ) -> Self {
+        self.sortable = Some(Sortable {
+            key: key.into(),
+            compare: Some(Rc::new(compare)),
+        });
+        self
+    }
+
+    /// Requests sorting from the host instead of reordering rows locally.
+    /// Use [`Table::sort`] for the active indicator and [`Table::onsortchange`]
+    /// to receive requests. Keys use the same rules as [`Self::sortable`].
+    pub fn sortable_custom(mut self, key: impl Into<SharedString>) -> Self {
+        self.sortable = Some(Sortable {
+            key: key.into(),
+            compare: None,
+        });
+        self
     }
 
     /// Fixes the column width in logical pixels.
@@ -393,15 +964,18 @@ impl<T: 'static> Column<T> {
 /// An Element Plus table over typed rows.
 ///
 /// Native differences: there is no DOM, so `span-method`, `row-class-name`,
-/// and CSS class props become the `row_background` color hook; sorting,
+/// and CSS class props become the `row_background` color hook; checkbox
 /// selection, filtering, fixed columns, tree data, lazy loading, and summary
 /// rows are not reproduced. `copyable` has no upstream counterpart: it adds a
 /// top-right control that copies the table as Markdown. `show-overflow-tooltip`
 /// is unnecessary because text cells clip with an ellipsis by default.
 #[derive(IntoElement)]
 pub struct Table<T: 'static> {
-    rows: Vec<T>,
+    rows: Rc<Vec<T>>,
+    shared: bool,
     columns: Vec<Column<T>>,
+    virtualized: bool,
+    copy_limit: usize,
     size: TableSize,
     stripe: bool,
     border: bool,
@@ -411,6 +985,10 @@ pub struct Table<T: 'static> {
     empty: Option<AnyElement>,
     row_background: Option<RowBackground<T>>,
     onrowclick: Option<RowClick<T>>,
+    row_key: Option<RowKey<T>>,
+    default_sort: Option<TableSort>,
+    controlled_sort: Option<Option<TableSort>>,
+    onsortchange: Option<SortChange>,
     key: ElementId,
     selectable: bool,
     copyable: bool,
@@ -432,8 +1010,11 @@ impl<T: 'static> Table<T> {
     #[track_caller]
     pub fn new(rows: impl IntoIterator<Item = T>) -> Self {
         Self {
-            rows: rows.into_iter().collect(),
+            rows: Rc::new(rows.into_iter().collect()),
+            shared: false,
             columns: Vec::new(),
+            virtualized: false,
+            copy_limit: COPY_LIMIT,
             size: TableSize::Default,
             stripe: false,
             border: false,
@@ -443,6 +1024,10 @@ impl<T: 'static> Table<T> {
             empty: None,
             row_background: None,
             onrowclick: None,
+            row_key: None,
+            default_sort: None,
+            controlled_sort: None,
+            onsortchange: None,
             key: ElementId::CodeLocation(*Location::caller()),
             selectable: true,
             copyable: false,
@@ -463,12 +1048,69 @@ impl<T: 'static> Table<T> {
         self
     }
 
-    /// Shows a copy control at the table's top-right corner while the pointer
-    /// is over the table. Hovering it labels the action, and clicking it puts
-    /// the table on the clipboard as Markdown, then confirms next to the icon
-    /// for three seconds. Off by default.
+    /// Adds a top-right Markdown action (off by default). Hover the table or
+    /// Tab to the action, then activate to copy or save. See [`Self::copy_limit`].
     pub fn copyable(mut self, copyable: bool) -> Self {
         self.copyable = copyable;
+        self
+    }
+
+    /// Share an existing data snapshot without collecting or cloning its rows.
+    #[track_caller]
+    pub fn from_shared_rows(rows: Rc<Vec<T>>) -> Self {
+        let mut table = Self::new(std::iter::empty());
+        table.rows = rows;
+        table.shared = true;
+        table
+    }
+
+    /// A unique business key for each row, independent of its display index.
+    /// Keeps row element identity and single-row text selections across reorders.
+    /// Changing the table `id` still resets all interaction state.
+    pub fn row_key<K: Into<ElementId>>(mut self, key: impl Fn(&T) -> K + 'static) -> Self {
+        self.row_key = Some(Rc::new(move |row| key(row).into()));
+        self
+    }
+
+    /// Initial sort in uncontrolled mode. Changes to this option after mount
+    /// do not replace the user's choice.
+    pub fn default_sort(mut self, sort: TableSort) -> Self {
+        self.default_sort = Some(sort);
+        self
+    }
+
+    /// Controls the current sort. `None` means source order. Remote columns
+    /// never reorder rows internally; pass the ordered results from the host.
+    pub fn sort(mut self, sort: Option<TableSort>) -> Self {
+        self.controlled_sort = Some(sort);
+        self
+    }
+
+    /// Reports a header activation: ascending, descending, then `None`.
+    /// In controlled mode the callback requests a change; the caller applies it.
+    pub fn onsortchange(
+        mut self,
+        handler: impl Fn(Option<TableSort>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.onsortchange = Some(Rc::new(handler));
+        self
+    }
+
+    /// Use fixed-height virtual rows. Set `height` or `max_height` to choose
+    /// the viewport; otherwise the body is capped at 320 logical pixels.
+    /// Content taller than the row is clipped. Indexes passed to cell and
+    /// row callbacks are display indexes, not original source indexes.
+    pub fn virtualized(mut self, virtualized: bool) -> Self {
+        self.virtualized = virtualized;
+        self
+    }
+
+    /// Maximum UTF-8 Markdown clipboard payload in bytes (default 4 MiB).
+    /// Zero always uses file export. Tables over 10,000 cells export directly
+    /// without probing each cell; smaller tables also switch to export if the
+    /// selected limit is exceeded. Text selection is independent of this option.
+    pub fn copy_limit(mut self, bytes: usize) -> Self {
+        self.copy_limit = bytes.min(COPY_LIMIT);
         self
     }
 
@@ -550,11 +1192,147 @@ impl<T: 'static> Table<T> {
     }
 }
 
+struct SortHeader<T> {
+    state: Entity<SortState<T>>,
+    active: Option<TableSort>,
+    controlled: bool,
+    change: Option<SortChange>,
+    table_key: Arc<ElementId>,
+    local_enabled: bool,
+    pending: bool,
+    applied: Option<TableSort>,
+    locale: Locale,
+}
+
+fn sort_control<T: 'static>(
+    column: &Column<T>,
+    sortable: &Sortable<T>,
+    header: &SortHeader<T>,
+    theme: &Theme,
+    content: Option<Div>,
+    align: TableAlign,
+) -> gpui::Stateful<Div> {
+    let full = content.is_some();
+    let key = sortable.key.clone();
+    let active = header.active.as_ref().filter(|sort| sort.column == key);
+    let order = header
+        .applied
+        .as_ref()
+        .filter(|sort| sort.column == key)
+        .map(|sort| sort.order);
+    let messages = header.locale.table_messages();
+    let blocked = sortable.compare.is_some() && !header.local_enabled;
+    let status = if blocked {
+        &messages.sort_needs_snapshot
+    } else if active.is_some() && header.pending {
+        &messages.sorting
+    } else {
+        match order {
+            Some(TableSortOrder::Ascending) => &messages.sort_ascending,
+            Some(TableSortOrder::Descending) => &messages.sort_descending,
+            None => &messages.sort_none,
+        }
+    };
+    let primary = rgb(crate::theme::PRIMARY);
+    let neutral = rgb(theme.disabled_text());
+    let caret = |name, direction| {
+        div()
+            .h(px(7.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(if order == Some(direction) {
+                primary
+            } else {
+                neutral
+            })
+            .when(order.is_some_and(|order| order != direction), |el| {
+                el.opacity(0.)
+            })
+            .child(Icon::named(name).size(10.))
+    };
+    let state = header.state.clone();
+    let controlled = header.controlled;
+    let displayed = header.active.clone();
+    let change = header.change.clone();
+    let id = ElementId::NamedChild(header.table_key.clone(), key.clone());
+    let label = format!("{}: {status}", column.label);
+    let dark = theme.dark;
+    div()
+        .id(id)
+        .debug_selector({
+            let key = key.clone();
+            move || format!("table-sort-{key}")
+        })
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .flex()
+        .items_center()
+        .min_w_0()
+        .when(full, |el| el.size_full())
+        .when(!full, |el| el.flex_none())
+        .tooltip(move |_, cx| cx.new(|_| TableHint(label.clone().into(), dark)).into())
+        .when(!blocked, |el| {
+            el.cursor_pointer()
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |style| {
+                    style.shadow(vec![gpui::BoxShadow {
+                        color: primary.into(),
+                        offset: Point::default(),
+                        blur_radius: px(0.),
+                        spread_radius: px(2.),
+                        inset: true,
+                    }])
+                })
+                .on_click(move |event, window, cx| {
+                    if !event.standard_click() {
+                        return;
+                    }
+                    let current = if controlled {
+                        displayed.as_ref()
+                    } else {
+                        state.read(cx).requested.as_ref()
+                    };
+                    let next = next_sort(&key, current);
+                    if !controlled {
+                        state.update(cx, |state, cx| {
+                            state.requested = next.clone();
+                            state.pending = None;
+                            cx.notify();
+                        });
+                        window.refresh();
+                    }
+                    if let Some(change) = &change {
+                        change(next, window, cx);
+                    }
+                    cx.stop_propagation();
+                })
+        })
+        .when(full, |el| match align {
+            TableAlign::Left => el.justify_start(),
+            TableAlign::Center => el.justify_center(),
+            TableAlign::Right => el.justify_end(),
+        })
+        .children(content)
+        .child(
+            div()
+                .w(px(24.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(caret("caret-top", TableSortOrder::Ascending))
+                .child(caret("caret-bottom", TableSortOrder::Descending)),
+        )
+}
+
 fn header_cell<T: 'static>(
     column: &Column<T>,
     border: bool,
     size: TableSize,
     theme: &Theme,
+    sorting: Option<&SortHeader<T>>,
 ) -> Div {
     let line = rgb(theme.border_lighter());
     let align = column.header_align.unwrap_or(column.align);
@@ -569,16 +1347,36 @@ fn header_cell<T: 'static>(
         .line_height(px(23.))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(theme.regular_text()));
-    let inner = match &column.header {
-        Some(header) => justified(
+    let sort = sorting.zip(column.sortable.as_ref());
+    let inner: AnyElement = match (&column.header, sort) {
+        (Some(header), Some((sorting, sortable))) => justified(
             align,
             inner
                 .flex()
                 .items_center()
-                // Constrain custom content so it wraps inside the cell.
+                .child(div().min_w_0().child(header()))
+                .child(sort_control(column, sortable, sorting, theme, None, align)),
+        )
+        .into_any_element(),
+        (Some(header), None) => justified(
+            align,
+            inner
+                .flex()
+                .items_center()
                 .child(div().min_w_0().child(header())),
-        ),
-        None => aligned(align, inner.child(column.label.clone())),
+        )
+        .into_any_element(),
+        (None, Some((sorting, sortable))) => inner
+            .child(sort_control(
+                column,
+                sortable,
+                sorting,
+                theme,
+                Some(div().min_w_0().truncate().child(column.label.clone())),
+                align,
+            ))
+            .into_any_element(),
+        (None, None) => aligned(align, inner.child(column.label.clone())).into_any_element(),
     };
     div()
         .flex()
@@ -621,6 +1419,7 @@ fn body_cell<T: 'static>(
         .min_w_0()
         .px(px(tokens::spacing::DEFAULT))
         .line_height(px(23.));
+    let selectable = cells.selection.is_some();
     let inner = match (&column.render, &column.text) {
         (Some(render), _) => justified(
             column.align,
@@ -646,7 +1445,7 @@ fn body_cell<T: 'static>(
                 .unwrap_or_default();
             let styled = StyledText::new(text.clone()).with_highlights(highlights);
             let bounds = Rc::new(BoundsCell::new(None));
-            if let Some(registry) = cells.registry.clone() {
+            if let Some(registry) = &cells.registry {
                 registry.borrow_mut().push(CellText {
                     row: index,
                     column: column_index,
@@ -655,18 +1454,19 @@ fn body_cell<T: 'static>(
                     bounds: bounds.clone(),
                 });
             }
-            let selectable = cells.selection.is_some();
             aligned(
                 column.align,
                 inner
                     .child(styled)
                     .when(selectable, |el| el.relative())
                     .when(selectable, |el| {
-                        // The canvas only records painted bounds; the text
-                        // itself keeps painting and handling selection.
                         el.child(
                             gpui::canvas(
-                                move |painted, _, _| bounds.set(Some(painted)),
+                                move |painted, window, _| {
+                                    bounds.set(
+                                        painted.intersect(&window.content_mask().bounds).into(),
+                                    );
+                                },
                                 |_, _, _, _| {},
                             )
                             .absolute()
@@ -696,6 +1496,7 @@ impl<T: 'static> RenderOnce for Table<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Table {
             rows,
+            shared,
             columns,
             size,
             stripe: striped,
@@ -706,11 +1507,75 @@ impl<T: 'static> RenderOnce for Table<T> {
             empty,
             row_background,
             onrowclick,
+            row_key,
+            default_sort,
+            controlled_sort,
+            onsortchange,
             key,
             selectable,
             copyable,
+            virtualized,
+            copy_limit,
         } = self;
+        let columns = Rc::new(columns);
         let theme = Theme::current(cx);
+        let locale = Locale::current(cx);
+        let local_enabled = shared || rows.len() <= INLINE_SORT_LIMIT;
+        let (rows, sorting) = if columns.iter().any(|column| column.sortable.is_some()) {
+            let state = window.use_keyed_state(
+                ElementId::NamedChild(Arc::new(key.clone()), "sort-state".into()),
+                cx,
+                |_, _| SortState::new(default_sort),
+            );
+            let controlled = controlled_sort.is_some();
+            let active = controlled_sort.unwrap_or_else(|| state.read(cx).requested.clone());
+            let column = active.as_ref().and_then(|sort| {
+                columns
+                    .iter()
+                    .filter_map(|column| column.sortable.as_ref())
+                    .find(|column| column.key == sort.column)
+            });
+            let active = active
+                .filter(|_| column.is_some_and(|column| column.compare.is_none() || local_enabled));
+            let (rows, pending) = SortState::rows(
+                &state,
+                rows,
+                active
+                    .as_ref()
+                    .zip(column.and_then(|column| column.compare.as_ref())),
+                window,
+                cx,
+            );
+            let applied = if pending {
+                state
+                    .read(cx)
+                    .output
+                    .as_ref()
+                    .filter(|(_, result)| result.same_view(&rows))
+                    .map(|(sort, _)| sort.clone())
+            } else {
+                active.clone()
+            };
+            (
+                rows,
+                Some(SortHeader {
+                    state,
+                    active,
+                    controlled,
+                    change: onsortchange,
+                    applied,
+                    table_key: Arc::new(ElementId::NamedChild(
+                        Arc::new(key.clone()),
+                        "sort-header".into(),
+                    )),
+                    local_enabled,
+                    pending,
+                    locale,
+                }),
+            )
+        } else {
+            (Rows::new(rows), None)
+        };
         let border = rgb(theme.border_lighter());
         // One step stronger than the web value so pointer feedback reads on
         // a white surface, close to KDE's row highlight.
@@ -725,21 +1590,21 @@ impl<T: 'static> RenderOnce for Table<T> {
             )
         });
         let (range, registry) = match selection.as_ref() {
-            Some(selection) => {
-                let state = selection.read(cx);
-                let registry = state.cells.clone();
+            Some(selection) => selection.update(cx, |state, _| {
+                state.reconcile(
+                    &rows,
+                    row_key.as_ref(),
+                    sorting.as_ref().and_then(|sort| sort.applied.as_ref()),
+                    shared,
+                );
                 // Layouts are rebuilt every frame; stale entries would map
                 // pointer positions to cells that no longer exist.
-                registry.borrow_mut().clear();
-                (state.range(), Some(registry))
-            }
+                state.cells.borrow_mut().clear();
+                (state.range(), Some(state.cells.clone()))
+            }),
             None => (None, None),
         };
-        let cell_style = CellStyle {
-            border: bordered,
-            size,
-            theme: &theme,
-        };
+        let row_selection = selection.clone();
         let cells = Cells {
             selection: selection.clone(),
             registry,
@@ -755,95 +1620,126 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .children(
                     columns
                         .iter()
-                        .map(|c| header_cell(c, bordered, size, &theme)),
+                        .map(|c| header_cell(c, bordered, size, &theme, sorting.as_ref())),
                 )
         });
-        // Row data is shared with click handlers, which must be 'static.
-        let rows = Rc::new(rows);
         let count = rows.len();
-        let mut body = div().flex().flex_col().w_full();
-        if count == 0 {
-            body = body.child(empty.unwrap_or_else(|| {
-                div()
-                    .py(px(20.))
-                    .text_center()
-                    .text_color(rgb(theme.secondary_text()))
-                    .child("No Data")
-                    .into_any_element()
-            }));
-        } else {
-            for (index, row) in rows.iter().enumerate() {
-                let status = row_background.as_ref().and_then(|paint| paint(row, index));
-                let is_striped = striped && index % 2 == 1;
-                // GPUI applies hover styles through hitboxes, which need an id.
-                let row_base = div()
-                    .id(ElementId::NamedChild(
-                        Arc::new(key.clone()),
-                        format!("row-{index}").into(),
-                    ))
-                    .flex()
-                    .w_full()
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(border)
-                    .when_some(status, |el, color| el.bg(color))
-                    .when(is_striped && status.is_none(), |el| el.bg(stripe))
-                    .children(columns.iter().enumerate().map(|(column_index, column)| {
-                        body_cell(column, row, index, column_index, &cell_style, &cells)
-                    }));
-                let row_el: AnyElement = match &onrowclick {
-                    Some(handler) => {
-                        let handler = handler.clone();
-                        let rows = rows.clone();
-                        let row_index = index;
-                        let selection = selection.clone();
-                        row_base
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(hover))
-                            .on_click(move |event, window, cx| {
-                                // A drag that selected text owns the gesture, so
-                                // the row does not also activate.
-                                if selection
-                                    .as_ref()
-                                    .is_some_and(|selection| selection.read(cx).dragged)
-                                {
-                                    return;
-                                }
-                                // Rows can change between render and click; a
-                                // vanished row has nothing left to activate.
-                                if let Some(row) = rows.get(row_index) {
-                                    handler(row, row_index, event, window, cx);
-                                }
-                                cx.stop_propagation();
-                            })
-                            .into_any_element()
-                    }
-                    None => row_base
+        let data = rows.clone();
+        let row_columns = columns.clone();
+        let row_scope = Arc::new(ElementId::NamedChild(Arc::new(key.clone()), "rows".into()));
+        let row_theme = theme.clone();
+        let key_for_row = row_key.clone();
+        let row_element = move |index: usize| {
+            let row = data.get(index)?;
+            let status = row_background.as_ref().and_then(|paint| paint(row, index));
+            let is_striped = striped && index % 2 == 1;
+            // GPUI applies hover styles through hitboxes, which need an id.
+            let row_base = div()
+                .id(match &key_for_row {
+                    Some(key) => ElementId::NamedChild(Arc::new(key(row)), "record".into()),
+                    None => ElementId::NamedChild(row_scope.clone(), format!("row-{index}").into()),
+                })
+                .flex()
+                .w_full()
+                .flex_none()
+                .border_b_1()
+                .border_color(border)
+                .when_some(status, |el, color| el.bg(color))
+                .when(is_striped && status.is_none(), |el| el.bg(stripe));
+            let style = CellStyle {
+                border: bordered,
+                size,
+                theme: &row_theme,
+            };
+            let row_base = row_base
+                .when(virtualized, |el| {
+                    el.h(px(24. + size.vertical_padding() * 2.))
+                        .overflow_hidden()
+                })
+                .children(
+                    row_columns
+                        .iter()
+                        .enumerate()
+                        .map(|(column_index, column)| {
+                            body_cell(column, row, index, column_index, &style, &cells)
+                        }),
+                );
+            let row_el: AnyElement = match &onrowclick {
+                Some(handler) => {
+                    let handler = handler.clone();
+                    let rows = data.clone();
+                    let row_index = index;
+                    let selection = row_selection.clone();
+                    row_base
+                        .cursor_pointer()
                         .hover(move |style| style.bg(hover))
-                        .into_any_element(),
-                };
-                body = body.child(row_el);
-            }
-        }
-        // The header sits outside the scrolling body, so it stays fixed. The
-        // body consumes wheel deltas after scrolling itself, so an outer page
-        // or window never scrolls with the table.
+                        .on_click(move |event, window, cx| {
+                            // A drag that selected text owns the gesture, so
+                            // the row does not also activate.
+                            if selection
+                                .as_ref()
+                                .is_some_and(|selection| selection.read(cx).dragged)
+                            {
+                                return;
+                            }
+                            // Rows can change between render and click; a
+                            // vanished row has nothing left to activate.
+                            if let Some(row) = rows.get(row_index) {
+                                handler(row, row_index, event, window, cx);
+                            }
+                            cx.stop_propagation();
+                        })
+                        .into_any_element()
+                }
+                None => row_base
+                    .hover(move |style| style.bg(hover))
+                    .into_any_element(),
+            };
+            Some(row_el)
+        };
         let body_id = ElementId::NamedChild(Arc::new(key.clone()), "body".into());
-        let body: AnyElement = if height.is_some() {
-            body.id(body_id)
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_y_scroll()
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .into_any_element()
-        } else if let Some(max_height) = max_height {
-            body.id(body_id)
-                .max_h(px(max_height))
-                .overflow_y_scroll()
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .into_any_element()
+        let body: AnyElement = if virtualized && count > 0 {
+            gpui::uniform_list(body_id, count, move |range, _, _| {
+                range.filter_map(&row_element).collect()
+            })
+            .w_full()
+            .min_h_0()
+            .when(height.is_some(), |el| el.flex_1())
+            .when(height.is_none(), |el| {
+                let row_height = 24. + size.vertical_padding() * 2.;
+                el.h(px(
+                    (count as f32 * row_height).min(max_height.unwrap_or(320.))
+                ))
+            })
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .into_any_element()
         } else {
-            body.into_any_element()
+            let body = div().flex().flex_col().w_full();
+            let body = if count == 0 {
+                body.child(empty.unwrap_or_else(|| {
+                    div()
+                        .py(px(20.))
+                        .text_center()
+                        .text_color(rgb(theme.secondary_text()))
+                        .child(locale.table_messages().empty.as_str())
+                        .into_any_element()
+                }))
+            } else {
+                body.children((0..count).filter_map(row_element))
+            };
+            let body = match (height, max_height) {
+                (Some(_), _) => body.flex_1().min_h_0(),
+                (_, Some(max)) => body.max_h(px(max)),
+                _ => body,
+            };
+            if height.is_some() || max_height.is_some() {
+                body.id(body_id)
+                    .overflow_y_scroll()
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                    .into_any_element()
+            } else {
+                body.into_any_element()
+            }
         };
         let mut table = div()
             .id(ElementId::NamedChild(
@@ -869,12 +1765,18 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .cursor_text()
                 .on_mouse_down(MouseButton::Left, {
                     let selection = selection.clone();
+                    let rows = rows.clone();
+                    let row_key = row_key.clone();
                     move |event, window, cx| {
                         let Some(position) = selection.read(cx).position_at(event.position) else {
                             return;
                         };
                         selection.update(cx, |state, cx| {
                             state.focus.focus(window, cx);
+                            state.row_identity = row_key
+                                .as_ref()
+                                .zip(rows.get(position.row))
+                                .map(|(key, row)| key(row));
                             state.anchor = Some(position);
                             state.head = Some(position);
                             state.dragging = true;
@@ -922,30 +1824,27 @@ impl<T: 'static> RenderOnce for Table<T> {
                 })
                 .on_key_down({
                     let selection = selection.clone();
+                    let rows = rows.clone();
+                    let columns = columns.clone();
                     move |event: &KeyDownEvent, _, cx| {
                         let keystroke = &event.keystroke;
                         if keystroke.key == "c" && keystroke.modifiers.secondary(cx) {
-                            if let Some(text) = selection.read(cx).selected_text() {
+                            if let Some(text) = selection.read(cx).selected_text(&rows, &columns) {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                             }
                             cx.stop_propagation();
                         } else if keystroke.key == "escape" {
-                            selection.update(cx, |state, _| {
-                                state.anchor = None;
-                                state.head = None;
-                                state.dragging = false;
-                                state.dragged = false;
-                            });
+                            selection.update(cx, |state, _| state.clear());
                             cx.stop_propagation();
                         }
                     }
                 });
         }
-        let copy = copyable.then(|| {
+        let copy = (copyable && count > 0 && !columns.is_empty()).then(|| {
             window.use_keyed_state(
                 ElementId::NamedChild(Arc::new(key.clone()), "copy".into()),
                 cx,
-                |_, _| CopyState::new(),
+                |_, cx| CopyState::new(cx),
             )
         });
         if let Some(copy) = copy.as_ref() {
@@ -994,16 +1893,39 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .absolute()
                 .inset_0(),
             );
-            let copied = copy.read(cx).copied.is_some();
-            if copy.read(cx).hovered {
-                let locale = Locale::current(cx);
-                let hint: SharedString = locale.table_copy().into();
-                let copied_label: SharedString = locale.table_copied().into();
-                let dark = theme.dark;
-                let md = markdown(&columns, &rows);
+            let messages = locale.table_messages();
+            let status = copy.read(cx);
+            let visible = status.hovered || status.focus.is_focused(window) || status.exporting;
+            let exporting = status.exporting;
+            let export = status.export_only
+                || copy_limit == 0
+                || count.saturating_mul(columns.len()) > COPY_CELL_LIMIT;
+            let feedback = status.feedback;
+            let hint: SharedString = if exporting {
+                messages.cancel_export.as_str()
+            } else if export {
+                messages.export.as_str()
+            } else {
+                locale.table_copy()
+            }
+            .into();
+            let label = match feedback {
+                Some(CopyFeedback::Copied) => Some(locale.table_copied()),
+                Some(CopyFeedback::TooLarge) => Some(messages.too_large.as_str()),
+                Some(CopyFeedback::Exported) => Some(messages.exported.as_str()),
+                Some(CopyFeedback::Failed) => Some(messages.export_failed.as_str()),
+                None if exporting => Some(messages.exporting.as_str()),
+                None => None,
+            };
+            {
                 let clicking = copy.clone();
+                let dark = theme.dark;
                 let icon = div()
                     .id(ElementId::NamedChild(Arc::new(key.clone()), "copy".into()))
+                    .track_focus(&status.focus)
+                    .tab_stop(true)
+                    .role(gpui::Role::Button)
+                    .aria_label(hint.clone())
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1012,43 +1934,56 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .cursor_pointer()
                     .text_color(rgb(theme.secondary_text()))
                     .hover(move |style| style.bg(hover).text_color(rgb(crate::theme::PRIMARY)))
-                    .child(Icon::named("document-copy").size(14.))
+                    .focus_visible(move |style| {
+                        style.border_1().border_color(rgb(crate::theme::PRIMARY))
+                    })
+                    .child(
+                        Icon::named(if exporting {
+                            "close"
+                        } else if export {
+                            "download"
+                        } else {
+                            "document-copy"
+                        })
+                        .size(14.),
+                    )
                     .tooltip(move |_, cx| cx.new(|_| TableHint(hint.clone(), dark)).into())
-                    // The copy control owns its press: no text selection starts
-                    // under it and no ancestor reacts to the same click.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, window, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(md.clone()));
-                        let state = clicking.clone();
-                        let generation = clicking.update(cx, |state, cx| {
-                            state.copied = Some(Instant::now());
-                            state.generation = state.generation.wrapping_add(1);
-                            cx.notify();
-                            state.generation
-                        });
-                        let task = window.spawn(cx, async move |cx| {
-                            cx.background_executor().timer(Duration::from_secs(3)).await;
-                            let _ = cx.update(|_, cx| {
-                                // A newer copy rescheduled the label; only the
-                                // timer from that click may hide it.
-                                if state.read(cx).generation == generation {
-                                    state.update(cx, |state, cx| {
-                                        state.copied = None;
-                                        cx.notify();
-                                    });
-                                }
-                            });
-                        });
-                        clicking.update(cx, |state, cx| {
-                            state.task = Some(task);
-                            cx.notify();
-                        });
+                    .on_click(move |event, window, cx| {
                         cx.stop_propagation();
+                        let status = clicking.read(cx);
+                        if matches!(event, ClickEvent::Mouse(_))
+                            && !status.hovered
+                            && !status.exporting
+                        {
+                            return;
+                        }
+                        if status.exporting {
+                            clicking.update(cx, |state, cx| {
+                                state.export.take();
+                                state.exporting = false;
+                                cx.notify();
+                            });
+                        } else if export {
+                            start_export(&clicking, columns.clone(), rows.clone(), window, cx);
+                        } else {
+                            match markdown(&columns, rows.iter(), copy_limit) {
+                                Ok(text) => {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                                    copy_feedback(&clicking, CopyFeedback::Copied, window, cx);
+                                }
+                                Err(_) => {
+                                    clicking.update(cx, |state, _| state.export_only = true);
+                                    copy_feedback(&clicking, CopyFeedback::TooLarge, window, cx);
+                                }
+                            }
+                        }
                     });
                 let badge = div()
                     .absolute()
                     .top(px(8.))
                     .right(px(8.))
+                    .max_w_full()
                     .flex()
                     .items_center()
                     .gap(px(4.))
@@ -1056,13 +1991,14 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .py(px(2.))
                     .rounded(px(tokens::radius::BASE))
                     .bg(rgb(theme.fill(crate::theme::Fill::Light)))
+                    .when(!visible, |el| el.opacity(0.))
                     .child(icon)
-                    .when(copied, |el| {
+                    .when_some(label, |el, label| {
                         el.child(
                             div()
+                                .min_w_0()
                                 .text_size(px(tokens::font_size::EXTRA_SMALL))
-                                .text_color(rgb(crate::theme::SUCCESS))
-                                .child(copied_label),
+                                .child(label),
                         )
                     });
                 table = table.child(badge);
@@ -1091,6 +2027,213 @@ impl gpui::Render for TableHint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn press(view: &mut gpui::VisualTestContext, key: &str) {
+        let keystroke = view
+            .update(|_, cx| gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    #[gpui::test]
+    fn sortable_headers_cycle_with_pointer_and_keyboard_in_both_modes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        type Record = (usize, i32);
+        struct Harness {
+            virtualized: bool,
+            rows: Rc<Vec<Record>>,
+            painted: Rc<RefCell<Vec<(usize, usize)>>>,
+            events: Rc<RefCell<Vec<Option<TableSort>>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let painted = self.painted.clone();
+                let events = self.events.clone();
+                div().tab_group().w(px(400.)).child(
+                    Table::from_shared_rows(self.rows.clone())
+                        .id("sortable-test")
+                        .virtualized(self.virtualized)
+                        .row_key(|row| row.0)
+                        .onsortchange(move |sort, _, _| events.borrow_mut().push(sort))
+                        .column(
+                            Column::<Record>::new("Score")
+                                .sortable("score", |a, b| a.1.cmp(&b.1))
+                                .text(move |row: &Record, index| {
+                                    painted.borrow_mut().push((index, row.0));
+                                    row.1.to_string().into()
+                                }),
+                        ),
+                )
+            }
+        }
+        for virtualized in [false, true] {
+            let painted = Rc::new(RefCell::new(Vec::new()));
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let (_, view) = cx.add_window_view(|_, _| Harness {
+                virtualized,
+                rows: Rc::new(vec![(10, 2), (20, 1), (30, 2)]),
+                painted: painted.clone(),
+                events: events.clone(),
+            });
+            let draw = |view: &mut gpui::VisualTestContext, expected: &[usize]| {
+                painted.borrow_mut().clear();
+                view.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                assert!(
+                    !painted.borrow().is_empty(),
+                    "virtualized={virtualized}, order={expected:?}"
+                );
+                for (index, row) in painted.borrow().iter() {
+                    assert_eq!(expected.get(*index), Some(row));
+                }
+            };
+            draw(view, &[10, 20, 30]);
+            let header = view.debug_bounds("table-sort-score").unwrap();
+            view.simulate_click(header.center(), gpui::Modifiers::default());
+            draw(view, &[20, 10, 30]);
+            press(view, "enter");
+            draw(view, &[10, 30, 20]);
+            press(view, "space");
+            draw(view, &[10, 20, 30]);
+            assert_eq!(
+                events.borrow().as_slice(),
+                &[
+                    Some(TableSort::new("score", TableSortOrder::Ascending)),
+                    Some(TableSort::new("score", TableSortOrder::Descending)),
+                    None,
+                ]
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn controlled_remote_sort_only_requests_and_copy_uses_supplied_order(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness {
+            sort: Option<TableSort>,
+            requests: Rc<RefCell<Vec<Option<TableSort>>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let requests = self.requests.clone();
+                div().w(px(400.)).tab_group().child(
+                    el_table([30, 10, 20])
+                        .id("remote-test")
+                        .copyable(true)
+                        .sort(self.sort.clone())
+                        .onsortchange(move |sort, _, _| requests.borrow_mut().push(sort))
+                        .column(
+                            Column::new("Score")
+                                .sortable_custom("remote")
+                                .text(|row: &i32, _| row.to_string().into()),
+                        ),
+                )
+            }
+        }
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view(|_, _| Harness {
+            sort: None,
+            requests: requests.clone(),
+        });
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.update(|window, cx| window.draw(cx).clear(cx))
+        };
+        draw(view);
+        let header = view.debug_bounds("table-sort-remote").unwrap().center();
+        view.simulate_click(header, gpui::Modifiers::default());
+        draw(view);
+        view.simulate_click(header, gpui::Modifiers::default());
+        let ascending = Some(TableSort::new("remote", TableSortOrder::Ascending));
+        assert_eq!(
+            requests.borrow().as_slice(),
+            &[ascending.clone(), ascending.clone()]
+        );
+        view.update(|_, cx| {
+            harness.update(cx, |state, cx| {
+                state.sort = ascending;
+                cx.notify();
+            })
+        });
+        draw(view);
+        press(view, "enter");
+        assert_eq!(
+            requests.borrow().last(),
+            Some(&Some(TableSort::new("remote", TableSortOrder::Descending)))
+        );
+        view.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        press(view, "enter");
+        assert_eq!(
+            view.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("| Score |\n| --- |\n| 30 |\n| 10 |\n| 20 |\n")
+        );
+    }
+
+    #[gpui::test]
+    fn keyed_selection_follows_one_row_but_never_picks_up_unrelated_rows(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let rows = Rows::new(Rc::new(vec!["alpha", "bravo", "charlie"]));
+            let sorted = Rows {
+                source: rows.source.clone(),
+                order: Some(Rc::new(vec![2, 0, 1])),
+            };
+            let key: RowKey<&str> = Rc::new(|row| SharedString::from(*row).into());
+            let columns = [Column::new("Value").text(|row: &&str, _| (*row).into())];
+            let mut selection = Selection::new(cx);
+            selection.reconcile(&rows, Some(&key), None, true);
+            let anchor = CellPos {
+                row: 0,
+                column: 0,
+                offset: 0,
+            };
+            selection.anchor = Some(anchor);
+            selection.head = Some(CellPos {
+                offset: 5,
+                ..anchor
+            });
+            selection.row_identity = Some("alpha".into());
+            let sort = TableSort::new("value", TableSortOrder::Ascending);
+            selection.reconcile(&sorted, Some(&key), Some(&sort), true);
+            assert_eq!(selection.anchor.unwrap().row, 1);
+            assert_eq!(
+                selection.selected_text(&sorted, &columns).as_deref(),
+                Some("alpha")
+            );
+            assert_eq!(
+                markdown(&columns, sorted.iter(), COPY_LIMIT).unwrap(),
+                "| Value |\n| --- |\n| charlie |\n| alpha |\n| bravo |\n"
+            );
+            selection.head = Some(CellPos {
+                row: 2,
+                offset: 5,
+                ..anchor
+            });
+            selection.reconcile(&rows, Some(&key), None, true);
+            assert!(selection.range().is_none());
+            selection.anchor = Some(anchor);
+            selection.head = Some(CellPos {
+                offset: 5,
+                ..anchor
+            });
+            selection.row_identity = Some("alpha".into());
+            selection.reconcile(&Rows::new(Rc::new(vec!["other"])), Some(&key), None, true);
+            assert!(selection.range().is_none());
+        });
+    }
 
     #[test]
     fn selection_ranges_span_cells_and_slice_on_char_boundaries() {
@@ -1136,11 +2279,216 @@ mod tests {
         ];
         let rows = [("2016-05-03", "Tom| Jerry"), ("2016-05-02\nLater", "Tom")];
         assert_eq!(
-            markdown(&columns, &rows),
+            markdown(&columns, rows.iter().enumerate(), COPY_LIMIT).unwrap(),
             "| Date | Name | Note |\n| --- | --- | --- |\n\
              | 2016-05-03 | Tom\\| Jerry |  |\n\
              | 2016-05-02 Later | Tom |  |\n"
         );
+    }
+
+    #[test]
+    fn markdown_limit_counts_escaped_utf8_without_formatting_remaining_rows() {
+        let calls = BoundsCell::new(0);
+        let observed = Rc::new(calls);
+        let columns = [Column::new("标").text({
+            let observed = observed.clone();
+            move |text: &&str, _| {
+                observed.set(observed.get() + 1);
+                (*text).into()
+            }
+        })];
+        let exact = markdown(&columns, ["中|文"].iter().enumerate(), COPY_LIMIT).unwrap();
+        assert_eq!(
+            markdown(&columns, ["中|文"].iter().enumerate(), exact.len()).unwrap(),
+            exact
+        );
+        observed.set(0);
+        assert_eq!(
+            markdown(
+                &columns,
+                ["中|文", "never"].iter().enumerate(),
+                exact.len() - 1
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        assert_eq!(observed.get(), 1);
+    }
+
+    #[gpui::test]
+    fn oversized_copy_preserves_clipboard_and_can_export(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().tab_group().w(px(400.)).child(
+                    Table::new(["长|正文"])
+                        .id("save-table")
+                        .copyable(true)
+                        .copy_limit(10)
+                        .column(Column::new("Data").text(|row: &&str, _| (*row).into())),
+                )
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.md");
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));
+            window.draw(cx).clear(cx);
+        });
+        view.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        let enter = |view: &mut gpui::VisualTestContext| {
+            let keystroke = view.update(|_, cx| {
+                gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+            });
+            view.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            view.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+        enter(view);
+        assert_eq!(
+            view.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("keep")
+        );
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        enter(view);
+        view.simulate_new_path_selection(|_| Some(path.clone()));
+        view.run_until_parked();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            "| Data |\n| --- |\n| 长\\|正文 |\n"
+        );
+    }
+
+    #[gpui::test]
+    fn virtual_table_builds_only_visible_rows_and_scrolls(cx: &mut gpui::TestAppContext) {
+        struct Harness(Rc<Vec<usize>>, Rc<RefCell<Vec<usize>>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                Table::from_shared_rows(self.0.clone())
+                    .id("large-table")
+                    .virtualized(true)
+                    .height(200.)
+                    .copyable(true)
+                    .column(Column::new("Data").text({
+                        let seen = self.1.clone();
+                        move |row: &usize, _| {
+                            seen.borrow_mut().push(*row);
+                            format!("{row}").into()
+                        }
+                    }))
+            }
+        }
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) =
+            cx.add_window_view(|_, _| Harness(Rc::new((0..300_000).collect()), seen.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(!seen.borrow().is_empty() && seen.borrow().len() < 100);
+        seen.borrow_mut().clear();
+        view.simulate_mouse_move(
+            gpui::point(px(20.), px(90.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(20.), px(90.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4_000.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(seen.borrow().iter().any(|row| *row >= 90));
+        assert!(seen.borrow().len() < 100);
+    }
+
+    #[gpui::test]
+    fn large_sort_publishes_latest_order_and_does_not_resort_on_scroll(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness {
+            data: Rc<Vec<usize>>,
+            seen: Rc<RefCell<Vec<(usize, usize)>>>,
+            comparisons: Rc<BoundsCell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let seen = self.seen.clone();
+                let comparisons = self.comparisons.clone();
+                Table::from_shared_rows(self.data.clone())
+                    .id("large-sort")
+                    .virtualized(true)
+                    .height(160.)
+                    .column(
+                        Column::<usize>::new("Number")
+                            .sortable("number", move |a, b| {
+                                comparisons.set(comparisons.get() + 1);
+                                a.cmp(b)
+                            })
+                            .text(move |row, index| {
+                                seen.borrow_mut().push((index, *row));
+                                row.to_string().into()
+                            }),
+                    )
+            }
+        }
+        let count = INLINE_SORT_LIMIT + 7;
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let comparisons = Rc::new(BoundsCell::new(0));
+        let (_, view) = cx.add_window_view(|_, _| Harness {
+            data: Rc::new((0..count).map(|value| (value + 20) % count).collect()),
+            seen: seen.clone(),
+            comparisons: comparisons.clone(),
+        });
+        let draw = |view: &mut gpui::VisualTestContext| {
+            seen.borrow_mut().clear();
+            view.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        };
+        draw(view);
+        assert_eq!(comparisons.get(), 0);
+        let header = view.debug_bounds("table-sort-number").unwrap().center();
+        view.simulate_click(header, gpui::Modifiers::default());
+        draw(view);
+        press(view, "enter");
+        draw(view);
+        for _ in 0..64 {
+            view.run_until_parked();
+            view.executor().advance_clock(Duration::from_millis(5));
+            draw(view);
+            if seen.borrow().contains(&(0, count - 1)) {
+                break;
+            }
+        }
+        assert!(seen.borrow().contains(&(0, count - 1)));
+        assert!(seen.borrow().len() < 100);
+        let calls = comparisons.get();
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(20.), px(90.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4000.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(view);
+        assert!(seen.borrow().iter().any(|(index, _)| *index >= 90));
+        assert!(
+            seen.borrow()
+                .iter()
+                .all(|(index, value)| count - 1 - index == *value)
+        );
+        assert_eq!(comparisons.get(), calls);
     }
 
     #[gpui::test]

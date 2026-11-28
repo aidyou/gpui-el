@@ -1,5 +1,11 @@
+use std::rc::Rc;
+
 use gpui::{Context, Div, div, prelude::*, px, rgba};
-use gpui_el::{Column, el_table};
+use gpui_el::{Column, Table, el_table};
+
+thread_local! {
+    static LARGE_ROWS: Rc<Vec<usize>> = Rc::new((1..=30_000).collect());
+}
 
 use crate::{Gallery, copy::Copy};
 
@@ -78,6 +84,34 @@ impl Gallery {
                 basic.into_any_element(),
             ))
             .child(section(
+                "table-sort",
+                &s.table_sort_section,
+                r#"// Click a heading, or focus it and press Enter or Space.
+el_table(rows).id("table-sort").row_key(|row: &Row| row.0)
+    .column(Column::<Row>::new("Date").width(120.)
+        .sortable("date", |a, b| a.0.cmp(b.0)).text(|row, _| row.0.into()))
+    .column(Column::<Row>::new("Name").width(100.)
+        .sortable("name", |a, b| a.1.cmp(b.1)).text(|row, _| row.1.into()))
+    .column(Column::new("Address").text(|row: &Row, _| row.2.into()));"#,
+                el_table(ROWS.iter().copied())
+                    .id("table-sort")
+                    .row_key(|row| row.0)
+                    .column(
+                        Column::<Row>::new(s.table_date.as_str())
+                            .width(120.)
+                            .sortable("date", |a, b| a.0.cmp(b.0))
+                            .text(|row, _| row.0.into()),
+                    )
+                    .column(
+                        Column::<Row>::new(s.table_name.as_str())
+                            .width(100.)
+                            .sortable("name", |a, b| a.1.cmp(b.1))
+                            .text(|row, _| row.1.into()),
+                    )
+                    .column(Column::new(s.table_address.as_str()).text(|row: &Row, _| row.2.into()))
+                    .into_any_element(),
+            ))
+            .child(section(
                 "table-stripe",
                 &s.table_stripe,
                 r#"// `rows` and `columns` come from the first example.
@@ -123,6 +157,31 @@ columns(Vec::new()).id("table-empty").empty_text("No Data");"#,
 // the clipboard as Markdown, confirming next to the icon for three seconds.
 columns(rows).id("table-copy").copyable(true);"#,
                 copyable.into_any_element(),
+            ))
+            .child(section(
+                "table-virtual",
+                &s.table_virtual_section,
+                r##"// Keep the shared data snapshot between renders.
+let rows = Rc::new((1..=30_000).collect());
+Table::from_shared_rows(rows).id("table-virtual")
+    .height(280.).virtualized(true).stripe(true).copyable(true)
+    .row_key(|row: &usize| *row)
+    .column(Column::<usize>::new("#").width(100.)
+        .sortable("number", usize::cmp).text(|row, _| row.to_string().into()));"##,
+                Table::from_shared_rows(LARGE_ROWS.with(Rc::clone))
+                    .id("table-virtual")
+                    .height(280.)
+                    .virtualized(true)
+                    .stripe(true)
+                    .copyable(true)
+                    .row_key(|row| *row)
+                    .column(
+                        Column::<usize>::new("#")
+                            .width(100.)
+                            .sortable("number", usize::cmp)
+                            .text(|row, _| row.to_string().into()),
+                    )
+                    .into_any_element(),
             ))
     }
 }

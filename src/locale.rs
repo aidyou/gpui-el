@@ -64,9 +64,21 @@ struct TagMessages {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TableMessages {
+pub(crate) struct TableMessages {
     copy: String,
     copied: String,
+    pub(crate) empty: String,
+    pub(crate) export: String,
+    pub(crate) exporting: String,
+    pub(crate) exported: String,
+    pub(crate) export_failed: String,
+    pub(crate) too_large: String,
+    pub(crate) cancel_export: String,
+    pub(crate) sort_none: String,
+    pub(crate) sort_ascending: String,
+    pub(crate) sort_descending: String,
+    pub(crate) sorting: String,
+    pub(crate) sort_needs_snapshot: String,
 }
 
 #[derive(Deserialize)]
@@ -186,6 +198,18 @@ impl Messages {
             table: TableMessages {
                 copy: "Copy as markdown".into(),
                 copied: "Copied".into(),
+                empty: "No data".into(),
+                export: "Save Markdown…".into(),
+                exporting: "Exporting…".into(),
+                exported: "File saved".into(),
+                export_failed: "Could not save the file".into(),
+                too_large: "Too large to copy. Save it as a file instead.".into(),
+                cancel_export: "Cancel export".into(),
+                sort_none: "Not sorted".into(),
+                sort_ascending: "Sorted ascending".into(),
+                sort_descending: "Sorted descending".into(),
+                sorting: "Sorting…".into(),
+                sort_needs_snapshot: "Local sorting requires shared rows for this table".into(),
             },
             input_number: InputNumberMessages {
                 increase: "Increase".into(),
@@ -302,6 +326,9 @@ impl Locale {
     }
     pub(crate) fn tag_close(self) -> &'static str {
         &self.messages().tag.close
+    }
+    pub(crate) fn table_messages(self) -> &'static TableMessages {
+        &self.messages().table
     }
     pub(crate) fn table_copy(self) -> &'static str {
         &self.messages().table.copy

@@ -10,6 +10,7 @@ pub(crate) struct State {
     pub(crate) fullscreen: bool,
     pub(crate) align_center: bool,
     pub(crate) modal: bool,
+    long: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -19,6 +20,7 @@ enum Demo {
     Fullscreen,
     Centered,
     Modeless,
+    Long,
 }
 
 impl Gallery {
@@ -34,6 +36,7 @@ impl Gallery {
                 this.dialog.fullscreen = matches!(demo, Demo::Fullscreen);
                 this.dialog.align_center = matches!(demo, Demo::Centered);
                 this.dialog.modal = !matches!(demo, Demo::Modeless);
+                this.dialog.long = matches!(demo, Demo::Long | Demo::Fullscreen);
                 cx.notify();
             }))
         };
@@ -65,6 +68,12 @@ impl Gallery {
                             s.dialog_draggable.as_str(),
                             false,
                             Demo::Draggable,
+                        ))
+                        .child(open(
+                            "dialog-open-long",
+                            s.dialog_long.as_str(),
+                            false,
+                            Demo::Long,
                         )),
                 ),
             )
@@ -110,7 +119,15 @@ impl Gallery {
             .fullscreen(self.dialog.fullscreen)
             .align_center(self.dialog.align_center)
             .modal(self.dialog.modal)
-            .child(s.dialog_body.as_str())
+            .child(if self.dialog.long {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .children((1..=36).map(|n| div().child(format!("{n}. {}", s.dialog_long_body))))
+            } else {
+                div().child(s.dialog_body.as_str())
+            })
             .footer(
                 div().flex().gap(px(8.)).children([
                     el_button()

@@ -12,6 +12,18 @@ tag:
 table:
   copy: Copy as markdown
   copied: Copied
+  empty: No data
+  export: Save Markdown…
+  exporting: Exporting…
+  exported: File saved
+  export_failed: Could not save the file
+  too_large: Too large to copy. Save it as a file instead.
+  cancel_export: Cancel export
+  sort_none: Not sorted
+  sort_ascending: Sorted ascending
+  sort_descending: Sorted descending
+  sorting: Sorting…
+  sort_needs_snapshot: Local sorting requires shared rows for this table
 input_number:
   increase: Increase
   decrease: Decrease
