@@ -11,25 +11,34 @@
 //! IMEs can compose into it.
 //!
 //! Native differences: `password` replaces `type="password"`, and `textarea`
-//! replaces `type="textarea"`; there are no `formatter`/`parser` props, no
-//! native undo stack, and no `change` on Enter — upstream emits `change` on
-//! blur and on clear, and so does this. The caret does not blink, since GPUI
-//! has no CSS animation and a per-field timer is not worth the cost. Drag
-//! selection tracks the pointer only inside the field, with no auto-scroll
-//! past the edges, and the clear button reveals on field focus or by hovering
-//! the button itself rather than anywhere in the field. The radius defaults to
-//! the requested native 8 px profile rather than upstream's 4 px;
+//! replaces `type="textarea"`; there are no `formatter`/`parser` props, and no
+//! `change` on Enter — upstream emits `change` on blur and on clear, and so
+//! does this. Editing keys follow the platform: Command on macOS and Control
+//! elsewhere for select all, cut, copy, paste, and undo/redo, with Option
+//! (macOS) or Control word motion; consecutive typing or deleting forms one
+//! undo group. The caret does not blink, since GPUI has no CSS animation and a
+//! per-field timer is not worth the cost. Drag selection tracks the pointer,
+//! and dragging past a textarea edge scrolls it while keeping the selection
+//! growing. The clear button reveals on field focus or by hovering the button
+//! itself rather than anywhere in the field. The radius defaults to the
+//! requested native 8 px profile rather than upstream's 4 px;
 //! [`InputRadius`] exposes 0/4/8/12 px and a capsule shape.
+//!
+//! Accessibility: the field exposes `TextInput`, `MultilineTextInput`, or
+//! `PasswordInput`, its name, value (not for password fields), and
+//! placeholder. This GPUI version has no accesskit read-only or disabled
+//! state; disabled fields leave the focus/tab order, and read-only fields stay
+//! focusable and selectable.
 
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, RenderOnce, ScrollHandle, SharedString, Subscription,
-    TextLayout, UnderlineStyle, Window, div, prelude::*, px, rgb,
+    AnyElement, App, Bounds, ClipboardItem, ElementId, FocusHandle, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, RenderOnce, ScrollHandle, SharedString,
+    Subscription, TextLayout, UnderlineStyle, Window, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Theme, el_icon, tokens};
+use crate::{Theme, el_icon, motion, tokens};
 
 /// Outer height, font size, and padding, from `$input-height`,
 /// `$input-font-size`, and `$input-padding-horizontal`.
@@ -136,6 +145,11 @@ struct InputState {
     /// Textarea scrolling, kept with the field so caret visibility can be
     /// maintained without making callers own another handle.
     scroll: ScrollHandle,
+    /// The text area's bounds, for drag-selection auto-scroll.
+    text_bounds: RefCell<Option<Bounds<Pixels>>>,
+    history: RefCell<InputHistory>,
+    /// True while an IME composition already recorded its own undo snapshot.
+    composition_history: bool,
     props: Rc<RefCell<InputProps>>,
     handlers: Rc<RefCell<Option<Rc<InputHandlers>>>>,
     _subscriptions: Vec<Subscription>,
@@ -204,6 +218,9 @@ impl InputState {
             password_visible: false,
             autofocused: false,
             scroll: ScrollHandle::new(),
+            text_bounds: RefCell::new(None),
+            history: RefCell::new(InputHistory::default()),
+            composition_history: false,
             props,
             handlers,
             _subscriptions: subscriptions,
@@ -754,12 +771,199 @@ fn clamped_edit(props: &InputProps, new_value: &str) -> Option<SharedString> {
     Some(SharedString::from(new_value))
 }
 
+/// One restore point for undo. The marked range is kept so a cancelled
+/// composition can be restored with its preedit selection intact.
+#[derive(Clone)]
+struct InputSnapshot {
+    value: SharedString,
+    caret: usize,
+    anchor: usize,
+    marked: Option<Range<usize>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EditKind {
+    /// Printable input, coalesced while the caret keeps advancing.
+    Typing,
+    /// Backspace/delete, coalesced the same way.
+    Deleting,
+    /// Paste, cut, clear, IME commit: its own group.
+    Other,
+}
+
+const HISTORY_LIMIT: usize = 200;
+/// Consecutive typing or deleting within this many seconds forms one group.
+const HISTORY_GROUP_SECONDS: f64 = 0.7;
+
+#[derive(Default)]
+struct InputHistory {
+    undo: Vec<InputSnapshot>,
+    redo: Vec<InputSnapshot>,
+    /// Kind, time, and caret after the last edit in the current group.
+    last: Option<(EditKind, f64, usize)>,
+}
+
+fn snapshot(state: &InputState) -> InputSnapshot {
+    InputSnapshot {
+        value: state.props.borrow().value.clone(),
+        caret: state.caret,
+        anchor: state.anchor,
+        marked: state.marked.clone(),
+    }
+}
+
+/// Records the value before an edit unless it continues the current typing or
+/// deleting group. Any new edit clears the redo stack.
+fn record_edit(state: &gpui::Entity<InputState>, kind: EditKind, cx: &mut App) {
+    let now = motion::elapsed();
+    state.update(cx, |state, _| {
+        let before = snapshot(state);
+        let mut history = state.history.borrow_mut();
+        history.redo.clear();
+        let grouped = matches!(kind, EditKind::Typing | EditKind::Deleting)
+            && before.caret == before.anchor
+            && history.last.is_some_and(|(last_kind, at, after)| {
+                last_kind == kind && now - at < HISTORY_GROUP_SECONDS && after == before.caret
+            });
+        let caret_before = before.caret;
+        if !grouped {
+            history.undo.push(before);
+            if history.undo.len() > HISTORY_LIMIT {
+                history.undo.remove(0);
+            }
+        }
+        history.last = Some((kind, now, caret_before));
+    });
+}
+
+/// Records where the edit left the caret, so the next edit can decide whether
+/// it continues the same group.
+fn note_edit(state: &gpui::Entity<InputState>, kind: EditKind, caret: usize, cx: &mut App) {
+    state.update(cx, |state, _| {
+        let mut history = state.history.borrow_mut();
+        if history.last.is_some() {
+            history.last = Some((kind, motion::elapsed(), caret));
+        }
+    });
+}
+
+/// Undoes or redoes one group, reporting the restored value through `oninput`.
+fn apply_history(
+    state: &gpui::Entity<InputState>,
+    undo: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let props = state.read(cx).props.borrow().clone();
+    if props.disabled || props.readonly {
+        return false;
+    }
+    let target = state.update(cx, |state, _| {
+        let current = snapshot(state);
+        let mut history = state.history.borrow_mut();
+        let target = if undo {
+            history.undo.pop()
+        } else {
+            history.redo.pop()
+        }?;
+        if undo {
+            history.redo.push(current);
+        } else {
+            history.undo.push(current);
+        }
+        history.last = None;
+        Some(target)
+    });
+    let Some(target) = target else {
+        return false;
+    };
+    let value = target.value.clone();
+    let caret = target.caret.min(value.len());
+    let anchor = target.anchor.min(value.len());
+    let focus = state.read(cx).focus.clone();
+    state.update(cx, |state, cx| {
+        state.caret = caret;
+        state.anchor = anchor;
+        state.marked = target.marked;
+        cx.notify();
+    });
+    *state.read(cx).props.borrow_mut() = InputProps {
+        value: value.clone(),
+        ..props
+    };
+    let handlers = state.read(cx).handlers.borrow().clone();
+    if let Some(handlers) = handlers
+        && let Some(oninput) = &handlers.oninput
+    {
+        oninput(value, window, cx);
+    }
+    window.notify_text_input_changed(&focus);
+    window.notify_text_selection_changed(&focus);
+    true
+}
+
+/// The platform's primary command modifier: Command on macOS, Control
+/// elsewhere.
+fn primary_modifier(modifiers: &gpui::Modifiers) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        modifiers.platform
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        modifiers.control
+    }
+}
+
+/// The word-motion modifier: Option on macOS, Control elsewhere.
+fn word_modifier(modifiers: &gpui::Modifiers) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        modifiers.alt
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        modifiers.control
+    }
+}
+
+/// The conventional redo chord is Shift+Z with the platform primary modifier;
+/// Windows and Linux also accept Ctrl+Y.
+fn redo_chord(key: &str, modifiers: &gpui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        key == "z" && primary_modifier(modifiers) && modifiers.shift
+    } else {
+        primary_modifier(modifiers) && (modifiers.shift && key == "z" || key == "y")
+    }
+}
+
 /// Applies an edit: swaps the given range for the text, collapses the caret
 /// behind it, tells native text services, and reports the value.
 fn replace_range(
     state: &gpui::Entity<InputState>,
     range: Range<usize>,
     text: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let kind = if text.is_empty() {
+        EditKind::Deleting
+    } else if text.chars().count() == 1 && !text.chars().any(char::is_control) {
+        EditKind::Typing
+    } else {
+        EditKind::Other
+    };
+    replace_range_in_group(state, range, text, kind, true, window, cx);
+}
+
+/// Edits the value. `record` is false when the caller already recorded the
+/// pre-edit state, such as an IME composition that started earlier.
+fn replace_range_in_group(
+    state: &gpui::Entity<InputState>,
+    range: Range<usize>,
+    text: &str,
+    kind: EditKind,
+    record: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -775,6 +979,9 @@ fn replace_range(
     let Some(new_value) = clamped_edit(&props, &new_value) else {
         return;
     };
+    if record {
+        record_edit(state, kind, cx);
+    }
     let caret = range.start + text.len();
     let focus = state.read(cx).focus.clone();
     state.update(cx, |state, cx| {
@@ -783,6 +990,7 @@ fn replace_range(
         state.marked = None;
         cx.notify();
     });
+    note_edit(state, kind, caret, cx);
     // Keep the value the next edit builds on, in case the app has not echoed
     // the reported one back yet.
     *state.read(cx).props.borrow_mut() = InputProps {
@@ -1049,8 +1257,19 @@ impl gpui::InputHandler for InputHandlerImpl {
         // Linux and Wayland commit with `None`; replace the marked preedit
         // range rather than inserting after it.
         let range = ime_replacement_range(&self.state, range_utf16, cx);
+        let had_composition_snapshot = self.state.read(cx).composition_history;
         finish_composition(&self.state, Some(text), window, cx);
-        replace_range(&self.state, range, text, window, cx);
+        replace_range_in_group(
+            &self.state,
+            range,
+            text,
+            EditKind::Other,
+            !had_composition_snapshot,
+            window,
+            cx,
+        );
+        self.state
+            .update(cx, |state, _| state.composition_history = false);
     }
 
     fn replace_and_mark_text_in_range(
@@ -1072,6 +1291,13 @@ impl gpui::InputHandler for InputHandlerImpl {
         let Some(new_value) = clamped_edit(&props, &new_value) else {
             return;
         };
+        if !was_marked {
+            // One undo group for the whole composition, restored to the value
+            // and selection from before the preedit appeared.
+            record_edit(&self.state, EditKind::Other, cx);
+            self.state
+                .update(cx, |state, _| state.composition_history = true);
+        }
         let marked_end = range.start + new_text.len();
         let selected = new_selected_range.map(|range| {
             utf16_to_utf8(&new_value, range.start)..utf16_to_utf8(&new_value, range.end)
@@ -1114,6 +1340,8 @@ impl gpui::InputHandler for InputHandlerImpl {
     fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
         let focus = self.state.read(cx).focus.clone();
         if finish_composition(&self.state, None, window, cx) {
+            self.state
+                .update(cx, |state, _| state.composition_history = false);
             let value = self.state.read(cx).props.borrow().value.clone();
             let handlers = self.state.read(cx).handlers.borrow().clone();
             if let Some(handlers) = handlers
@@ -1394,11 +1622,13 @@ impl RenderOnce for Input {
                                 return;
                             }
                             let focus = state.read(cx).focus.clone();
+                            record_edit(&state, EditKind::Other, cx);
                             state.update(cx, |state, cx| {
                                 state.caret = 0;
                                 state.anchor = 0;
                                 cx.notify();
                             });
+                            note_edit(&state, EditKind::Other, 0, cx);
                             *state.read(cx).props.borrow_mut() = InputProps {
                                 value: "".into(),
                                 ..props
@@ -1458,7 +1688,7 @@ impl RenderOnce for Input {
         let root = div()
             .id(id.clone())
             .track_focus(&state.read(cx).focus)
-            .tab_stop(true)
+            .tab_stop(!disabled)
             .flex()
             .items_center()
             .when(textarea, |el| el.items_stretch())
@@ -1472,6 +1702,17 @@ impl RenderOnce for Input {
                 el.px(px(size.padding() - tokens::BORDER_WIDTH))
             })
             .when_some(accessibility_label, |el, label| el.aria_label(label))
+            .role(if password {
+                gpui::Role::PasswordInput
+            } else if textarea {
+                gpui::Role::MultilineTextInput
+            } else {
+                gpui::Role::TextInput
+            })
+            .when(!password, |el| el.aria_value(value.clone()))
+            .when(!placeholder.is_empty(), |el| {
+                el.aria_placeholder(placeholder.clone())
+            })
             .when(textarea, |el| el.py(px(5.)))
             .rounded(px(corner_radius))
             .border_1()
@@ -1554,6 +1795,35 @@ impl RenderOnce for Input {
                     if disabled || event.pressed_button != Some(MouseButton::Left) {
                         return;
                     }
+                    // Dragging past a textarea's edge scrolls it and keeps
+                    // extending the selection toward the nearest line.
+                    let text_bounds = *state.read(cx).text_bounds.borrow();
+                    if textarea
+                        && let Some(bounds) = text_bounds
+                        && (event.position.y < bounds.top() || event.position.y > bounds.bottom())
+                    {
+                        let step = px(18.);
+                        let scroll = state.read(cx).scroll.clone();
+                        let offset = scroll.offset();
+                        let max = scroll.max_offset().y;
+                        let y = if event.position.y < bounds.top() {
+                            offset.y + step
+                        } else {
+                            offset.y - step
+                        };
+                        scroll.set_offset(point(offset.x, y.clamp(-max, px(0.))));
+                        let position = gpui::point(
+                            event.position.x,
+                            event
+                                .position
+                                .y
+                                .clamp(bounds.top(), (bounds.bottom() - px(1.)).max(bounds.top())),
+                        );
+                        click_position(&state, position, true, &display, window, cx);
+                        window.refresh();
+                        cx.stop_propagation();
+                        return;
+                    }
                     // A drag extends the selection from the press anchor.
                     click_position(&state, event.position, true, &display, window, cx);
                 }
@@ -1562,6 +1832,32 @@ impl RenderOnce for Input {
                 let state = state.clone();
                 move |event: &KeyDownEvent, window, cx| {
                     if disabled {
+                        return;
+                    }
+                    let key = event.keystroke.key.as_str();
+                    let modifiers = event.keystroke.modifiers;
+                    // While an IME composition is active, Enter/Esc/Tab,
+                    // navigation and command chords belong to the composition
+                    // window. They must not reach ancestors such as Select, a
+                    // form submit handler, or a dialog.
+                    if state.read(cx).marked.is_some()
+                        && (matches!(
+                            key,
+                            "enter"
+                                | "escape"
+                                | "tab"
+                                | "space"
+                                | "up"
+                                | "down"
+                                | "left"
+                                | "right"
+                                | "home"
+                                | "end"
+                                | "backspace"
+                                | "delete"
+                        ) || primary_modifier(&modifiers))
+                    {
+                        cx.stop_propagation();
                         return;
                     }
                     let key_handler = state
@@ -1576,62 +1872,92 @@ impl RenderOnce for Input {
                         cx.stop_propagation();
                         return;
                     }
-                    let key = event.keystroke.key.as_str();
-                    let modifiers = event.keystroke.modifiers;
                     let editable = !readonly && state.read(cx).marked.is_none();
                     let value = state.read(cx).props.borrow().value.clone();
                     let selection = state.read(cx).selection();
                     let caret = state.read(cx).caret.min(value.len());
+                    let primary = primary_modifier(&modifiers);
+                    let word = word_modifier(&modifiers);
                     let handled = match key {
                         "backspace" if editable => {
-                            delete(
-                                &state,
-                                caret,
-                                selection,
-                                false,
-                                modifiers.control,
-                                window,
-                                cx,
-                            );
+                            delete(&state, caret, selection, false, word, window, cx);
                             true
                         }
                         "delete" if editable => {
-                            delete(
-                                &state,
-                                caret,
-                                selection,
-                                true,
-                                modifiers.control,
-                                window,
-                                cx,
-                            );
+                            delete(&state, caret, selection, true, word, window, cx);
                             true
                         }
                         "left" => {
-                            let target = if modifiers.control {
+                            let target = if primary {
+                                if textarea {
+                                    move_line_edge(
+                                        &state,
+                                        caret,
+                                        false,
+                                        modifiers.shift,
+                                        window,
+                                        cx,
+                                    );
+                                    caret
+                                } else {
+                                    0
+                                }
+                            } else if word {
                                 word_boundary(&value, caret, false)
                             } else {
                                 char_boundary(&value, caret, false)
                             };
-                            move_caret(&state, target, modifiers.shift, window, cx);
+                            if !primary || !textarea {
+                                move_caret(&state, target, modifiers.shift, window, cx);
+                            }
                             true
                         }
                         "right" => {
-                            let target = if modifiers.control {
+                            let target = if primary {
+                                if textarea {
+                                    move_line_edge(
+                                        &state,
+                                        caret,
+                                        true,
+                                        modifiers.shift,
+                                        window,
+                                        cx,
+                                    );
+                                    caret
+                                } else {
+                                    value.len()
+                                }
+                            } else if word {
                                 word_boundary(&value, caret, true)
                             } else {
                                 char_boundary(&value, caret, true)
                             };
-                            move_caret(&state, target, modifiers.shift, window, cx);
+                            if !primary || !textarea {
+                                move_caret(&state, target, modifiers.shift, window, cx);
+                            }
                             true
                         }
-                        "up" if textarea => {
-                            move_vertical(&state, caret, false, modifiers.shift, window, cx);
-                            true
+                        "up" => {
+                            if primary {
+                                move_caret(&state, 0, modifiers.shift, window, cx);
+                                true
+                            } else if textarea {
+                                move_vertical(&state, caret, false, modifiers.shift, window, cx);
+                                true
+                            } else {
+                                false
+                            }
                         }
-                        "down" if textarea => {
-                            move_vertical(&state, caret, true, modifiers.shift, window, cx);
-                            true
+                        "down" => {
+                            if primary {
+                                move_caret(&state, value.len(), modifiers.shift, window, cx);
+                                true
+                            } else if textarea {
+                                move_vertical(&state, caret, true, modifiers.shift, window, cx);
+                                true
+                            } else {
+                                false
+                            }
                         }
                         "home" => {
                             if textarea {
@@ -1653,7 +1979,7 @@ impl RenderOnce for Input {
                             replace_range(&state, selection, "\n", window, cx);
                             true
                         }
-                        "a" if modifiers.control => {
+                        "a" if primary => {
                             let focus = state.read(cx).focus.clone();
                             state.update(cx, |state, cx| {
                                 state.caret = state.props.borrow().value.len();
@@ -1663,7 +1989,7 @@ impl RenderOnce for Input {
                             window.notify_text_selection_changed(&focus);
                             true
                         }
-                        "c" if modifiers.control => {
+                        "c" if primary => {
                             if !selection.is_empty() {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     value[selection].to_string(),
@@ -1671,7 +1997,7 @@ impl RenderOnce for Input {
                             }
                             true
                         }
-                        "x" if modifiers.control && editable => {
+                        "x" if primary && editable => {
                             if !selection.is_empty() {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     value[selection.clone()].to_string(),
@@ -1680,18 +2006,36 @@ impl RenderOnce for Input {
                             }
                             true
                         }
-                        "v" if modifiers.control && editable => {
+                        "v" if primary && editable => {
                             if let Some(item) = cx.read_from_clipboard()
                                 && let Some(text) = item.text()
                             {
+                                // `<input>` drops line breaks on paste; a
+                                // textarea keeps them.
+                                let text = if textarea {
+                                    text
+                                } else {
+                                    text.replace(['\r', '\n'], "")
+                                };
                                 replace_range(&state, selection, &text, window, cx);
                             }
                             true
+                        }
+                        "z" if primary => {
+                            if modifiers.shift {
+                                apply_history(&state, false, window, cx)
+                            } else {
+                                apply_history(&state, true, window, cx)
+                            }
+                        }
+                        "y" if redo_chord(key, &modifiers) => {
+                            apply_history(&state, false, window, cx)
                         }
                         _ => {
                             // Printable characters arrive as `key_char`; the IME
                             // path handles keys while composing.
                             if !editable
+                                || primary
                                 || modifiers.control
                                 || modifiers.alt
                                 || modifiers.platform
@@ -1759,7 +2103,23 @@ impl RenderOnce for Input {
                     .when(!textarea, |el| el.flex().items_center().whitespace_nowrap())
                     .text_color(text_color)
                     .when_some(text_alignment, |el, alignment| el.text_align(alignment))
-                    .child(text),
+                    .child(text)
+                    .child({
+                        // Remembers the text area for drag auto-scroll.
+                        let state = state.clone();
+                        gpui::canvas(
+                            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                                if state.read(cx).text_bounds.borrow().as_ref() != Some(&bounds) {
+                                    state.update(cx, |state, _| {
+                                        *state.text_bounds.borrow_mut() = Some(bounds)
+                                    });
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0()
+                    }),
             )
             .children({
                 let suffix = div()
@@ -2364,6 +2724,146 @@ mod tests {
             prefer_character_input: false,
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    #[gpui::test]
+    fn undo_and_redo_group_typing_and_restore_selection(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell as StdCell;
+        struct Harness(Rc<StdCell<String>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let value = self.0.clone();
+                let current = value.borrow().clone();
+                div().w(px(400.)).child(
+                    el_input()
+                        .id("undo")
+                        .value(current)
+                        .oninput(move |reported, _, _| *value.borrow_mut() = reported.to_string()),
+                )
+            }
+        }
+        let value = Rc::new(StdCell::new(String::new()));
+        let (_, view) = cx.add_window_view({
+            let value = value.clone();
+            move |_, _| Harness(value)
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_mouse_down(
+            gpui::point(px(20.), px(16.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        type_text(view, "ab");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(value.borrow().as_str(), "ab");
+
+        // One undo removes the whole typing run, one redo brings it back.
+        press_key(view, "ctrl-z");
+        assert_eq!(value.borrow().as_str(), "");
+        press_key(
+            view,
+            if cfg!(target_os = "macos") {
+                "cmd-shift-z"
+            } else {
+                "ctrl-shift-z"
+            },
+        );
+        assert_eq!(value.borrow().as_str(), "ab");
+
+        // Replacing a selection and undoing restores the selection as well as
+        // the text.
+        press_key(view, "ctrl-a");
+        type_text(view, "x");
+        assert_eq!(value.borrow().as_str(), "x");
+        press_key(view, "ctrl-z");
+        assert_eq!(value.borrow().as_str(), "ab");
+        press_key(view, "ctrl-z");
+        assert_eq!(value.borrow().as_str(), "");
+        press_key(
+            view,
+            if cfg!(target_os = "macos") {
+                "cmd-shift-z"
+            } else {
+                "ctrl-y"
+            },
+        );
+        assert_eq!(value.borrow().as_str(), "ab");
+    }
+
+    #[gpui::test]
+    fn single_line_paste_drops_line_breaks(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell as StdCell;
+        struct Harness(Rc<StdCell<String>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let value = self.0.clone();
+                let current = value.borrow().clone();
+                div().w(px(400.)).child(
+                    el_input()
+                        .id("paste")
+                        .value(current)
+                        .oninput(move |reported, _, _| *value.borrow_mut() = reported.to_string()),
+                )
+            }
+        }
+        let value = Rc::new(StdCell::new(String::new()));
+        let (_, view) = cx.add_window_view({
+            let value = value.clone();
+            move |_, _| Harness(value)
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_mouse_down(
+            gpui::point(px(20.), px(16.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        view.update(|_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("a\r\nb\nc".into()));
+        });
+        press_key(view, "ctrl-v");
+        assert_eq!(
+            value.borrow().as_str(),
+            "abc",
+            "a single-line input drops pasted line breaks"
+        );
+        assert_eq!(
+            view.update(|_, cx| cx.read_from_clipboard())
+                .and_then(|item| item.text()),
+            Some("a\r\nb\nc".into()),
+            "clipboard content itself must not be rewritten"
+        );
+    }
+
+    #[gpui::test]
+    fn a_composition_is_one_undo_group(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<InputState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|window, cx| Harness {
+            state: cx.new(|cx| InputState::new(window, cx)),
+        });
+        use gpui::InputHandler as _;
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            let mut handler = InputHandlerImpl {
+                state: state.clone(),
+            };
+            handler.replace_and_mark_text_in_range(Some(0..0), "你", None, window, cx);
+            handler.replace_text_in_range(None, "你好", window, cx);
+            assert_eq!(state.read(cx).props.borrow().value.as_ref(), "你好");
+            assert!(
+                apply_history(&state, true, window, cx),
+                "a composition records one undo step"
+            );
+            assert_eq!(state.read(cx).props.borrow().value.as_ref(), "");
+            assert!(apply_history(&state, false, window, cx));
+            assert_eq!(state.read(cx).props.borrow().value.as_ref(), "你好");
+        });
     }
 
     #[gpui::test]
