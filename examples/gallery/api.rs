@@ -1165,6 +1165,12 @@ const CAPSULE: &[Row] = &[
         "设置选项共用高度与标签字号。默认字号随高度变化，并钳制在 10–13 px。",
     ),
     (
+        "active_color",
+        "Hsla · primary",
+        "Override the selected segment color.",
+        "覆盖选中段的颜色。",
+    ),
+    (
         "disabled",
         "bool · false",
         "Block pointer and keyboard activation and remove options from the Tab order.",
@@ -1207,6 +1213,12 @@ const SELECT: &[Row] = &[
         "IntoIterator<SelectOptionGroup> · empty",
         "Add labeled groups; grouped options participate in filtering, keyboard navigation, and selection.",
         "添加带标签的选项分组；分组选项参与过滤、键盘导航与选择。",
+    ),
+    (
+        "active_color",
+        "Hsla · primary",
+        "Override the selected option text and check color.",
+        "覆盖选中项文字与勾选颜色。",
     ),
     (
         "allow_create, default_first_option",
@@ -1521,6 +1533,12 @@ const TIME_PICKER: &[Row] = &[
         "使用 Input 字段的 40/32/24 px 外高。",
     ),
     (
+        "active_color",
+        "Hsla · primary",
+        "Override the selected hour/minute/second color.",
+        "覆盖选中小时/分钟/秒的颜色。",
+    ),
+    (
         "disabled, readonly, editable",
         "bool · false / false / true",
         "Disable all interaction, allow read-only selection, or disable text editing while keeping the panel.",
@@ -1601,6 +1619,12 @@ const DATE_PICKER: &[Row] = &[
         "InputSize · Default",
         "Use the Input field's 40/32/24 px heights.",
         "使用 Input 字段的 40/32/24 px 外高。",
+    ),
+    (
+        "active_color",
+        "Hsla · primary",
+        "Override the selected hour/minute/second color.",
+        "覆盖选中小时/分钟/秒的颜色。",
     ),
     (
         "disabled, readonly, editable",
@@ -2925,6 +2949,12 @@ const TABS: &[Row] = &[
         "TabValue / TabsType / TabsPosition / bool · Top",
         "Choose controlled/default selection, line/card/border-card, four positions, and stretch.",
         "选择受控/默认选中、线条/卡片/边框卡片、四向与拉伸。",
+    ),
+    (
+        "active_color",
+        "Hsla · primary",
+        "Override the active tab text, indicator, and hover color.",
+        "覆盖活动标签的文字、指示条与悬停颜色。",
     ),
     (
         "closable, addable, editable, before_leave",

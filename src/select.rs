@@ -17,8 +17,8 @@
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, IntoElement, Pixels, RenderOnce, SharedString, Window,
-    anchored, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, App, Bounds, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
+    Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
 use crate::{InputSize, Locale, Theme, el_icon, el_input, layers};
@@ -533,6 +533,7 @@ pub struct Select {
     value_on_clear: Option<SharedString>,
     placeholder: Option<SharedString>,
     accessibility_label: Option<SharedString>,
+    active_color: Option<Hsla>,
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
     header: Option<AnyElement>,
@@ -580,6 +581,7 @@ impl Default for Select {
             value_on_clear: None,
             placeholder: None,
             accessibility_label: None,
+            active_color: None,
             prefix: None,
             suffix: None,
             header: None,
@@ -715,6 +717,12 @@ impl Select {
 
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Overrides the selected/active option color; primary by default.
+    pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.active_color = Some(color.into());
         self
     }
 
@@ -864,6 +872,7 @@ impl RenderOnce for Select {
             value_on_clear,
             placeholder,
             accessibility_label,
+            active_color,
             prefix,
             suffix,
             header,
@@ -965,7 +974,7 @@ impl RenderOnce for Select {
         };
         let show_clear = clearable && value.has_value() && !disabled && (focused || hovered);
         let theme = Theme::current(cx);
-        let primary = rgb(crate::theme::PRIMARY);
+        let primary: Hsla = active_color.unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
         let icon_color = rgb(theme.disabled_text());
         let mut suffix_items = Vec::new();
         if let Some(suffix) = suffix {
@@ -1284,11 +1293,11 @@ impl RenderOnce for Select {
                         .whitespace_nowrap()
                         .truncate()
                         .text_color(if option.disabled {
-                            rgb(theme.disabled_text())
+                            rgb(theme.disabled_text()).into()
                         } else if selected {
                             primary
                         } else {
-                            rgb(theme.regular_text())
+                            rgb(theme.regular_text()).into()
                         })
                         .when(selected, |el| el.font_weight(gpui::FontWeight::MEDIUM))
                         .when(active && !option.disabled, |el| {
@@ -1306,7 +1315,7 @@ impl RenderOnce for Select {
                                 .absolute()
                                 .right(px(20.))
                                 .text_color(if option.disabled {
-                                    rgb(theme.disabled_text())
+                                    rgb(theme.disabled_text()).into()
                                 } else {
                                     primary
                                 })
@@ -1461,6 +1470,13 @@ impl RenderOnce for Select {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_color_role_is_optional() {
+        let accent = rgb(0x67c23a);
+        let widget = el_select().active_color(accent);
+        assert_eq!(widget.active_color, Some(accent.into()));
+    }
 
     fn options() -> Vec<SelectOption> {
         vec![

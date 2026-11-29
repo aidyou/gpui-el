@@ -11,8 +11,8 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, IntoElement, MouseButton, Pixels, RenderOnce, SharedString,
-    Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, App, Bounds, ElementId, Hsla, IntoElement, MouseButton, Pixels, RenderOnce,
+    SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
 use crate::{Icon, InputSize, Locale, Theme, el_button, el_icon, el_input, layers};
@@ -355,6 +355,7 @@ pub struct TimePicker {
     disabled_seconds: Option<TimePredicate>,
     placeholder: Option<SharedString>,
     accessibility_label: Option<SharedString>,
+    active_color: Option<Hsla>,
     prefix_icon: Option<Icon>,
     onchange: Option<ChangeHandler>,
     onvisiblechange: Option<VisibleHandler>,
@@ -387,6 +388,7 @@ impl Default for TimePicker {
             disabled_seconds: None,
             placeholder: None,
             accessibility_label: None,
+            active_color: None,
             prefix_icon: None,
             onchange: None,
             onvisiblechange: None,
@@ -473,6 +475,12 @@ impl TimePicker {
 
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Overrides the selected hour/minute/second color; primary by default.
+    pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.active_color = Some(color.into());
         self
     }
 
@@ -568,6 +576,7 @@ impl RenderOnce for TimePicker {
             clearable,
             placeholder,
             accessibility_label,
+            active_color,
             prefix_icon,
             onchange,
             onvisiblechange,
@@ -793,11 +802,11 @@ impl RenderOnce for TimePicker {
                         .justify_center()
                         .text_size(px(12.))
                         .text_color(if disabled {
-                            rgb(theme.disabled_text())
+                            rgb(theme.disabled_text()).into()
                         } else if active {
-                            rgb(crate::theme::PRIMARY)
+                            active_color.unwrap_or_else(|| rgb(crate::theme::PRIMARY).into())
                         } else {
-                            rgb(theme.regular_text())
+                            rgb(theme.regular_text()).into()
                         })
                         .when(active, |el| el.font_weight(gpui::FontWeight::MEDIUM))
                         .when(unit == index, |el| {
@@ -887,6 +896,13 @@ impl RenderOnce for TimePicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_color_role_is_optional() {
+        let accent = rgb(0x67c23a);
+        let widget = el_time_picker().active_color(accent);
+        assert_eq!(widget.active_color, Some(accent.into()));
+    }
 
     #[test]
     fn parses_and_formats_supported_time_formats() {

@@ -9,8 +9,8 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window, div, prelude::*,
-    px, rgb,
+    App, ElementId, FocusHandle, Hsla, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 
 use crate::Theme;
@@ -49,6 +49,7 @@ pub struct CapsuleSegments {
     font_size: Option<f32>,
     disabled: bool,
     accessibility_label: Option<SharedString>,
+    active_color: Option<Hsla>,
     onselect: Option<SelectHandler>,
 }
 
@@ -68,6 +69,7 @@ impl Default for CapsuleSegments {
             font_size: None,
             disabled: false,
             accessibility_label: None,
+            active_color: None,
             onselect: None,
         }
     }
@@ -125,6 +127,12 @@ impl CapsuleSegments {
         self
     }
 
+    /// Overrides the selected segment color; primary by default.
+    pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.active_color = Some(color.into());
+        self
+    }
+
     /// Reports every activated option, including an already selected one.
     #[track_caller]
     pub fn onselect(
@@ -146,6 +154,7 @@ impl RenderOnce for CapsuleSegments {
             font_size,
             disabled,
             accessibility_label,
+            active_color,
             onselect,
         } = self;
         let state = window.use_keyed_state(id.clone(), cx, |_, _| CapsuleState {
@@ -162,7 +171,7 @@ impl RenderOnce for CapsuleSegments {
         let track_border = rgb(theme.border(false));
         let track_bg = rgb(theme.fill(crate::theme::Fill::Base));
         let hover_bg = rgb(theme.fill(crate::theme::Fill::Light));
-        let primary = rgb(crate::theme::PRIMARY);
+        let primary: Hsla = active_color.unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
         let regular = rgb(theme.regular_text());
         let disabled_color = rgb(theme.disabled_text());
         let mut track = div()
@@ -243,6 +252,13 @@ impl RenderOnce for CapsuleSegments {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_color_role_is_optional() {
+        let accent = rgb(0x67c23a);
+        let widget = el_capsule_segments().active_color(accent);
+        assert_eq!(widget.active_color, Some(accent.into()));
+    }
 
     #[test]
     fn style_setters_are_independent_and_invalid_sizes_fall_back() {

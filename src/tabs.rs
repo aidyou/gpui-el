@@ -8,8 +8,8 @@
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, Pixels, RenderOnce, ScrollHandle,
-    SharedString, Window, canvas, div, point, prelude::*, px, rgb,
+    AnyElement, App, Bounds, ElementId, FocusHandle, Hsla, IntoElement, Pixels, RenderOnce,
+    ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px, rgb,
 };
 
 use crate::{Locale, Theme, el_icon, theme::PRIMARY};
@@ -144,6 +144,7 @@ pub struct Tabs {
     closable: bool,
     addable: bool,
     editable: bool,
+    active_color: Option<Hsla>,
     before_leave: Option<BeforeLeave>,
     ontabclick: Option<TabHandler>,
     onchange: Option<ChangeHandler>,
@@ -170,6 +171,7 @@ impl Default for Tabs {
             closable: false,
             addable: false,
             editable: false,
+            active_color: None,
             before_leave: None,
             ontabclick: None,
             onchange: None,
@@ -231,6 +233,12 @@ impl Tabs {
 
     pub fn editable(mut self, editable: bool) -> Self {
         self.editable = editable;
+        self
+    }
+
+    /// Overrides the active tab text, indicator, and hover color.
+    pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.active_color = Some(color.into());
         self
     }
 
@@ -307,6 +315,7 @@ impl RenderOnce for Tabs {
         });
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
+        let accent: Hsla = self.active_color.unwrap_or_else(|| rgb(PRIMARY).into());
         let panes: Vec<_> = self
             .panes
             .iter()
@@ -434,13 +443,13 @@ impl RenderOnce for Tabs {
                 .gap(px(5.))
                 .text_size(px(14.))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(if disabled {
-                    theme.disabled_text()
+                .text_color(if disabled {
+                    rgb(theme.disabled_text()).into()
                 } else if active {
-                    PRIMARY
+                    accent
                 } else {
-                    theme.primary_text()
-                }))
+                    rgb(theme.primary_text()).into()
+                })
                 .role(gpui::Role::Tab)
                 .aria_selected(active)
                 .relative()
@@ -452,7 +461,7 @@ impl RenderOnce for Tabs {
                 .when(self.stretch, |el| el.flex_1())
                 .when(self.kind == TabsType::Default, |el| {
                     let border_color = if active {
-                        rgb(PRIMARY).into()
+                        accent
                     } else {
                         gpui::transparent_black()
                     };
@@ -474,7 +483,7 @@ impl RenderOnce for Tabs {
                 })
                 .when(!disabled, |el| {
                     el.cursor_pointer()
-                        .hover(|style| style.text_color(rgb(PRIMARY)))
+                        .hover(move |style| style.text_color(accent))
                         .focusable()
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
@@ -703,6 +712,13 @@ impl RenderOnce for Tabs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_color_role_is_optional() {
+        let accent = rgb(0x67c23a);
+        let widget = el_tabs().active_color(accent);
+        assert_eq!(widget.active_color, Some(accent.into()));
+    }
     use std::cell::Cell;
 
     #[gpui::test]
