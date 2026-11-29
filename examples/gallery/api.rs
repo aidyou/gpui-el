@@ -525,8 +525,8 @@ const TABLE: &[Row] = &[
     (
         "Table::row_key, default_sort, sort",
         "Fn(&T) → ElementId / TableSort / Option<TableSort> · —",
-        "Use unique row identities, set an initial local sort, or control the sorting state. Over 4,096 rows, local sorting requires from_shared_rows.",
-        "为行指定唯一标识、设置初始排序或受控状态。超过 4,096 行时，本地排序需使用 from_shared_rows。",
+        "Use unique row identities (also keeps selection stable across sorting and paging), set an initial local sort, or control the sorting state. Over 4,096 rows, local sorting requires from_shared_rows.",
+        "为行指定唯一标识（排序与翻页后仍保持选中），设置初始排序或受控状态。超过 4,096 行时，本地排序需使用 from_shared_rows。",
     ),
     (
         "Column::align, header_align",
@@ -571,6 +571,12 @@ const TABLE: &[Row] = &[
         "悬停或聚焦显示 Markdown 操作。超限改为文件导出，不覆盖剪贴板；设为 0 总是导出。",
     ),
     (
+        "Table::row_selection, selected_rows, row_disabled",
+        "TableRowSelection / Iterator<ElementId> / Fn(&T) → bool · None",
+        "Enable single or multiple row selection with checkboxes and stable row keys, control the selected keys, and exclude disabled rows from pointer and keyboard selection.",
+        "启用单选或多选、复选框与稳定行键，受控选中集合，并让禁用行不参与指针与键盘选择。",
+    ),
+    (
         "Table::from_shared_rows, virtualized",
         "Rc<Vec<T>> / bool · false",
         "Reuse the data snapshot and render fixed-height visible rows. The body is capped at 320 logical pixels unless a height is set.",
@@ -578,6 +584,12 @@ const TABLE: &[Row] = &[
     ),
 ];
 const TABLE_EVENTS: &[Row] = &[
+    (
+        "Table::onselectionchange, oncurrentchange",
+        "&[ElementId], &mut Window, &mut App / Option<&ElementId>",
+        "Reports selected keys in selection order, or the current row after pointer/keyboard navigation. Ctrl/Cmd+A selects all enabled rows, Space toggles the current row.",
+        "按选择顺序上报选中键，或在指针/键盘移动后上报当前行。Ctrl/Cmd+A 全选可用行，Space 切换当前行。",
+    ),
     (
         "Table::onrowclick",
         "&T, usize, &ClickEvent, &mut Window, &mut App",

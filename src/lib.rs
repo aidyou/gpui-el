@@ -322,7 +322,9 @@ pub use splitter::{
 };
 pub use steps::{StepItem, StepStatus, Steps, StepsDirection, el_steps};
 pub use switch::{Switch, SwitchSize, el_switch};
-pub use table::{Column, Table, TableAlign, TableSize, TableSort, TableSortOrder, el_table};
+pub use table::{
+    Column, Table, TableAlign, TableRowSelection, TableSize, TableSort, TableSortOrder, el_table,
+};
 pub use tabs::{TabPane, TabValue, Tabs, TabsPosition, TabsType, el_tabs};
 pub use tag::{CheckTag, Tag, TagEffect, TagSize, TagType, el_check_tag, el_tag};
 pub use text::{Text, TextSize, TextType, el_text};

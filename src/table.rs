@@ -12,13 +12,18 @@
 //! weight 600 on secondary text, which native font stacks render as plain,
 //! faded labels. Like the other components, the table renders in the theme's
 //! resolved font family, because a weight only reaches the screen when that
-//! family has a bold face. Row checkbox selection, filtering, fixed columns,
-//! tree data, lazy loading, and summary rows are not reproduced.
+//! family has a bold face. Single/multiple row selection, a current row with
+//! pointer and keyboard navigation (disabled rows skipped), host-side
+//! filtering, and server-side paging through a host-supplied row slice are
+//! supported. Fixed columns, tree data, lazy loading, and summary rows are not
+//! reproduced. Selection and current-row keys are row identities; set
+//! [`Table::row_key`] so they stay valid across sorting and paging.
 //!
 //! Accessibility: the surface exposes `Role::Table` with row/column counts,
 //! each row `Role::Row` with its index, headers `Role::ColumnHeader` named by
 //! the column label, and body cells `Role::Cell` with row and column indices.
-//! Cell values come from their content; there is no separate cell-value API.
+//! Selection checkboxes expose `Role::CheckBox` with the toggled state. Cell
+//! values come from their content; there is no separate cell-value API.
 
 use std::{
     any::Any,
@@ -179,6 +184,67 @@ impl<T> Rows<T> {
 type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
 type RowKey<T> = Rc<dyn Fn(&T) -> ElementId>;
 type SortChange = Rc<dyn Fn(Option<TableSort>, &mut Window, &mut App)>;
+type SelectionChange = Rc<dyn Fn(&[ElementId], &mut Window, &mut App)>;
+type CurrentChange = Rc<dyn Fn(Option<&ElementId>, &mut Window, &mut App)>;
+type RowDisabled<T> = Rc<dyn Fn(&T) -> bool>;
+
+/// How pointer selection and checkboxes behave for table rows.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TableRowSelection {
+    /// No row selection column or state.
+    #[default]
+    None,
+    /// Selecting a row replaces the previous selection.
+    Single,
+    /// Selecting toggles rows and a header checkbox selects all enabled rows.
+    Multiple,
+}
+
+/// Row selection and current-row state, keyed by stable row keys.
+struct RowSelectionState {
+    selected: Vec<ElementId>,
+    current: Option<ElementId>,
+    focus: FocusHandle,
+}
+
+impl RowSelectionState {
+    fn new(cx: &mut App) -> Self {
+        Self {
+            selected: Vec::new(),
+            current: None,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    fn set_selected(&mut self, keys: Vec<ElementId>) -> bool {
+        if self.selected == keys {
+            return false;
+        }
+        self.selected = keys;
+        true
+    }
+
+    /// Returns true when the selection changed.
+    fn select(&mut self, key: ElementId, mode: TableRowSelection) -> bool {
+        match mode {
+            TableRowSelection::None => false,
+            TableRowSelection::Single => {
+                let changed = self.selected.first() != Some(&key) || self.selected.len() != 1;
+                self.selected = vec![key];
+                changed
+            }
+            TableRowSelection::Multiple => {
+                if let Some(index) = self.selected.iter().position(|selected| selected == &key) {
+                    self.selected.remove(index);
+                    true
+                } else {
+                    self.selected.push(key);
+                    true
+                }
+            }
+        }
+    }
+}
 
 struct Sortable<T> {
     key: SharedString,
@@ -997,6 +1063,11 @@ pub struct Table<T: 'static> {
     key: ElementId,
     selectable: bool,
     copyable: bool,
+    row_selection: TableRowSelection,
+    selected_rows: Option<Rc<Vec<ElementId>>>,
+    on_selection_change: Option<SelectionChange>,
+    on_current_change: Option<CurrentChange>,
+    row_disabled: Option<RowDisabled<T>>,
 }
 
 /// Creates a table with the given rows, mirroring the other `el_*`
@@ -1036,6 +1107,11 @@ impl<T: 'static> Table<T> {
             key: ElementId::CodeLocation(*Location::caller()),
             selectable: true,
             copyable: false,
+            row_selection: TableRowSelection::None,
+            selected_rows: None,
+            on_selection_change: None,
+            on_current_change: None,
+            row_disabled: None,
         }
     }
 
@@ -1081,6 +1157,45 @@ impl<T: 'static> Table<T> {
     /// do not replace the user's choice.
     pub fn default_sort(mut self, sort: TableSort) -> Self {
         self.default_sort = Some(sort);
+        self
+    }
+
+    /// Enables row selection: a leading checkbox column, click selection, and
+    /// keyboard navigation. Supply [`Self::row_key`] so selection survives
+    /// sorting and server-side paging.
+    pub fn row_selection(mut self, mode: TableRowSelection) -> Self {
+        self.row_selection = mode;
+        self
+    }
+
+    /// Controls the selected row keys. When set, the host owns the set and
+    /// updates it from [`Self::onselectionchange`].
+    pub fn selected_rows(mut self, keys: impl IntoIterator<Item = ElementId>) -> Self {
+        self.selected_rows = Some(Rc::new(keys.into_iter().collect()));
+        self
+    }
+
+    /// Marks a row as not selectable; keyboard navigation skips it.
+    pub fn row_disabled(mut self, predicate: impl Fn(&T) -> bool + 'static) -> Self {
+        self.row_disabled = Some(Rc::new(predicate));
+        self
+    }
+
+    /// Reports the selected keys in selection order after every change.
+    pub fn onselectionchange(
+        mut self,
+        handler: impl Fn(&[ElementId], &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_selection_change = Some(Rc::new(handler));
+        self
+    }
+
+    /// Reports the current row key when pointer or keyboard navigation moves it.
+    pub fn oncurrentchange(
+        mut self,
+        handler: impl Fn(Option<&ElementId>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_current_change = Some(Rc::new(handler));
         self
     }
 
@@ -1332,6 +1447,66 @@ fn sort_control<T: 'static>(
         )
 }
 
+/// A native Element Plus selection checkbox. Disabled boxes lose their accent.
+fn selection_box(
+    id: ElementId,
+    checked: bool,
+    indeterminate: bool,
+    disabled: bool,
+    theme: &Theme,
+) -> impl IntoElement {
+    let active = checked || indeterminate;
+    let border = if disabled {
+        rgb(theme.border(false))
+    } else if active {
+        rgb(crate::theme::PRIMARY)
+    } else {
+        rgb(theme.border(false))
+    };
+    let background = if disabled {
+        rgb(theme.fill(crate::theme::Fill::Light))
+    } else if active {
+        rgb(crate::theme::PRIMARY)
+    } else {
+        rgb(theme.background())
+    };
+    let mark: Hsla = if disabled {
+        rgb(theme.disabled_text()).into()
+    } else {
+        rgb(crate::theme::WHITE).into()
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(14.))
+        .h(px(14.))
+        .rounded(px(2.))
+        .border_1()
+        .border_color(border)
+        .bg(background)
+        .flex()
+        .items_center()
+        .justify_center()
+        .role(gpui::Role::CheckBox)
+        .aria_toggled(if indeterminate {
+            gpui::Toggled::Mixed
+        } else if checked {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .when(indeterminate && !disabled, |el| {
+            el.child(div().w(px(8.)).h(px(2.)).bg(mark))
+        })
+        .when(checked && !indeterminate, |el| {
+            el.child(
+                Icon::from_pack(crate::IconPack::ElementPlus, "Check")
+                    .size(10.)
+                    .color(mark),
+            )
+        })
+}
+
 fn header_cell<T: 'static>(
     table: &ElementId,
     column_index: usize,
@@ -1535,6 +1710,11 @@ impl<T: 'static> RenderOnce for Table<T> {
             copyable,
             virtualized,
             copy_limit,
+            row_selection: row_mode,
+            selected_rows,
+            on_selection_change,
+            on_current_change,
+            row_disabled,
         } = self;
         let columns = Rc::new(columns);
         let theme = Theme::current(cx);
@@ -1608,6 +1788,18 @@ impl<T: 'static> RenderOnce for Table<T> {
                 |_, cx| Selection::new(cx),
             )
         });
+        let row_state = (row_mode != TableRowSelection::None).then(|| {
+            window.use_keyed_state(
+                ElementId::NamedChild(Arc::new(key.clone()), "row-selection".into()),
+                cx,
+                |_, cx| RowSelectionState::new(cx),
+            )
+        });
+        if let (Some(state), Some(controlled)) = (&row_state, &selected_rows) {
+            state.update(cx, |state, _| {
+                state.set_selected(controlled.as_ref().clone());
+            });
+        }
         let (range, registry) = match selection.as_ref() {
             Some(selection) => selection.update(cx, |state, _| {
                 state.reconcile(
@@ -1623,15 +1815,50 @@ impl<T: 'static> RenderOnce for Table<T> {
             }),
             None => (None, None),
         };
-        let row_selection = selection.clone();
+        let text_selection = selection.clone();
         let cells = Cells {
             selection: selection.clone(),
             registry,
             range,
             highlight,
         };
+        let count = rows.len();
+        let data = rows.clone();
+        let row_columns = columns.clone();
+        let row_scope = Arc::new(ElementId::NamedChild(Arc::new(key.clone()), "rows".into()));
+        let key_for_row = row_key.clone();
+        let key_at: Rc<dyn Fn(usize) -> Option<ElementId>> = {
+            let data = data.clone();
+            let key_for_row = key_for_row.clone();
+            let row_scope = row_scope.clone();
+            Rc::new(move |index| {
+                let row = data.get(index)?;
+                Some(match &key_for_row {
+                    Some(key) => ElementId::NamedChild(Arc::new(key(row)), "record".into()),
+                    None => ElementId::NamedChild(row_scope.clone(), format!("row-{index}").into()),
+                })
+            })
+        };
+        let enabled_rows: Option<Vec<ElementId>> = row_disabled.as_ref().map(|disabled| {
+            (0..count)
+                .filter(|index| data.get(*index).is_some_and(|row| !disabled(row)))
+                .filter_map(|index| key_at(index))
+                .collect()
+        });
+        let enabled_total = enabled_rows.as_ref().map_or(count, Vec::len);
+        let selected_count = row_state
+            .as_ref()
+            .map_or(0, |state| state.read(cx).selected.len());
+        let all_selected = enabled_total > 0 && selected_count >= enabled_total;
+        let some_selected = selected_count > 0 && !all_selected;
+        let selected_bg = rgb(crate::theme::mix(
+            crate::theme::PRIMARY,
+            crate::theme::WHITE,
+            90,
+        ));
+        let current_bg = rgb(theme.fill(crate::theme::Fill::Light));
         let header = show_header.then(|| {
-            div()
+            let mut row = div()
                 .id(ElementId::NamedChild(
                     Arc::new(key.clone()),
                     "header-row".into(),
@@ -1641,36 +1868,106 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .role(gpui::Role::Row)
                 .aria_row_index(0)
                 .border_b_1()
-                .border_color(border)
-                .children(columns.iter().enumerate().map(|(column_index, c)| {
-                    header_cell(
-                        &key,
-                        column_index,
-                        c,
-                        bordered,
-                        size,
-                        &theme,
-                        sorting.as_ref(),
-                    )
-                }))
+                .border_color(border);
+            if let Some(state) = row_state.as_ref() {
+                let click_state = state.clone();
+                let click_handler = on_selection_change.clone();
+                let click_keys = enabled_rows.clone();
+                let click_data = data.clone();
+                let click_disabled = row_disabled.clone();
+                let click_key_at = key_at.clone();
+                row = row.child(
+                    div()
+                        .id(ElementId::NamedChild(
+                            Arc::new(key.clone()),
+                            "select-all".into(),
+                        ))
+                        .debug_selector(|| "table-select-all".into())
+                        .w(px(40.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(selection_box(
+                            ElementId::NamedChild(Arc::new(key.clone()), "select-all-box".into()),
+                            all_selected,
+                            some_selected,
+                            false,
+                            &theme,
+                        ))
+                        .on_click(move |_, window, cx| {
+                            let keys = if let Some(keys) = &click_keys {
+                                keys.clone()
+                            } else {
+                                (0..click_data.len())
+                                    .filter(|index| {
+                                        click_disabled.as_ref().is_none_or(|disabled| {
+                                            click_data.get(*index).is_some_and(|row| !disabled(row))
+                                        })
+                                    })
+                                    .filter_map(|index| click_key_at(index))
+                                    .collect()
+                            };
+                            let next = if all_selected { Vec::new() } else { keys };
+                            click_state.update(cx, |state, cx| {
+                                state.selected = next;
+                                cx.notify();
+                            });
+                            if let Some(handler) = &click_handler {
+                                let selected = click_state.read(cx).selected.clone();
+                                handler(&selected, window, cx);
+                            }
+                            cx.stop_propagation();
+                            window.refresh();
+                        }),
+                );
+            }
+            row.children(columns.iter().enumerate().map(|(column_index, c)| {
+                header_cell(
+                    &key,
+                    column_index,
+                    c,
+                    bordered,
+                    size,
+                    &theme,
+                    sorting.as_ref(),
+                )
+            }))
         });
-        let count = rows.len();
-        let data = rows.clone();
-        let row_columns = columns.clone();
-        let row_scope = Arc::new(ElementId::NamedChild(Arc::new(key.clone()), "rows".into()));
         let row_theme = theme.clone();
-        let key_for_row = row_key.clone();
+        let row_state_cell = row_state.clone();
+        let selected_snapshot = Rc::new(
+            row_state
+                .as_ref()
+                .map(|state| state.read(cx).selected.clone())
+                .unwrap_or_default(),
+        );
+        let current_snapshot = row_state
+            .as_ref()
+            .and_then(|state| state.read(cx).current.clone());
+        let has_row_selection = row_state.is_some();
+        let row_data = data.clone();
+        let row_disabled_filter = row_disabled.clone();
+        let row_key_at = key_at.clone();
+        let row_selection_handler = on_selection_change.clone();
+        let row_current_handler = on_current_change.clone();
+        let row_click_handler = onrowclick.clone();
+        let row_text_selection = text_selection.clone();
         let row_element = move |index: usize| {
-            let row = data.get(index)?;
+            let row = row_data.get(index)?;
+            let row_disabled_row = row_disabled_filter
+                .as_ref()
+                .is_some_and(|disabled| disabled(row));
             let status = row_background.as_ref().and_then(|paint| paint(row, index));
             let is_striped = striped && index % 2 == 1;
-            let row_id = match &key_for_row {
-                Some(key) => ElementId::NamedChild(Arc::new(key(row)), "record".into()),
-                None => ElementId::NamedChild(row_scope.clone(), format!("row-{index}").into()),
-            };
+            let row_id = row_key_at(index)?;
+            let is_selected = selected_snapshot.iter().any(|key| key == &row_id);
+            let is_current = current_snapshot.as_ref() == Some(&row_id);
             // GPUI applies hover styles through hitboxes, which need an id.
             let row_base = div()
                 .id(row_id.clone())
+                .debug_selector(move || format!("table-row-{index}"))
                 .flex()
                 .w_full()
                 .flex_none()
@@ -1678,60 +1975,127 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .aria_row_index(index + usize::from(show_header))
                 .border_b_1()
                 .border_color(border)
+                .when(is_selected, |el| el.bg(selected_bg))
+                .when(is_current && !is_selected, |el| el.bg(current_bg))
                 .when_some(status, |el, color| el.bg(color))
-                .when(is_striped && status.is_none(), |el| el.bg(stripe));
+                .when(is_striped && status.is_none() && !is_selected, |el| {
+                    el.bg(stripe)
+                });
             let style = CellStyle {
                 border: bordered,
                 size,
                 theme: &row_theme,
             };
-            let row_base = row_base
-                .when(virtualized, |el| {
-                    el.h(px(24. + size.vertical_padding() * 2.))
-                        .overflow_hidden()
-                })
-                .children(
-                    row_columns
-                        .iter()
-                        .enumerate()
-                        .map(|(column_index, column)| {
-                            let cell_id = ElementId::NamedChild(
-                                Arc::new(row_id.clone()),
-                                format!("cell-{column_index}").into(),
-                            );
-                            body_cell(cell_id, column, row, index, column_index, &style, &cells)
+            let mut row_base = row_base.when(virtualized, |el| {
+                el.h(px(24. + size.vertical_padding() * 2.))
+                    .overflow_hidden()
+            });
+            if let Some(state) = row_state_cell.as_ref() {
+                let click_state = state.clone();
+                let click_handler = row_selection_handler.clone();
+                let click_current = row_current_handler.clone();
+                let click_id = row_id.clone();
+                let click_mode = row_mode;
+                row_base = row_base.child(
+                    div()
+                        .id(ElementId::NamedChild(
+                            Arc::new(row_id.clone()),
+                            "select".into(),
+                        ))
+                        .debug_selector(move || format!("table-row-check-{index}"))
+                        .w(px(40.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(!row_disabled_row, |el| el.cursor_pointer())
+                        .child(selection_box(
+                            ElementId::NamedChild(Arc::new(row_id.clone()), "select-box".into()),
+                            is_selected,
+                            false,
+                            row_disabled_row,
+                            &row_theme,
+                        ))
+                        .when(!row_disabled_row, |el| {
+                            el.on_click(move |_, window, cx| {
+                                let changed = click_state.update(cx, |state, cx| {
+                                    state.current = Some(click_id.clone());
+                                    let changed = state.select(click_id.clone(), click_mode);
+                                    cx.notify();
+                                    changed
+                                });
+                                if changed && let Some(handler) = &click_handler {
+                                    let selected = click_state.read(cx).selected.clone();
+                                    handler(&selected, window, cx);
+                                }
+                                if let Some(handler) = &click_current {
+                                    handler(Some(&click_id), window, cx);
+                                }
+                                cx.stop_propagation();
+                                window.refresh();
+                            })
                         }),
                 );
-            let row_el: AnyElement = match &onrowclick {
-                Some(handler) => {
-                    let handler = handler.clone();
-                    let rows = data.clone();
-                    let row_index = index;
-                    let selection = row_selection.clone();
-                    row_base
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(hover))
-                        .on_click(move |event, window, cx| {
-                            // A drag that selected text owns the gesture, so
-                            // the row does not also activate.
-                            if selection
-                                .as_ref()
-                                .is_some_and(|selection| selection.read(cx).dragged)
-                            {
-                                return;
+            }
+            row_base = row_base.children(row_columns.iter().enumerate().map(
+                |(column_index, column)| {
+                    let cell_id = ElementId::NamedChild(
+                        Arc::new(row_id.clone()),
+                        format!("cell-{column_index}").into(),
+                    );
+                    body_cell(cell_id, column, row, index, column_index, &style, &cells)
+                },
+            ));
+            let row_base = row_base.hover(move |style| style.bg(hover));
+            let row_el: AnyElement = if has_row_selection || row_click_handler.is_some() {
+                let click_state = row_state_cell.clone();
+                let click_handler = row_selection_handler.clone();
+                let click_current = row_current_handler.clone();
+                let click_id = row_id.clone();
+                let click_mode = row_mode;
+                let click_rows = row_data.clone();
+                let click_row = index;
+                let text = row_text_selection.clone();
+                let onrow = row_click_handler.clone();
+                row_base
+                    .when(has_row_selection, |el| el.cursor_pointer())
+                    .on_click(move |event, window, cx| {
+                        // A drag that selected text owns the gesture, so the
+                        // row does not also activate.
+                        if text
+                            .as_ref()
+                            .is_some_and(|selection| selection.read(cx).dragged)
+                        {
+                            return;
+                        }
+                        if !row_disabled_row && let Some(state) = &click_state {
+                            let (changed, moved) = state.update(cx, |state, cx| {
+                                let moved = state.current.as_ref() != Some(&click_id);
+                                state.current = Some(click_id.clone());
+                                let changed = state.select(click_id.clone(), click_mode);
+                                cx.notify();
+                                (changed, moved)
+                            });
+                            if changed && let Some(handler) = &click_handler {
+                                let selected = state.read(cx).selected.clone();
+                                handler(&selected, window, cx);
                             }
-                            // Rows can change between render and click; a
-                            // vanished row has nothing left to activate.
-                            if let Some(row) = rows.get(row_index) {
-                                handler(row, row_index, event, window, cx);
+                            if moved && let Some(handler) = &click_current {
+                                handler(Some(&click_id), window, cx);
                             }
-                            cx.stop_propagation();
-                        })
-                        .into_any_element()
-                }
-                None => row_base
-                    .hover(move |style| style.bg(hover))
-                    .into_any_element(),
+                        }
+                        // Rows can change between render and click; a
+                        // vanished row has nothing left to activate.
+                        if let (Some(handler), false) = (&onrow, row_disabled_row)
+                            && let Some(row) = click_rows.get(click_row)
+                        {
+                            handler(row, click_row, event, window, cx);
+                        }
+                        cx.stop_propagation();
+                    })
+                    .into_any_element()
+            } else {
+                row_base.into_any_element()
             };
             Some(row_el)
         };
@@ -1803,6 +2167,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             let focus = selection.read(cx).focus.clone();
             table = table
                 .track_focus(&focus)
+                .tab_stop(true)
                 .cursor_text()
                 .on_mouse_down(MouseButton::Left, {
                     let selection = selection.clone();
@@ -1880,6 +2245,108 @@ impl<T: 'static> RenderOnce for Table<T> {
                         }
                     }
                 });
+        }
+        if let Some(state) = row_state.clone() {
+            if !selectable {
+                let focus = state.read(cx).focus.clone();
+                table = table.track_focus(&focus).tab_stop(true);
+            }
+            let kb_rows = data.clone();
+            let kb_key_at = key_at.clone();
+            let kb_disabled = row_disabled.clone();
+            let kb_mode = row_mode;
+            let kb_selection = on_selection_change.clone();
+            let kb_current = on_current_change.clone();
+            table = table.on_key_down(move |event, window, cx| {
+                let key = event.keystroke.key.as_str();
+                let enabled = |index: usize| {
+                    kb_rows.get(index).is_some_and(|row| {
+                        kb_disabled.as_ref().is_none_or(|disabled| !disabled(row))
+                    })
+                };
+                let current_index = state.read(cx).current.as_ref().and_then(|current| {
+                    (0..kb_rows.len()).find(|index| kb_key_at(*index).as_ref() == Some(current))
+                });
+                match key {
+                    "down" | "up" | "home" | "end" => {
+                        let target = match key {
+                            "down" => {
+                                let start = current_index.map_or(0, |index| index + 1);
+                                (start..kb_rows.len()).find(|index| enabled(*index))
+                            }
+                            "up" => {
+                                let start = current_index
+                                    .map_or(kb_rows.len().saturating_sub(1), |index| {
+                                        index.saturating_sub(1)
+                                    });
+                                (0..=start).rev().find(|index| enabled(*index))
+                            }
+                            "home" => (0..kb_rows.len()).find(|index| enabled(*index)),
+                            _ => (0..kb_rows.len()).rev().find(|index| enabled(*index)),
+                        };
+                        let Some(target) = target else {
+                            return;
+                        };
+                        let Some(target_key) = kb_key_at(target) else {
+                            return;
+                        };
+                        state.update(cx, |state, cx| {
+                            state.current = Some(target_key.clone());
+                            cx.notify();
+                        });
+                        if let Some(handler) = &kb_current {
+                            handler(Some(&target_key), window, cx);
+                        }
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                    "space" if kb_mode != TableRowSelection::None => {
+                        let target = current_index
+                            .filter(|index| enabled(*index))
+                            .or_else(|| (0..kb_rows.len()).find(|index| enabled(*index)));
+                        let Some(target) = target else {
+                            return;
+                        };
+                        let Some(target_key) = kb_key_at(target) else {
+                            return;
+                        };
+                        let changed = state.update(cx, |state, cx| {
+                            state.current = Some(target_key.clone());
+                            let changed = state.select(target_key.clone(), kb_mode);
+                            cx.notify();
+                            changed
+                        });
+                        if changed && let Some(handler) = &kb_selection {
+                            let selected = state.read(cx).selected.clone();
+                            handler(&selected, window, cx);
+                        }
+                        if let Some(handler) = &kb_current {
+                            handler(Some(&target_key), window, cx);
+                        }
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                    "a" if kb_mode == TableRowSelection::Multiple
+                        && event.keystroke.modifiers.secondary(cx) =>
+                    {
+                        let keys: Vec<ElementId> = (0..kb_rows.len())
+                            .filter(|index| enabled(*index))
+                            .filter_map(|index| kb_key_at(index))
+                            .collect();
+                        state.update(cx, |state, cx| {
+                            state.selected = keys;
+                            cx.notify();
+                        });
+                        if let Some(handler) = &kb_selection {
+                            let selected = state.read(cx).selected.clone();
+                            handler(&selected, window, cx);
+                        }
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            });
         }
         let copy = (copyable && count > 0 && !columns.is_empty()).then(|| {
             window.use_keyed_state(
@@ -2805,5 +3272,122 @@ mod tests {
             renders.get() > idle,
             "entering a row must schedule a repaint"
         );
+    }
+
+    #[gpui::test]
+    fn row_selection_skips_disabled_and_select_all_uses_enabled_rows(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness {
+            selected: Rc<RefCell<Vec<String>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let selected = self.selected.clone();
+                div().w(px(320.)).child(
+                    Table::new(["a", "b", "c"])
+                        .id("selection-table")
+                        .row_key(|row: &&str| ElementId::Name(format!("row-{row}").into()))
+                        .row_selection(TableRowSelection::Multiple)
+                        .row_disabled(|row: &&str| *row == "b")
+                        .column(Column::new("Name").text(|row: &&str, _| (*row).into()))
+                        .onselectionchange(move |keys, _, _| {
+                            *selected.borrow_mut() =
+                                keys.iter().map(|key| format!("{key:?}")).collect();
+                        }),
+                )
+            }
+        }
+        let selected = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let selected = selected.clone();
+            move |_, _| Harness { selected }
+        });
+        view.simulate_resize(gpui::size(px(400.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let click_row = |view: &mut gpui::VisualTestContext, selector: &'static str| {
+            let bounds = view.debug_bounds(selector).unwrap();
+            view.simulate_click(bounds.center(), gpui::Modifiers::default());
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        click_row(view, "table-row-0");
+        assert_eq!(selected.borrow().len(), 1);
+        // Disabled rows ignore pointer selection.
+        click_row(view, "table-row-1");
+        assert_eq!(selected.borrow().len(), 1);
+        click_row(view, "table-row-2");
+        assert_eq!(selected.borrow().len(), 2);
+        // All enabled rows are selected, so the header clears them.
+        let all = view.debug_bounds("table-select-all").unwrap();
+        view.simulate_click(all.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(selected.borrow().is_empty());
+        // And a second click selects exactly the two enabled rows.
+        view.simulate_click(all.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(selected.borrow().len(), 2);
+        assert!(selected.borrow().iter().all(|key| !key.contains("row-b")));
+    }
+
+    #[gpui::test]
+    fn keyboard_navigation_skips_disabled_rows_and_toggles(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            selected: Rc<RefCell<Vec<String>>>,
+            current: Rc<RefCell<Option<String>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let selected = self.selected.clone();
+                let current = self.current.clone();
+                div().w(px(320.)).child(
+                    Table::new(["a", "b", "c"])
+                        .id("keyboard-table")
+                        .row_key(|row: &&str| ElementId::Name(format!("row-{row}").into()))
+                        .row_selection(TableRowSelection::Multiple)
+                        .row_disabled(|row: &&str| *row == "b")
+                        .column(Column::new("Name").text(|row: &&str, _| (*row).into()))
+                        .onselectionchange(move |keys, _, _| {
+                            *selected.borrow_mut() =
+                                keys.iter().map(|key| format!("{key:?}")).collect();
+                        })
+                        .oncurrentchange(move |key, _, _| {
+                            *current.borrow_mut() = key.map(|key| format!("{key:?}"));
+                        }),
+                )
+            }
+        }
+        let selected = Rc::new(RefCell::new(Vec::new()));
+        let current = Rc::new(RefCell::new(None));
+        let (_, view) = cx.add_window_view({
+            let selected = selected.clone();
+            let current = current.clone();
+            move |_, _| Harness { selected, current }
+        });
+        view.simulate_resize(gpui::size(px(400.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let first = view.debug_bounds("table-row-0").unwrap();
+        view.simulate_click(first.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            current
+                .borrow()
+                .as_deref()
+                .is_some_and(|key| key.contains("row-a"))
+        );
+        view.simulate_keystrokes("down");
+        assert!(
+            current
+                .borrow()
+                .as_deref()
+                .is_some_and(|key| key.contains("row-c"))
+        );
+        view.simulate_keystrokes("space");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(selected.borrow().len(), 2);
+        assert!(selected.borrow().iter().any(|key| key.contains("row-c")));
+        // Ctrl+A selects every enabled row.
+        view.simulate_keystrokes("ctrl-a");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(selected.borrow().len(), 2);
     }
 }
