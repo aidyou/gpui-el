@@ -1369,6 +1369,12 @@ const AUTO_COMPLETE: &[Row] = &[
         "输入或聚焦时获取调用方建议；提供的选项不经过本地过滤。",
     ),
     (
+        "fetch_debounce",
+        "Duration · 0",
+        "Delay fetch_method so remote suggestions fire after a pause; a newer input cancels the pending call.",
+        "延迟 fetch_method，使远程建议在暂停后触发；新的输入会取消待发请求。",
+    ),
+    (
         "option_render",
         "Fn(&AutoCompleteOption) → AnyElement",
         "Replace each suggestion label with custom content.",

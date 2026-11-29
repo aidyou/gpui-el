@@ -50,6 +50,7 @@ struct AutoCompleteProps {
     loop_navigation: bool,
     highlight_first: bool,
     fetch_method: Option<FetchMethod>,
+    fetch_debounce: std::time::Duration,
 }
 
 impl Default for AutoCompleteProps {
@@ -63,6 +64,7 @@ impl Default for AutoCompleteProps {
             loop_navigation: true,
             highlight_first: false,
             fetch_method: None,
+            fetch_debounce: std::time::Duration::ZERO,
         }
     }
 }
@@ -91,6 +93,7 @@ struct AutoCompleteState {
     handlers: AutoCompleteHandlers,
     scroll: gpui::ScrollHandle,
     last_active: Option<usize>,
+    fetch_task: Option<gpui::Task<()>>,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
@@ -108,9 +111,19 @@ impl AutoCompleteState {
         }
     }
 
-    fn fetch(&self, window: &mut Window, cx: &mut App) {
+    fn fetch(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(handler) = self.props.fetch_method.clone() {
-            handler(self.props.value.as_ref(), window, cx);
+            if self.props.fetch_debounce.is_zero() {
+                handler(self.props.value.as_ref(), window, cx);
+            } else {
+                let query = self.props.value.clone();
+                let delay = self.props.fetch_debounce;
+                let task = window.spawn(cx, async move |cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = cx.update(|window, cx| handler(&query, window, cx));
+                });
+                self.fetch_task = Some(task);
+            }
         }
     }
 
@@ -310,6 +323,7 @@ pub struct AutoComplete {
     select_when_unmatched: bool,
     loop_navigation: bool,
     highlight_first: bool,
+    fetch_debounce: std::time::Duration,
     placeholder: SharedString,
     accessibility_label: Option<SharedString>,
     prefix: Option<AnyElement>,
@@ -350,6 +364,7 @@ impl Default for AutoComplete {
             select_when_unmatched: false,
             loop_navigation: true,
             highlight_first: false,
+            fetch_debounce: std::time::Duration::ZERO,
             placeholder: String::new().into(),
             accessibility_label: None,
             prefix: None,
@@ -484,6 +499,13 @@ impl AutoComplete {
         self
     }
 
+    /// Delays `fetch_method` calls so remote suggestions fire after a pause;
+    /// a newer input cancels the pending request. Zero by default.
+    pub fn fetch_debounce(mut self, debounce: std::time::Duration) -> Self {
+        self.fetch_debounce = debounce;
+        self
+    }
+
     /// Replaces each suggestion's label with custom content.
     pub fn option_render(
         mut self,
@@ -562,6 +584,7 @@ impl RenderOnce for AutoComplete {
             select_when_unmatched,
             loop_navigation,
             highlight_first,
+            fetch_debounce,
             placeholder,
             accessibility_label,
             prefix,
@@ -588,6 +611,7 @@ impl RenderOnce for AutoComplete {
             loop_navigation,
             highlight_first,
             fetch_method,
+            fetch_debounce,
         };
         let handlers = AutoCompleteHandlers {
             oninput,
