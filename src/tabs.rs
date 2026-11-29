@@ -447,7 +447,6 @@ fn start_scroll_animation(
             started: crate::motion::elapsed(),
         });
     });
-    window.request_animation_frame();
     window.refresh();
 }
 
@@ -1338,6 +1337,30 @@ mod tests {
         assert!(third_bar.left() > first_bar.left());
         assert!((third_bar.left() - (third.left() + px(20.))).abs() < px(1.));
         assert!((third_bar.right() - third.right()).abs() < px(1.));
+    }
+
+    #[gpui::test]
+    fn edge_selection_starts_scroll_animation_during_paint(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mut tabs = el_tabs().id("animated-edge-tabs");
+                for index in 0..7 {
+                    tabs = tabs.pane(
+                        TabPane::new(index, format!("Tab {index}"))
+                            .content(format!("Pane {index}")),
+                    );
+                }
+                div().w(px(300.)).child(tabs)
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(300.), px(240.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let third = view.debug_bounds("tab-2").expect("third tab");
+        view.simulate_click(third.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     #[gpui::test]
