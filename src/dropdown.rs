@@ -8,8 +8,8 @@
 use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
+    WeakFocusHandle, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -246,6 +246,36 @@ impl Dropdown {
 struct DropdownState {
     open: bool,
     active: Option<usize>,
+    last_open: bool,
+    /// Set when the keyboard opened the menu, so the menu can take focus
+    /// without stealing it for hover/click activation.
+    keyboard_open: bool,
+    previous_focus: Option<WeakFocusHandle>,
+    menu_focus: Option<FocusHandle>,
+}
+
+/// The next enabled item after `from`, wrapping around. `None` when every
+/// item is disabled.
+fn step_enabled(enabled: &[bool], from: Option<usize>, forward: bool) -> Option<usize> {
+    if enabled.is_empty() {
+        return None;
+    }
+    let mut candidate = match from {
+        Some(index) if index < enabled.len() => index,
+        _ if forward => enabled.len() - 1,
+        _ => 0,
+    };
+    for _ in 0..enabled.len() {
+        candidate = if forward {
+            (candidate + 1) % enabled.len()
+        } else {
+            (candidate + enabled.len() - 1) % enabled.len()
+        };
+        if enabled.get(candidate).copied().unwrap_or(false) {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn button_with_type(mut button: Button, kind: ButtonType) -> Button {
@@ -275,11 +305,47 @@ impl RenderOnce for Dropdown {
         if self.visible.is_some() && state.read(cx).open != open {
             state.update(cx, |state, _| state.open = open);
         }
+        if state.read(cx).menu_focus.is_none() {
+            let focus = cx.focus_handle();
+            state.update(cx, |state, _| state.menu_focus = Some(focus));
+        }
+        let first_enabled = self.items.iter().position(|item| !item.disabled);
+        if state.read(cx).last_open != open {
+            state.update(cx, |state, _| state.last_open = open);
+            if open {
+                if state.read(cx).keyboard_open {
+                    state.update(cx, |state, _| state.keyboard_open = false);
+                    if let Some(focus) = state.read(cx).menu_focus.clone() {
+                        let weak = state.downgrade();
+                        window.defer(cx, move |window, cx| {
+                            if weak.upgrade().is_some_and(|state| state.read(cx).open) {
+                                focus.focus(window, cx);
+                            }
+                        });
+                    }
+                } else if state.read(cx).active.is_none() {
+                    state.update(cx, |state, _| state.active = first_enabled);
+                }
+            } else if let Some(previous) = state.update(cx, |state, _| state.previous_focus.take())
+            {
+                // A keyboard-opened menu returns focus to the trigger when it
+                // closes, including after choosing an item.
+                window.defer(cx, move |window, cx| {
+                    if let Some(previous) = previous
+                        .upgrade()
+                        .filter(|previous| previous.is_rendered(window))
+                    {
+                        previous.focus(window, cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                });
+            }
+        }
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let items = self.items.clone();
         let command_items = items.clone();
-        let first_enabled = items.iter().position(|item| !item.disabled);
         let oncommand = self.oncommand.clone();
         let hide_on_click = self.hide_on_click;
         let command_state = state.clone();
@@ -299,6 +365,8 @@ impl RenderOnce for Dropdown {
             }
         });
         let menu_state = state.clone();
+        let menu_focus = state.read(cx).menu_focus.clone();
+        let enabled: Vec<bool> = items.iter().map(|item| !item.disabled).collect();
         let mut menu = div()
             .id(ElementId::NamedChild(
                 Arc::new(self.id.clone()),
@@ -315,34 +383,63 @@ impl RenderOnce for Dropdown {
             .when_some(self.max_height, |el, height| {
                 el.max_h(px(height)).overflow_y_scroll()
             })
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .when_some(menu_focus, |el, focus| {
+                el.track_focus(&focus).tab_stop(false)
+            })
             .role(gpui::Role::Menu)
             .on_key_down({
                 let state = menu_state.clone();
                 let command = command.clone();
+                let enabled = enabled.clone();
                 move |event, window, cx| {
                     let current = state.read(cx).active;
-                    let next = match event.keystroke.key.as_ref() {
-                        "down" => Some(current.map_or(0, |index| index + 1)),
-                        "up" => Some(current.map_or(0, |index| index.saturating_sub(1))),
-                        "home" => Some(0),
-                        "end" => Some(items.len().saturating_sub(1)),
-                        "enter" => current,
+                    let key = event.keystroke.key.as_str();
+                    match key {
+                        "down" | "up" => {
+                            if let Some(index) = step_enabled(&enabled, current, key == "down") {
+                                state.update(cx, |state, _| state.active = Some(index));
+                                window.refresh();
+                                cx.stop_propagation();
+                            }
+                        }
+                        "home" | "end" => {
+                            let found = if key == "home" {
+                                enabled.iter().position(|item| *item)
+                            } else {
+                                enabled.iter().rposition(|item| *item)
+                            };
+                            if let Some(index) = found {
+                                state.update(cx, |state, _| state.active = Some(index));
+                                window.refresh();
+                                cx.stop_propagation();
+                            }
+                        }
+                        "enter" | "space" => {
+                            let index = current
+                                .filter(|index| enabled.get(*index).copied().unwrap_or(false))
+                                .or_else(|| enabled.iter().position(|item| *item));
+                            if let Some(index) = index {
+                                command(index, window, cx);
+                                cx.stop_propagation();
+                            }
+                        }
                         "escape" => {
+                            state.update(cx, |state, _| {
+                                state.open = false;
+                                state.active = None;
+                            });
+                            window.prevent_default();
+                            window.refresh();
+                            cx.stop_propagation();
+                        }
+                        // Tab leaves the menu; the owner returns focus to the
+                        // trigger through the close transition.
+                        "tab" => {
                             state.update(cx, |state, _| state.open = false);
                             window.refresh();
-                            None
                         }
-                        _ => None,
-                    };
-                    if let Some(index) = next {
-                        let index = index.min(items.len().saturating_sub(1));
-                        if event.keystroke.key == "enter" {
-                            command(index, window, cx);
-                        } else {
-                            state.update(cx, |state, _| state.active = Some(index));
-                            window.refresh();
-                        }
-                        cx.stop_propagation();
+                        _ => {}
                     }
                 }
             });
@@ -459,6 +556,30 @@ impl RenderOnce for Dropdown {
                     }
                     app.refresh_windows();
                 }
+            })
+            .on_trigger_key_down({
+                let state = state.clone();
+                move |event, window, cx| {
+                    if state.read(cx).open {
+                        return;
+                    }
+                    let key = event.keystroke.key.as_str();
+                    // Enter/Space on the trigger opens the menu; Down also
+                    // opens it with the first enabled row active.
+                    if !matches!(key, "enter" | "space" | "down") {
+                        return;
+                    }
+                    let previous = window.focused(cx).map(|focus| focus.downgrade());
+                    state.update(cx, |state, _| {
+                        state.open = true;
+                        state.active = first_enabled;
+                        state.keyboard_open = true;
+                        state.previous_focus = previous;
+                    });
+                    window.prevent_default();
+                    window.refresh();
+                    cx.stop_propagation();
+                }
             });
         let tooltip = if let Some(label) = self.accessibility_label {
             tooltip.accessibility_label(label)
@@ -511,7 +632,7 @@ impl RenderOnce for Dropdown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     #[gpui::test]
     fn hover_command_closes_and_disabled_items_do_not_fire(cx: &mut gpui::TestAppContext) {
@@ -592,5 +713,88 @@ mod tests {
         view.simulate_click(save.center(), gpui::Modifiers::default());
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("dropdown-menu").is_some());
+    }
+
+    #[gpui::test]
+    fn keyboard_opens_skips_disabled_and_restores_trigger_focus(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            commands: Rc<RefCell<Vec<String>>>,
+            focus: FocusHandle,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let commands = self.commands.clone();
+                div().p(px(20.)).tab_group().child(
+                    el_dropdown()
+                        .id("keyboard")
+                        .trigger(DropdownTrigger::Click)
+                        .item(DropdownItem::new("a", "A").disabled(true))
+                        .item(DropdownItem::new("b", "B"))
+                        .item(DropdownItem::new("c", "C"))
+                        .child(
+                            div()
+                                .id("trigger-wrap")
+                                .track_focus(&self.focus)
+                                .tab_stop(true)
+                                .child(el_button().id("trigger").label("Actions")),
+                        )
+                        .oncommand(move |command, _, _| {
+                            commands.borrow_mut().push(command.to_string())
+                        }),
+                )
+            }
+        }
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let (host, view) = cx.add_window_view({
+            let commands = commands.clone();
+            move |_, cx| Harness {
+                commands,
+                focus: cx.focus_handle(),
+            }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let focus = host.read_with(view, |host, _| host.focus.clone());
+        view.update(|window, cx| {
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        view.simulate_keystrokes("down");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("dropdown-menu").is_some(),
+            "Down on the focused trigger opens the menu"
+        );
+
+        // Active starts at the first enabled row (B); Down lands on C, and
+        // Enter runs it exactly once.
+        view.simulate_keystrokes("down");
+        view.simulate_keystrokes("enter");
+        assert_eq!(*commands.borrow(), ["c"]);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("dropdown-menu").is_none());
+
+        // Focus returned to the trigger, so Enter opens again; Esc closes and
+        // restores it once more.
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("dropdown-menu").is_some());
+        view.simulate_keystrokes("escape");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("dropdown-menu").is_none());
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("dropdown-menu").is_some(),
+            "Esc returns focus to the trigger"
+        );
     }
 }

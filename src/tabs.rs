@@ -8,8 +8,8 @@
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, Pixels, RenderOnce, ScrollHandle,
+    SharedString, Window, canvas, div, point, prelude::*, px, rgb,
 };
 
 use crate::{Locale, Theme, el_icon, theme::PRIMARY};
@@ -267,6 +267,12 @@ impl Tabs {
 struct TabsState {
     active: Option<TabValue>,
     visited: HashSet<TabValue>,
+    /// One focus handle per tab, so the active tab is the single tab stop and
+    /// arrow navigation can move focus with the selection.
+    focus: std::collections::HashMap<TabValue, FocusHandle>,
+    /// Last measured tab bounds, for keeping the active tab visible.
+    bounds: std::collections::HashMap<TabValue, Bounds<Pixels>>,
+    scroll: ScrollHandle,
 }
 
 impl RenderOnce for Tabs {
@@ -295,6 +301,10 @@ impl RenderOnce for Tabs {
         state.update(cx, |state, _| {
             state.visited.insert(current.clone());
         });
+        let live: HashSet<TabValue> = self.panes.iter().map(|pane| pane.name.clone()).collect();
+        state.update(cx, |state, _| {
+            state.bounds.retain(|name, _| live.contains(name));
+        });
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let panes: Vec<_> = self
@@ -302,6 +312,14 @@ impl RenderOnce for Tabs {
             .iter()
             .map(|pane| (pane.name.clone(), pane.disabled))
             .collect();
+        state.update(cx, |state, cx| {
+            for pane in &self.panes {
+                state
+                    .focus
+                    .entry(pane.name.clone())
+                    .or_insert_with(|| cx.focus_handle());
+            }
+        });
         let before_leave = self.before_leave.clone();
         let onchange = self.onchange.clone();
         let activate_state = state.clone();
@@ -328,6 +346,9 @@ impl RenderOnce for Tabs {
                     state.active = Some(name.clone());
                     state.visited.insert(name.clone());
                 });
+                if let Some(focus) = activate_state.read(cx).focus.get(name).cloned() {
+                    focus.focus(window, cx);
+                }
                 if let Some(handler) = onchange.clone() {
                     handler(name.clone(), cx);
                 }
@@ -345,6 +366,7 @@ impl RenderOnce for Tabs {
             ))
             .debug_selector(|| "tabs-nav".into())
             .flex()
+            .flex_shrink_0()
             .when(vertical, |el| el.flex_col())
             .when(self.stretch, |el| el.w_full())
             .on_key_down({
@@ -397,6 +419,7 @@ impl RenderOnce for Tabs {
             let remove = self.onremove.clone();
             let click_name = pane_name.clone();
             let close_name = pane_name.clone();
+            let focus = state.read(cx).focus.get(&pane_name).cloned();
             let mut item = div()
                 .id(ElementId::NamedChild(
                     Arc::new(self.id.clone()),
@@ -420,6 +443,12 @@ impl RenderOnce for Tabs {
                 }))
                 .role(gpui::Role::Tab)
                 .aria_selected(active)
+                .relative()
+                .when_some(focus, |el, focus| {
+                    // Roving tab stop: only the active tab is reachable with
+                    // Tab; arrows move focus together with the selection.
+                    el.track_focus(&focus).tab_stop(active && !disabled)
+                })
                 .when(self.stretch, |el| el.flex_1())
                 .when(self.kind == TabsType::Default, |el| {
                     let border_color = if active {
@@ -481,6 +510,27 @@ impl RenderOnce for Tabs {
                         .child(el_icon("close").size(12.)),
                 );
             }
+            let measure_state = state.clone();
+            let measure_name = pane_name.clone();
+            item = item.child(
+                canvas(
+                    move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                        let changed = measure_state
+                            .read(cx)
+                            .bounds
+                            .get(&measure_name)
+                            .is_none_or(|known| known != &bounds);
+                        if changed {
+                            measure_state.update(cx, |state, _| {
+                                state.bounds.insert(measure_name.clone(), bounds);
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
             nav = nav.child(item);
         }
         if addable {
@@ -516,6 +566,19 @@ impl RenderOnce for Tabs {
                     .child(el_icon("plus").size(12.)),
             );
         }
+        if !vertical && !self.stretch {
+            // A scrolling flex row has no intrinsic width in Taffy, so give
+            // the strip the measured sum of its tabs. The first frame falls
+            // back to auto sizing and the second frame scrolls.
+            let measured = state
+                .read(cx)
+                .bounds
+                .values()
+                .fold(px(0.), |total, bounds| total + bounds.size.width);
+            if measured > px(0.) {
+                nav = nav.w(measured + if addable { px(30.) } else { px(0.) });
+            }
+        }
         let mut header = div()
             .id(ElementId::NamedChild(
                 Arc::new(self.id.clone()),
@@ -527,8 +590,60 @@ impl RenderOnce for Tabs {
             .when(vertical, |el| el.flex_col())
             .when(self.position == TabsPosition::Bottom, |el| el.mt(px(10.)))
             .when(self.position == TabsPosition::Left, |el| el.mr(px(10.)))
-            .when(self.position == TabsPosition::Right, |el| el.ml(px(10.)))
-            .child(nav);
+            .when(self.position == TabsPosition::Right, |el| el.ml(px(10.)));
+        if vertical {
+            header = header.child(nav);
+        } else {
+            let scroll = state.read(cx).scroll.clone();
+            header = header.child(
+                div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(self.id.clone()),
+                        "nav-scroll".into(),
+                    ))
+                    .debug_selector(|| "tabs-nav-scroll".into())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .track_scroll(&scroll)
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                    .child(nav),
+            );
+            // Keep the active tab reachable when the strip is narrower than
+            // its tabs: scroll it into the visible range after layout.
+            let scroll_state = state.clone();
+            let active_name = current.clone();
+            window.defer(cx, move |window, cx| {
+                let (bounds, scroll) = {
+                    let state = scroll_state.read(cx);
+                    (
+                        state.bounds.get(&active_name).copied(),
+                        state.scroll.clone(),
+                    )
+                };
+                let Some(bounds) = bounds else {
+                    return;
+                };
+                let viewport = scroll.bounds();
+                if viewport.size.width <= px(0.) {
+                    return;
+                }
+                let offset = scroll.offset();
+                let max = scroll.max_offset();
+                let mut x = offset.x;
+                if bounds.left() < viewport.left() {
+                    x += viewport.left() - bounds.left();
+                }
+                if bounds.right() > viewport.right() {
+                    x -= bounds.right() - viewport.right();
+                }
+                let x = x.clamp(-max.x, px(0.));
+                if x != offset.x {
+                    scroll.set_offset(point(x, offset.y));
+                    window.refresh();
+                }
+            });
+        }
         if self.kind == TabsType::BorderCard {
             header = header
                 .bg(rgb(theme.fill(crate::theme::Fill::Light)))
@@ -684,5 +799,42 @@ mod tests {
         view.simulate_click(add.center(), gpui::Modifiers::default());
         assert_eq!(removed.get(), 1);
         assert_eq!(added.get(), 1);
+    }
+
+    #[gpui::test]
+    fn narrow_strip_scrolls_the_active_tab_into_view(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mut tabs = el_tabs().id("tabs");
+                for index in 0..6 {
+                    let name = format!("tab-{index}");
+                    tabs = tabs
+                        .pane(TabPane::new(name.clone(), format!("Label {index}")).content(name));
+                }
+                div().w(px(240.)).child(tabs)
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(320.), px(240.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("tabs-nav-scroll").is_some());
+        let second = view.debug_bounds("tab-1").expect("second tab");
+        view.simulate_click(second.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_keystrokes("end");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let viewport = view
+            .debug_bounds("tabs-nav-scroll")
+            .expect("tab strip viewport");
+        let last = view.debug_bounds("tab-5").expect("last tab");
+        assert!(
+            last.left() >= viewport.left() - px(1.) && last.right() <= viewport.right() + px(1.),
+            "the active tab should be scrolled into the visible strip: {last:?} in {viewport:?}"
+        );
     }
 }

@@ -8,9 +8,9 @@
 use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ElementId, Entity, IntoElement, MouseButton, Pixels,
-    RenderOnce, SharedString, Size, Window, anchored, canvas, deferred, div, prelude::*, px, rgb,
-    size,
+    Anchor, AnyElement, App, Bounds, ElementId, Entity, IntoElement, KeyDownEvent, MouseButton,
+    Pixels, RenderOnce, SharedString, Size, Window, anchored, canvas, deferred, div, prelude::*,
+    px, rgb, size,
 };
 
 use crate::{
@@ -39,6 +39,7 @@ pub enum TooltipTrigger {
 }
 
 type Handler = Rc<dyn Fn(&mut App)>;
+type TriggerKeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 
 /// An Element Plus tooltip wrapper.
 #[derive(IntoElement)]
@@ -66,6 +67,9 @@ pub struct Tooltip {
     accessibility_label: Option<SharedString>,
     onshow: Option<Handler>,
     onhide: Option<Handler>,
+    /// Lets a menu-style owner open on a key pressed while the trigger has
+    /// focus, without adding a second tab stop.
+    on_trigger_key: Option<TriggerKeyHandler>,
 }
 
 /// Creates a tooltip and adds its trigger with [`Tooltip::child`].
@@ -99,6 +103,7 @@ impl Default for Tooltip {
             accessibility_label: None,
             onshow: None,
             onhide: None,
+            on_trigger_key: None,
         }
     }
 }
@@ -214,6 +219,16 @@ impl Tooltip {
 
     pub fn onhide(mut self, handler: impl Fn(&mut App) + 'static) -> Self {
         self.onhide = Some(Rc::new(handler));
+        self
+    }
+
+    /// Handles a key pressed while the trigger subtree has focus, before the
+    /// tooltip's own handling. Used by menus to open from the keyboard.
+    pub(crate) fn on_trigger_key_down(
+        mut self,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_trigger_key = Some(Rc::new(handler));
         self
     }
 }
@@ -397,7 +412,14 @@ impl RenderOnce for Tooltip {
             .on_key_down({
                 let state = state.clone();
                 let close = self.visible.is_none();
+                let trigger_key = self.on_trigger_key.clone();
                 move |event, window, cx| {
+                    if let Some(handler) = &trigger_key {
+                        handler(event, window, cx);
+                    }
+                    if event.keystroke.key == "escape" && window.default_prevented() {
+                        return;
+                    }
                     if close && event.keystroke.key == "escape" {
                         apply_open(state.clone(), false, Duration::ZERO, None, None, cx);
                         cx.stop_propagation();
