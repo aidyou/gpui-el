@@ -5,11 +5,16 @@
 //! optional close, grouping, and a 3000 ms default auto-close timer.
 //!
 //! Accessibility: each message exposes `Role::Status` with its text as the
-//! accessible name. A timed message disappears without user action, so use a
-//! zero duration (or persistent feedback) for information that must be read in
-//! full.
+//! accessible name. Timed messages pause their countdown while hovered, but
+//! still disappear without user action; use a zero duration (or persistent
+//! feedback) for information that must be read in full.
 
-use std::{collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     App, ElementId, Entity, IntoElement, RenderOnce, SharedString, Window, deferred, div,
@@ -58,6 +63,7 @@ pub struct MessageOptions {
     placement: MessagePlacement,
     grouping: bool,
     repeat_num: u32,
+    pause_on_hover: bool,
     onclose: Option<CloseHandler>,
 }
 
@@ -73,6 +79,7 @@ impl MessageOptions {
             placement: MessagePlacement::Top,
             grouping: false,
             repeat_num: 1,
+            pause_on_hover: true,
             onclose: None,
         }
     }
@@ -117,6 +124,12 @@ impl MessageOptions {
         self
     }
 
+    /// Pauses the auto-close timer while the pointer is over the message.
+    pub fn pause_on_hover(mut self, pause: bool) -> Self {
+        self.pause_on_hover = pause;
+        self
+    }
+
     pub fn onclose(mut self, handler: impl Fn(&mut App) + 'static) -> Self {
         self.onclose = Some(Rc::new(handler));
         self
@@ -128,6 +141,10 @@ struct MessageItem {
     options: MessageOptions,
     repeats: u32,
     close_task: Option<gpui::Task<()>>,
+    /// Time left when a hovered message pauses its timer.
+    remaining: Duration,
+    deadline: Option<Instant>,
+    hovered: bool,
 }
 
 /// Shared message queue. Render one [`MessageStack`] at the window root.
@@ -156,6 +173,7 @@ impl MessageState {
                     item.close_task.take();
                     item.options = options.clone();
                     item.repeats = item.repeats.saturating_add(options.repeat_num);
+                    item.remaining = options.duration;
                     item.id
                 })
         } else {
@@ -173,6 +191,9 @@ impl MessageState {
             options: options.clone(),
             repeats: options.repeat_num,
             close_task: None,
+            remaining: options.duration,
+            deadline: None,
+            hovered: false,
         });
         self.schedule_close(id, options.duration, cx);
         cx.notify();
@@ -189,6 +210,33 @@ impl MessageState {
         });
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.close_task = Some(task);
+            item.remaining = duration;
+            item.deadline = Some(Instant::now() + duration);
+        }
+    }
+
+    /// Pauses the timer on hover, keeping the remaining time for the resume.
+    fn set_hovered(&mut self, id: u64, hovered: bool, cx: &mut gpui::Context<Self>) {
+        let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
+            return;
+        };
+        if item.hovered == hovered {
+            return;
+        }
+        item.hovered = hovered;
+        let resume = if hovered {
+            item.close_task.take();
+            if let Some(deadline) = item.deadline.take() {
+                item.remaining = deadline.saturating_duration_since(Instant::now());
+            }
+            None
+        } else if item.options.pause_on_hover {
+            Some(item.remaining)
+        } else {
+            None
+        };
+        if let Some(remaining) = resume {
+            self.schedule_close(id, remaining, cx);
         }
     }
 
@@ -206,6 +254,7 @@ impl MessageState {
     pub fn close(&mut self, id: u64, cx: &mut gpui::Context<Self>) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.close_task.take();
+            item.deadline = None;
         }
         self.close_internal(id, cx);
     }
@@ -256,6 +305,7 @@ impl MessageStack {
 
 impl RenderOnce for MessageStack {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let queue = self.state.clone();
         let items = self.state.read(cx);
         if items.items.is_empty() {
             return div().into_any_element();
@@ -321,6 +371,13 @@ impl RenderOnce for MessageStack {
                     .when(options.plain, |el| el.shadow(theme.overlay_shadow()))
                     .role(gpui::Role::Status)
                     .aria_label(options.message.clone())
+                    .on_hover({
+                        let queue = queue.clone();
+                        let id = item.id;
+                        move |hovered, _, cx| {
+                            queue.update(cx, |state, cx| state.set_hovered(id, *hovered, cx))
+                        }
+                    })
                     .child(el_icon(options.kind.icon()).size(16.))
                     .child(
                         div()

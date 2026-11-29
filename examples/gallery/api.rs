@@ -2706,10 +2706,10 @@ const MESSAGE: &[Row] = &[
         "设置内容、语义颜色、朴素表面与手动关闭控件。",
     ),
     (
-        "duration, placement, offset",
-        "Duration / MessagePlacement / f32 · 3000 ms / Top / 16",
-        "Control auto-close and viewport placement; zero duration stays open.",
-        "控制自动关闭与视口位置；零时长保持打开。",
+        "duration, placement, offset, pause_on_hover",
+        "Duration / MessagePlacement / f32 / bool · 3000 ms / Top / 16 / true",
+        "Control auto-close and viewport placement; zero duration stays open, and hovering pauses the remaining time.",
+        "控制自动关闭与视口位置；零时长保持打开，悬停时暂停剩余时间。",
     ),
     (
         "grouping, repeat_num",
