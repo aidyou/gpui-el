@@ -60,11 +60,10 @@ fn matches_filter(index: usize, query: &str) -> bool {
 }
 
 impl Gallery {
-    pub(crate) fn scenarios(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn scenario_form(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
         let view = cx.entity();
         let form = self.scenario.form.clone();
         let open = cx.entity();
-        let open_count = self.scenario.selected;
         let field = |prop: &'static str, id: &'static str, width: f32| {
             let form = form.clone();
             let view = view.clone();
@@ -106,6 +105,48 @@ impl Gallery {
                     .label("Email")
                     .child(field("email", "scenario-email-input", 280.)),
             );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(
+                self.section(
+                    cx,
+                    "scenario-nested",
+                    &s.scenario_nested,
+                    || "el_dialog().open(open).child(el_form(form).show_actions(true));".into(),
+                    div().child(
+                        el_button()
+                            .id("scenario-open-dialog")
+                            .primary()
+                            .label(s.scenario_nested.clone())
+                            .onclick({
+                                let view = open.clone();
+                                move |_, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        this.scenario.nested_open = true;
+                                        this.scenario.submitted = false;
+                                        cx.notify();
+                                    });
+                                }
+                            }),
+                    ),
+                ),
+            )
+            .when(self.scenario.submitted, |el| {
+                el.child(div().text_size(px(12.)).child(s.scenario_submit.clone()))
+            })
+            .child(self.section(
+                cx,
+                "scenario-form",
+                &s.form_page,
+                || "el_form(form).show_actions(true);".into(),
+                form_box.into_any_element(),
+            ))
+    }
+
+    pub(crate) fn scenario_table(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+        let view = cx.entity();
         let rows = if self.scenario.query.is_empty() {
             SCENARIO_ROWS.with(Rc::clone)
         } else {
@@ -154,31 +195,12 @@ impl Gallery {
             .gap(px(16.))
             .child(self.section(
                 cx,
-                "scenario-nested",
-                &s.scenario_nested,
-                || "el_dialog().open(open).child(el_form(form).show_actions(true));".into(),
-                div().child(
-                    el_button()
-                        .id("scenario-open-dialog")
-                        .primary()
-                        .label(s.scenario_nested.clone())
-                        .onclick({
-                            let view = open.clone();
-                            move |_, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.scenario.nested_open = true;
-                                    this.scenario.submitted = false;
-                                    cx.notify();
-                                });
-                            }
-                        }),
-                ),
-            ))
-            .child(self.section(
-                cx,
                 "scenario-table",
                 &s.scenario_table,
-                || "el_table(rows).virtualized(true).row_selection(TableRowSelection::Multiple).copyable(true);".into(),
+                || {
+                    "el_table(rows).virtualized(true).row_selection(TableRowSelection::Multiple).copyable(true);"
+                        .into()
+                },
                 div()
                     .flex()
                     .flex_col()
@@ -209,21 +231,11 @@ impl Gallery {
                                     .text_color(gpui::rgb(0x909399))
                                     .child(format!(
                                         "{}: {count} · {}: {}",
-                                        s.scenario_table, s.scenario_selected, open_count
+                                        s.scenario_table, s.scenario_selected, self.scenario.selected
                                     )),
                             ),
                     )
                     .child(table),
-            ))
-            .when(self.scenario.submitted, |el| {
-                el.child(div().text_size(px(12.)).child(s.scenario_submit.clone()))
-            })
-            .child(self.section(
-                cx,
-                "scenario-form",
-                &s.form_page,
-                || "el_form(form).show_actions(true);".into(),
-                form_box.into_any_element(),
             ))
     }
 

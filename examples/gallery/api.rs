@@ -653,6 +653,24 @@ const TABLE: &[Row] = &[
         "启用单选或多选、复选框与稳定行键，受控选中集合，并让禁用行不参与指针与键盘选择。",
     ),
     (
+        "Table::tree_parent, tree_has_children, default_expand_all, expanded_tree_rows",
+        "Fn(&T) → Option<ElementId> / Fn(&T) → bool / bool / Iterator<ElementId> · —",
+        "Builds a depth-first tree from stable parent keys. Rows with missing parents become roots; lazy rows can advertise children before loading. Local sorting is disabled in tree mode.",
+        "用稳定的父键构建深度优先树。父节点缺失的行成为根；懒加载行可在子节点到达前声明有子节点。树模式禁用本地排序。",
+    ),
+    (
+        "Table::expand_row, expanded_detail_rows",
+        "Fn(&T, usize) → Element / Iterator<ElementId> · —",
+        "Adds an independent detail row below each parent. Detail rows disable the fixed-height virtual list and fixed-column panes so heights can vary.",
+        "在父行下方添加独立展开行。展开行会关闭固定高度虚拟列表与固定列分栏，以支持不同高度。",
+    ),
+    (
+        "Table::summary",
+        "Fn(usize, &[T]) → Element · —",
+        "Adds a summary row below the body. It receives the complete source rows and is not combined with fixed-column panes.",
+        "在表体下方添加汇总行。闭包接收完整源数据行，且不与固定列分栏组合。",
+    ),
+    (
         "Table::from_shared_rows, virtualized",
         "Rc<Vec<T>> / bool · false",
         "Reuse the data snapshot and render fixed-height visible rows. The body is capped at 320 logical pixels unless a height is set.",
@@ -677,6 +695,12 @@ const TABLE_EVENTS: &[Row] = &[
         "Option<TableSort>, &mut Window, &mut App",
         "Header activation requests ascending, descending, or no sort. With sort(...), the host applies the requested state.",
         "激活表头时请求升序、降序或取消排序。使用 sort(...) 时由宿主应用请求的状态。",
+    ),
+    (
+        "Table::on_tree_expand, on_row_expand",
+        "&ElementId, bool, &mut Window, &mut App",
+        "A tree or detail chevron reports the stable row key and requested state. The host can load lazy children or update a controlled expansion list.",
+        "树形或展开行箭头上报稳定行键与请求状态。宿主可加载懒子节点或更新受控展开集合。",
     ),
 ];
 const SPACE: &[Row] = &[
@@ -3436,7 +3460,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::Transfer => (TRANSFER, TRANSFER_EVENTS),
         Page::MessageBox => (MESSAGE_BOX, MESSAGE_BOX_EVENTS),
         Page::Form => (FORM, FORM_EVENTS),
-        Page::Scenarios => (SCENARIOS, SCENARIOS_EVENTS),
+        Page::ScenarioForm | Page::ScenarioTable => (SCENARIOS, SCENARIOS_EVENTS),
     };
     let table = |key: &'static str, headers: [&'static str; 3], rows: &[Row]| {
         el_table(rows.iter().copied())

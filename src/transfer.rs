@@ -590,6 +590,7 @@ impl RenderOnce for Transfer {
                     Arc::new(id.clone()),
                     format!("{side}-list").into(),
                 ))
+                .debug_selector(move || format!("transfer-{side}-list"))
                 .h(px(246.))
                 .py(px(6.))
                 .overflow_y_scroll()
@@ -620,10 +621,15 @@ impl RenderOnce for Transfer {
             let virtualize = items.len() > 40;
             let (first, last) = if virtualize {
                 let viewport: f32 = 246.;
-                let offset = -f32::from(scroll.offset().y);
+                let content = items.len() as f32 * row_height;
+                let max_offset = (content - viewport).max(0.);
+                let offset = (-f32::from(scroll.offset().y)).min(max_offset);
+                if -f32::from(scroll.offset().y) > max_offset {
+                    scroll.set_offset(gpui::point(px(0.), px(-max_offset)));
+                }
                 let visible = (viewport / row_height).ceil() as usize + 2;
                 let first = (offset / row_height).floor().max(0.) as usize;
-                let first = first.saturating_sub(2);
+                let first = first.saturating_sub(2).min(items.len().saturating_sub(1));
                 (first, (first + visible + 2).min(items.len()))
             } else {
                 (0, items.len())
@@ -860,5 +866,70 @@ mod tests {
                 vec![SharedString::from("a")],
             )]
         );
+    }
+
+    #[gpui::test]
+    fn ten_thousand_items_build_only_the_visible_panel_window(cx: &mut gpui::TestAppContext) {
+        use std::cell::{Cell, RefCell};
+        struct Harness {
+            painted: Rc<Cell<usize>>,
+            seen: Rc<RefCell<Vec<SharedString>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let painted = self.painted.clone();
+                let seen = self.seen.clone();
+                let data: Vec<TransferItem> = (0..10_000)
+                    .map(|index| TransferItem::new(format!("v{index}"), format!("Item {index}")))
+                    .collect();
+                div().p(px(20.)).w(px(560.)).child(
+                    el_transfer()
+                        .id("virtual-transfer")
+                        .filterable(true)
+                        .data(data)
+                        .item_render(move |item| {
+                            painted.set(painted.get() + 1);
+                            seen.borrow_mut().push(item.key.clone());
+                            div().child(item.label.clone()).into_any_element()
+                        }),
+                )
+            }
+        }
+        let painted = Rc::new(Cell::new(0));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let painted = painted.clone();
+            let seen = seen.clone();
+            move |_, _| Harness { painted, seen }
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        painted.set(0);
+        seen.borrow_mut().clear();
+        view.update(|_, cx| harness.update(cx, |_, cx| cx.notify()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            painted.get() > 0 && painted.get() < 100,
+            "{}",
+            painted.get()
+        );
+
+        let list = view.debug_bounds("transfer-left-list").unwrap();
+        view.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-340_000.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        painted.set(0);
+        seen.borrow_mut().clear();
+        view.update(|_, cx| harness.update(cx, |_, cx| cx.notify()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            painted.get() > 0 && painted.get() < 100,
+            "{}",
+            painted.get()
+        );
+        assert!(seen.borrow().iter().any(|value| value.as_ref() == "v9999"));
     }
 }

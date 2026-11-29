@@ -161,11 +161,12 @@ enum Page {
     Transfer,
     MessageBox,
     Form,
-    Scenarios,
+    ScenarioForm,
+    ScenarioTable,
 }
 
 impl Page {
-    const ALL: [Self; 49] = [
+    const ALL: [Self; 50] = [
         Self::Init,
         Self::Button,
         Self::Icon,
@@ -214,7 +215,8 @@ impl Page {
         Self::Transfer,
         Self::MessageBox,
         Self::Form,
-        Self::Scenarios,
+        Self::ScenarioForm,
+        Self::ScenarioTable,
     ];
 
     fn description(self, s: &'static Copy) -> &'static str {
@@ -264,7 +266,8 @@ impl Page {
             Self::Cascader => &s.cascader_intro,
             Self::Tree => &s.tree_intro,
             Self::MessageBox => &s.message_box_intro,
-            Self::Scenarios => &s.scenarios_intro,
+            Self::ScenarioForm => &s.scenario_form_intro,
+            Self::ScenarioTable => &s.scenario_table_intro,
             Self::TreeSelect => &s.tree_select_intro,
             Self::Transfer => &s.transfer_intro,
             Self::Form => &s.form_intro,
@@ -318,7 +321,8 @@ impl Page {
             Self::Cascader => "cascader",
             Self::Tree => "tree",
             Self::MessageBox => "message-box",
-            Self::Scenarios => "scenarios",
+            Self::ScenarioForm => "scenario-form",
+            Self::ScenarioTable => "scenario-table",
             Self::TreeSelect => "tree-select",
             Self::Transfer => "transfer",
             Self::Form => "form",
@@ -372,7 +376,8 @@ impl Page {
             Self::Cascader => &s.cascader_page,
             Self::Tree => &s.tree_page,
             Self::MessageBox => &s.message_box_page,
-            Self::Scenarios => &s.scenarios_page,
+            Self::ScenarioForm => &s.scenario_form_page,
+            Self::ScenarioTable => &s.scenario_table_page,
             Self::TreeSelect => &s.tree_select_page,
             Self::Transfer => &s.transfer_page,
             Self::Form => &s.form_page,
@@ -437,7 +442,8 @@ impl Page {
             Self::Cascader => &["el-cascader"],
             Self::Tree => &["el-tree"],
             Self::MessageBox => &["ElMessageBox"],
-            Self::Scenarios => &["el-dialog", "el-form", "el-table"],
+            Self::ScenarioForm => &["el-dialog", "el-form"],
+            Self::ScenarioTable => &["el-table"],
             Self::TreeSelect => &["el-tree-select"],
             Self::Transfer => &["el-transfer"],
             Self::Form => &["el-form", "el-form-item"],
@@ -586,7 +592,8 @@ impl Render for Gallery {
                                         .entry(item(Page::TreeSelect))
                                         .entry(item(Page::Transfer))
                                         .entry(item(Page::Form))
-                                        .entry(item(Page::Scenarios)),
+                                        .entry(item(Page::ScenarioForm))
+                                        .entry(item(Page::ScenarioTable)),
                                 ),
                         ),
                 )
@@ -641,7 +648,8 @@ impl Render for Gallery {
             Page::Transfer => self.transfers(s, cx),
             Page::MessageBox => self.message_boxes(s, cx),
             Page::Form => self.forms(s, cx),
-            Page::Scenarios => self.scenarios(s, cx),
+            Page::ScenarioForm => self.scenario_form(s, cx),
+            Page::ScenarioTable => self.scenario_table(s, cx),
         };
         let secondary = rgb(if self.dark { 0xa3a6ad } else { 0x606266 });
         let chip = rgb(if self.dark { 0x262727 } else { 0xf2f3f5 });
@@ -717,7 +725,9 @@ impl Render for Gallery {
             .child(self.dialog_overlay(s, cx))
             .child(self.drawer_overlay(s, cx))
             .child(self.message_box_overlay(s, cx))
-            .child(self.scenario_overlay(s, cx))
+            .when(page == Page::ScenarioForm, |el| {
+                el.child(self.scenario_overlay(s, cx))
+            })
             .child(self.message_overlay(cx))
             .child(self.notification_overlay(cx))
             .children(resize_handles(window))

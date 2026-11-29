@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{Context, Div, div, prelude::*, px, rgba};
+use gpui::{Context, Div, ElementId, div, prelude::*, px, rgba};
 use gpui_el::{Column, Table, el_table};
 
 thread_local! {
@@ -10,6 +10,43 @@ thread_local! {
 use crate::{Gallery, copy::Copy};
 
 type Row = (&'static str, &'static str, &'static str);
+
+#[derive(Clone)]
+struct TreeDemoRow {
+    id: usize,
+    parent: Option<usize>,
+    name: &'static str,
+    amount: usize,
+}
+
+fn tree_demo_rows() -> Vec<TreeDemoRow> {
+    vec![
+        TreeDemoRow {
+            id: 1,
+            parent: None,
+            name: "Workspace",
+            amount: 0,
+        },
+        TreeDemoRow {
+            id: 2,
+            parent: Some(1),
+            name: "Design",
+            amount: 12,
+        },
+        TreeDemoRow {
+            id: 3,
+            parent: Some(1),
+            name: "Engineering",
+            amount: 18,
+        },
+        TreeDemoRow {
+            id: 4,
+            parent: Some(3),
+            name: "Desktop",
+            amount: 7,
+        },
+    ]
+}
 
 const ROWS: &[Row] = &[
     ("2016-05-03", "Tom", "No. 189, Grove St, Los Angeles"),
@@ -92,6 +129,40 @@ impl Gallery {
                     .fixed_right()
                     .text(|row: &Row, _| row.0.into()),
             );
+        let tree = el_table(tree_demo_rows())
+            .id("table-tree")
+            .height(260.)
+            .row_key(|row: &TreeDemoRow| ElementId::Name(format!("tree-{}", row.id).into()))
+            .tree_parent(|row: &TreeDemoRow| {
+                row.parent
+                    .map(|id| ElementId::Name(format!("tree-{id}").into()))
+            })
+            .default_expand_all(true)
+            .expand_row(|row: &TreeDemoRow, _| {
+                div()
+                    .text_size(px(12.))
+                    .child(format!("Details for {}", row.name))
+                    .into_any_element()
+            })
+            .summary(|column, rows| {
+                let total: usize = rows.iter().map(|row| row.amount).sum();
+                div()
+                    .child(match column {
+                        0 => "Total".to_string(),
+                        1 => total.to_string(),
+                        _ => String::new(),
+                    })
+                    .into_any_element()
+            })
+            .column(
+                Column::<TreeDemoRow>::new(s.table_name.as_str()).text(|row, _| row.name.into()),
+            )
+            .column(
+                Column::<TreeDemoRow>::new("Amount")
+                    .width(120.)
+                    .align(gpui_el::TableAlign::Right)
+                    .text(|row, _| row.amount.to_string().into()),
+            );
         let status = columns("table-status", ROWS).row_background(|_, index| match index {
             1 => Some(rgba(0xf56c6c1a).into()),
             2 => Some(rgba(0xe6a23c1a).into()),
@@ -170,6 +241,30 @@ div().w(px(560.)).child(
             .text(|row: &Row, _| row.0.into())),
 );"#,
                 div().w(px(560.)).child(fixed_columns).into_any_element(),
+            ))
+            .child(section(
+                "table-tree",
+                &s.table_tree_section,
+                r#"// A flat parent-key model keeps tree rows keyed by stable ids. The detail
+// column is a separate render path, and the summary receives all source rows.
+el_table(rows).id("table-tree").height(260.)
+    .row_key(|row: &Row| ElementId::Name(format!("tree-{}", row.id).into()))
+    .tree_parent(|row: &Row| {
+        row.parent.map(|id| ElementId::Name(format!("tree-{id}").into()))
+    })
+    .default_expand_all(true)
+    .expand_row(|row: &Row, _| {
+        div().child(format!("Details for {}", row.name)).into_any_element()
+    })
+    .summary(|column, rows| {
+        let total: usize = rows.iter().map(|row| row.amount).sum();
+        div().child(if column == 1 { total.to_string() } else { "Total".into() })
+            .into_any_element()
+    })
+    .column(Column::new("Name").text(|row, _| row.name.into()))
+    .column(Column::new("Amount").width(120.)
+        .text(|row, _| row.amount.to_string().into()));"#,
+                tree.into_any_element(),
             ))
             .child(section(
                 "table-status",

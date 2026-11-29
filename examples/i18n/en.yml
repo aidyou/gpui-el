@@ -142,6 +142,7 @@ table_basic: Basic table
 table_stripe: Striped and bordered table
 table_fixed: Fixed header
 table_fixed_columns: Fixed left and right columns
+table_tree_section: Tree, detail rows, and summary
 table_status: Status rows
 table_empty_section: Empty state
 table_copy_section: Copy as markdown
@@ -472,8 +473,10 @@ cascader_disabled: Disabled
 tree_select_intro: Select from an expandable tree with single or multiple node values, strict parent selection, filtering, and clearable display.
 tree_intro: Browse and select nodes in an expandable file/settings tree with keyboard navigation and viewport-only rendering.
 message_box_intro: Confirm or cancel a focused action with a Dialog-based message box.
-scenarios_intro: Combined nested modal/form and large table workflows.
-scenarios_page: Scenarios
+scenario_form_intro: Nested modal plus a validated form with focus return.
+scenario_table_intro: 5,000-row filtered table with selection, copy, and virtual scrolling.
+scenario_form_page: Nested modal + form
+scenario_table_page: Large table
 scenario_nested: Nested modal + form
 scenario_table: Large table
 scenario_filter: Filter rows

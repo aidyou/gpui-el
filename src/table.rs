@@ -17,9 +17,11 @@
 //! filtering, and server-side paging through a host-supplied row slice are
 //! supported. Left and right fixed columns are pinned in a shared header/body
 //! scroll layout; split tables use the row's minimum height so the three panes
-//! stay aligned. Tree data, lazy loading, and summary rows are not reproduced.
-//! Selection and current-row keys are row identities; set [`Table::row_key`]
-//! so they stay valid across sorting and paging.
+//! stay aligned. A flat parent-key tree model adds depth-first rows, lazy
+//! chevrons, and controlled/uncontrolled expansion; independent detail rows
+//! and a summary footer have their own render paths. Selection and current-row
+//! keys are row identities; set [`Table::row_key`] so they stay valid across
+//! sorting and paging.
 //!
 //! Accessibility: the surface exposes `Role::Table` with row/column counts,
 //! each row `Role::Row` with its index, headers `Role::ColumnHeader` named by
@@ -31,6 +33,7 @@ use std::{
     any::Any,
     cell::{Cell as BoundsCell, RefCell},
     cmp::Ordering,
+    collections::{HashMap, HashSet},
     io::{self, BufWriter, Write},
     ops::Range,
     panic::Location,
@@ -158,6 +161,11 @@ impl<T> Rows<T> {
         }
     }
 
+    fn with_order(mut self, order: Rc<Vec<usize>>) -> Self {
+        self.order = Some(order);
+        self
+    }
+
     fn len(&self) -> usize {
         self.source.len()
     }
@@ -190,6 +198,120 @@ type SortChange = Rc<dyn Fn(Option<TableSort>, &mut Window, &mut App)>;
 type SelectionChange = Rc<dyn Fn(&[ElementId], &mut Window, &mut App)>;
 type CurrentChange = Rc<dyn Fn(Option<&ElementId>, &mut Window, &mut App)>;
 type RowDisabled<T> = Rc<dyn Fn(&T) -> bool>;
+type TreeParent<T> = Rc<dyn Fn(&T) -> Option<ElementId>>;
+type TreeHasChildren<T> = Rc<dyn Fn(&T) -> bool>;
+type ExpandChange = Rc<dyn Fn(&ElementId, bool, &mut Window, &mut App)>;
+type DetailRow<T> = Rc<dyn Fn(&T, usize) -> AnyElement>;
+type SummaryRow<T> = Rc<dyn Fn(usize, &[T]) -> AnyElement>;
+
+/// Which tree rows are open. The layout is rebuilt every frame, so this state
+/// is keyed by row identity rather than source index.
+#[derive(Default)]
+struct ExpansionState {
+    expanded: HashSet<ElementId>,
+    initialized: bool,
+}
+
+/// One visible tree row, in display order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct TreeRow {
+    source_index: usize,
+    depth: usize,
+    has_children: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct TreeLayout {
+    rows: Vec<TreeRow>,
+}
+
+/// Builds the visible depth-first order from a flat parent-key model. Rows
+/// whose parent is absent, themselves, or otherwise unreachable become roots,
+/// so a filtered host slice does not hide orphaned children. The iterative
+/// walk handles 10k-node trees without recursion and visits each row once even
+/// when the parent keys contain a cycle.
+fn tree_layout<T>(
+    rows: &[T],
+    keys: &[ElementId],
+    parent: &dyn Fn(&T) -> Option<ElementId>,
+    extra_children: Option<&dyn Fn(&T) -> bool>,
+    expanded: &HashSet<ElementId>,
+) -> TreeLayout {
+    let mut index_by_key = HashMap::with_capacity(keys.len());
+    for (index, key) in keys.iter().enumerate() {
+        index_by_key.entry(key.clone()).or_insert(index);
+    }
+    let mut children: HashMap<ElementId, Vec<usize>> = HashMap::new();
+    let mut roots = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let Some(key) = keys.get(index) else {
+            continue;
+        };
+        match parent(row) {
+            Some(parent_key)
+                if parent_key != *key
+                    && index_by_key
+                        .get(&parent_key)
+                        .is_some_and(|parent_index| *parent_index != index) =>
+            {
+                children.entry(parent_key).or_default().push(index);
+            }
+            _ => roots.push(index),
+        }
+    }
+    let mut visible = Vec::with_capacity(rows.len());
+    let mut visited = HashSet::with_capacity(rows.len());
+    let mut reachable = HashSet::with_capacity(rows.len());
+    let mut reach_stack = roots.clone();
+    while let Some(index) = reach_stack.pop() {
+        if !reachable.insert(index) {
+            continue;
+        }
+        if let Some(child_indices) = keys.get(index).and_then(|key| children.get(key)) {
+            reach_stack.extend(child_indices.iter().copied());
+        }
+    }
+    let mut effective_expanded = expanded.clone();
+    let mut stack: Vec<(usize, usize)> = roots.into_iter().rev().map(|index| (index, 0)).collect();
+    loop {
+        while let Some((index, depth)) = stack.pop() {
+            if !visited.insert(index) {
+                continue;
+            }
+            let Some(key) = keys.get(index) else {
+                continue;
+            };
+            let child_indices = children.get(key);
+            let has_children = child_indices.is_some_and(|children| !children.is_empty())
+                || extra_children
+                    .is_some_and(|has_children| rows.get(index).is_some_and(has_children));
+            visible.push(TreeRow {
+                source_index: index,
+                depth,
+                has_children,
+            });
+            if let Some(child_indices) = child_indices
+                && effective_expanded.contains(key)
+            {
+                for child in child_indices.iter().rev() {
+                    stack.push((*child, depth + 1));
+                }
+            }
+        }
+        // A parent cycle has no natural root. Seed its first unreachable node
+        // and force it open once so malformed data stays inspectable.
+        match (0..rows.len()).find(|index| !visited.contains(index) && !reachable.contains(index)) {
+            Some(index) => {
+                if let Some(key) = keys.get(index) {
+                    effective_expanded.insert(key.clone());
+                }
+                stack.push((index, 0));
+            }
+            None => break,
+        }
+    }
+    TreeLayout { rows: visible }
+}
 
 /// How pointer selection and checkboxes behave for table rows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1069,7 +1191,8 @@ impl<T: 'static> Column<T> {
 /// Native differences: there is no DOM, so `span-method`, `row-class-name`,
 /// and CSS class props become the `row_background` color hook; checkbox
 /// selection, filtering, fixed columns, and server-side paging are supported.
-/// Tree data, lazy loading, and summary rows are not reproduced. `copyable` has
+/// A flat parent-key tree, lazy children, independent detail rows, and a
+/// summary footer are available. `copyable` has
 /// no upstream counterpart: it adds a top-right control that copies the table
 /// as Markdown. `show-overflow-tooltip` is unnecessary because text cells clip
 /// with an ellipsis by default.
@@ -1101,6 +1224,15 @@ pub struct Table<T: 'static> {
     on_selection_change: Option<SelectionChange>,
     on_current_change: Option<CurrentChange>,
     row_disabled: Option<RowDisabled<T>>,
+    tree_parent: Option<TreeParent<T>>,
+    tree_has_children: Option<TreeHasChildren<T>>,
+    default_expand_all: bool,
+    expanded_tree_rows: Option<Rc<Vec<ElementId>>>,
+    on_tree_expand: Option<ExpandChange>,
+    expand_row: Option<DetailRow<T>>,
+    expanded_detail_rows: Option<Rc<Vec<ElementId>>>,
+    on_row_expand: Option<ExpandChange>,
+    summary: Option<SummaryRow<T>>,
 }
 
 /// Creates a table with the given rows, mirroring the other `el_*`
@@ -1145,6 +1277,15 @@ impl<T: 'static> Table<T> {
             on_selection_change: None,
             on_current_change: None,
             row_disabled: None,
+            tree_parent: None,
+            tree_has_children: None,
+            default_expand_all: false,
+            expanded_tree_rows: None,
+            on_tree_expand: None,
+            expand_row: None,
+            expanded_detail_rows: None,
+            on_row_expand: None,
+            summary: None,
         }
     }
 
@@ -1341,6 +1482,86 @@ impl<T: 'static> Table<T> {
         handler: impl Fn(&T, usize, &ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.onrowclick = Some(Rc::new(handler));
+        self
+    }
+
+    /// Switches the table to a flat tree model: every row reports its parent's
+    /// stable key and those keys must match [`Self::row_key`]. Rows whose
+    /// parent is missing become roots, so filtered host slices remain usable.
+    ///
+    /// The tree rebuilds its visible depth-first order from the current row
+    /// slice. Local sort controls are disabled in tree mode; pass a host-sorted
+    /// slice and use [`Table::sort`] for a remote indicator. Fixed columns are
+    /// not combined with tree mode, because their panes cannot share one
+    /// variable-depth leading gutter.
+    pub fn tree_parent(mut self, parent: impl Fn(&T) -> Option<ElementId> + 'static) -> Self {
+        self.tree_parent = Some(Rc::new(parent));
+        self
+    }
+
+    /// Marks a row as having children before they are present in the data.
+    /// Use this for lazy loading: expand calls [`Self::on_tree_expand`], then
+    /// append the loaded children to the table's row slice. The expand chevron
+    /// remains visible while the children are still loading.
+    pub fn tree_has_children(mut self, has_children: impl Fn(&T) -> bool + 'static) -> Self {
+        self.tree_has_children = Some(Rc::new(has_children));
+        self
+    }
+
+    /// Expands every row that has children on first render. Uncontrolled
+    /// expansion state is then remembered by stable row key.
+    pub fn default_expand_all(mut self, expand_all: bool) -> Self {
+        self.default_expand_all = expand_all;
+        self
+    }
+
+    /// Controls the expanded tree keys. In controlled mode the callback still
+    /// reports the request and the caller must update this list.
+    pub fn expanded_tree_rows(mut self, keys: impl IntoIterator<Item = ElementId>) -> Self {
+        self.expanded_tree_rows = Some(Rc::new(keys.into_iter().collect()));
+        self
+    }
+
+    /// Reports a tree chevron activation with the row key and requested state.
+    /// The host can use it to load lazy children and then update the rows.
+    pub fn on_tree_expand(
+        mut self,
+        handler: impl Fn(&ElementId, bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_tree_expand = Some(Rc::new(handler));
+        self
+    }
+
+    /// Adds an expand column. The returned content is rendered below the row,
+    /// and the body switches to non-virtualized rows so detail heights can
+    /// differ. Fixed columns cannot be combined with detail rows in one table.
+    pub fn expand_row(mut self, content: impl Fn(&T, usize) -> AnyElement + 'static) -> Self {
+        self.expand_row = Some(Rc::new(content));
+        self
+    }
+
+    /// Controls which detail rows are open. Uncontrolled detail state is
+    /// remembered by stable row key.
+    pub fn expanded_detail_rows(mut self, keys: impl IntoIterator<Item = ElementId>) -> Self {
+        self.expanded_detail_rows = Some(Rc::new(keys.into_iter().collect()));
+        self
+    }
+
+    /// Reports a detail-row chevron activation.
+    pub fn on_row_expand(
+        mut self,
+        handler: impl Fn(&ElementId, bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_row_expand = Some(Rc::new(handler));
+        self
+    }
+
+    /// Adds a summary row below the body. The closure receives the visible
+    /// column index and the complete source rows, and can return any element
+    /// for that column. It is rendered once per table frame; fixed columns are
+    /// not combined with it.
+    pub fn summary(mut self, summary: impl Fn(usize, &[T]) -> AnyElement + 'static) -> Self {
+        self.summary = Some(Rc::new(summary));
         self
     }
 }
@@ -1630,7 +1851,7 @@ fn body_cell<T: 'static>(
     column_index: usize,
     style: &CellStyle<'_>,
     cells: &Cells,
-) -> impl IntoElement {
+) -> gpui::Stateful<Div> {
     let CellStyle {
         border,
         size,
@@ -1761,12 +1982,31 @@ impl<T: 'static> RenderOnce for Table<T> {
             on_selection_change,
             on_current_change,
             row_disabled,
+            tree_parent,
+            tree_has_children,
+            default_expand_all,
+            expanded_tree_rows,
+            on_tree_expand,
+            expand_row,
+            expanded_detail_rows,
+            on_row_expand,
+            summary,
         } = self;
+        let tree_on = tree_parent.is_some();
+        let detail_on = expand_row.is_some();
+        let summary_on = summary.is_some();
+        let virtualized = virtualized && !detail_on;
+        let row_scope = Arc::new(ElementId::NamedChild(Arc::new(key.clone()), "rows".into()));
+        let owner = window.current_view();
         let columns = Rc::new(columns);
         let split = columns
             .iter()
-            .any(|column| column.fixed.is_some() && column.width.is_some());
+            .any(|column| column.fixed.is_some() && column.width.is_some())
+            && !tree_on
+            && !detail_on
+            && !summary_on;
         let all_indices: Vec<usize> = (0..columns.len()).collect();
+        let summary_indices = all_indices.clone();
         let left_indices: Vec<usize> = (0..columns.len())
             .filter(|index| {
                 columns.get(*index).is_some_and(|column| {
@@ -1803,7 +2043,68 @@ impl<T: 'static> RenderOnce for Table<T> {
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let local_enabled = shared || rows.len() <= INLINE_SORT_LIMIT;
-        let (rows, sorting) = if columns.iter().any(|column| column.sortable.is_some()) {
+        let source_keys: Option<Vec<ElementId>> = tree_on.then(|| {
+            (0..rows.len())
+                .filter_map(|index| match &row_key {
+                    Some(key) => rows.get(index).map(|row| key(row)),
+                    None => Some(ElementId::NamedChild(
+                        row_scope.clone(),
+                        format!("row-{index}").into(),
+                    )),
+                })
+                .collect()
+        });
+        let tree_state = tree_on.then(|| {
+            window.use_keyed_state(
+                ElementId::NamedChild(Arc::new(key.clone()), "tree-expansion".into()),
+                cx,
+                |_, _| ExpansionState::default(),
+            )
+        });
+        let all_tree_parents = tree_on.then(|| {
+            let keys = source_keys.as_deref().unwrap_or_default();
+            let present: HashSet<&ElementId> = keys.iter().collect();
+            let Some(parent) = tree_parent.as_deref() else {
+                return HashSet::new();
+            };
+            rows.iter()
+                .filter_map(parent)
+                .filter(|parent| present.contains(parent))
+                .collect::<HashSet<_>>()
+        });
+        if let (Some(state), Some(parents)) = (&tree_state, &all_tree_parents) {
+            state.update(cx, |state, _| {
+                if !state.initialized {
+                    state.initialized = true;
+                    if default_expand_all {
+                        state.expanded = parents.clone();
+                    }
+                }
+            });
+        }
+        let expanded_tree: HashSet<ElementId> = expanded_tree_rows
+            .as_ref()
+            .map(|keys| keys.iter().cloned().collect())
+            .or_else(|| {
+                tree_state
+                    .as_ref()
+                    .map(|state| state.read(cx).expanded.clone())
+            })
+            .unwrap_or_default();
+        let tree_layout = tree_on.then(|| {
+            let Some(parent) = tree_parent.as_deref() else {
+                return TreeLayout::default();
+            };
+            tree_layout(
+                &rows,
+                source_keys.as_deref().unwrap_or_default(),
+                parent,
+                tree_has_children.as_deref(),
+                &expanded_tree,
+            )
+        });
+        let (rows, sorting) = if !tree_on && columns.iter().any(|column| column.sortable.is_some())
+        {
             let state = window.use_keyed_state(
                 ElementId::NamedChild(Arc::new(key.clone()), "sort-state".into()),
                 cx,
@@ -1858,6 +2159,31 @@ impl<T: 'static> RenderOnce for Table<T> {
         } else {
             (Rows::new(rows), None)
         };
+        let rows = match &tree_layout {
+            Some(layout) => rows.with_order(Rc::new(
+                layout.rows.iter().map(|row| row.source_index).collect(),
+            )),
+            None => rows,
+        };
+        let tree_depths: Vec<usize> = tree_layout
+            .as_ref()
+            .map(|layout| layout.rows.iter().map(|row| row.depth).collect())
+            .unwrap_or_default();
+        let tree_children: Vec<bool> = tree_layout
+            .as_ref()
+            .map(|layout| layout.rows.iter().map(|row| row.has_children).collect())
+            .unwrap_or_default();
+        let tree_display_keys: Vec<ElementId> = tree_layout
+            .as_ref()
+            .map(|layout| {
+                let keys = source_keys.as_deref().unwrap_or_default();
+                layout
+                    .rows
+                    .iter()
+                    .filter_map(|row| keys.get(row.source_index).cloned())
+                    .collect()
+            })
+            .unwrap_or_default();
         let border = rgb(theme.border_lighter());
         // One step stronger than the web value so pointer feedback reads on
         // a white surface, close to KDE's row highlight.
@@ -1907,7 +2233,6 @@ impl<T: 'static> RenderOnce for Table<T> {
         };
         let count = rows.len();
         let data = rows.clone();
-        let row_scope = Arc::new(ElementId::NamedChild(Arc::new(key.clone()), "rows".into()));
         let key_for_row = row_key.clone();
         let key_at: Rc<dyn Fn(usize) -> Option<ElementId>> = {
             let data = data.clone();
@@ -1933,6 +2258,22 @@ impl<T: 'static> RenderOnce for Table<T> {
             .map_or(0, |state| state.read(cx).selected.len());
         let all_selected = enabled_total > 0 && selected_count >= enabled_total;
         let some_selected = selected_count > 0 && !all_selected;
+        let detail_state = detail_on.then(|| {
+            window.use_keyed_state(
+                ElementId::NamedChild(Arc::new(key.clone()), "detail-expansion".into()),
+                cx,
+                |_, _| ExpansionState::default(),
+            )
+        });
+        let expanded_detail: HashSet<ElementId> = expanded_detail_rows
+            .as_ref()
+            .map(|keys| keys.iter().cloned().collect())
+            .or_else(|| {
+                detail_state
+                    .as_ref()
+                    .map(|state| state.read(cx).expanded.clone())
+            })
+            .unwrap_or_default();
         let selected_bg = rgb(theme.tint(theme.colors().brand_u32(), 9));
         let current_bg = rgb(theme.fill(crate::theme::Fill::Light));
         let build_header = |header_columns: &[usize],
@@ -1952,6 +2293,12 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .border_b_1()
                 .border_color(border)
                 .when_some(height, |el, height| el.h(px(height)));
+            if detail_on {
+                row = row.child(div().w(px(40.)).h_full().flex_none());
+            }
+            if tree_on {
+                row = row.child(div().w(px(24.)).h_full().flex_none());
+            }
             if include_selection && let Some(state) = row_state.as_ref() {
                 let click_state = state.clone();
                 let click_handler = on_selection_change.clone();
@@ -2069,6 +2416,18 @@ impl<T: 'static> RenderOnce for Table<T> {
             let row_text_selection = text_selection.clone();
             let split_hover = split_hover.clone();
             let row_theme = row_theme.clone();
+            let tree_state_cell = tree_state.clone();
+            let tree_controlled = expanded_tree_rows.is_some();
+            let tree_expanded = expanded_tree.clone();
+            let tree_depths = Rc::new(tree_depths.clone());
+            let tree_children = Rc::new(tree_children.clone());
+            let tree_display_keys = Rc::new(tree_display_keys.clone());
+            let tree_expand_handler = on_tree_expand.clone();
+            let detail_state_cell = detail_state.clone();
+            let detail_controlled = expanded_detail_rows.is_some();
+            let detail_expanded = expanded_detail.clone();
+            let detail_render = expand_row.clone();
+            let row_expand_handler = on_row_expand.clone();
             Rc::new(
                 move |index: usize,
                       visible_columns: &[usize],
@@ -2118,6 +2477,107 @@ impl<T: 'static> RenderOnce for Table<T> {
                     };
                     let mut row_base = row_base
                         .when_some(row_height, |el, height| el.h(px(height)).overflow_hidden());
+                    if detail_on {
+                        let expanded = detail_expanded.contains(&row_id);
+                        let click_state = detail_state_cell.clone();
+                        let click_key = row_id.clone();
+                        let click_handler = row_expand_handler.clone();
+                        row_base = row_base.child(
+                            div()
+                                .id(ElementId::NamedChild(
+                                    Arc::new(row_id.clone()),
+                                    format!("{part}-detail-toggle").into(),
+                                ))
+                                .debug_selector(move || format!("table-row-expand-{index}"))
+                                .w(px(40.))
+                                .h_full()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .child(Icon::named("caret-right").size(12.).rotate(if expanded {
+                                    90.
+                                } else {
+                                    0.
+                                }))
+                                .on_click(move |_, window, cx| {
+                                    let next = !expanded;
+                                    if !detail_controlled && let Some(state) = &click_state {
+                                        state.update(cx, |state, cx| {
+                                            if next {
+                                                state.expanded.insert(click_key.clone());
+                                            } else {
+                                                state.expanded.remove(&click_key);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }
+                                    if let Some(handler) = &click_handler {
+                                        handler(&click_key, next, window, cx);
+                                    }
+                                    cx.stop_propagation();
+                                    cx.notify(owner);
+                                    window.refresh();
+                                }),
+                        );
+                    }
+                    if tree_on {
+                        let has_children = tree_children.get(index).copied().unwrap_or(false);
+                        let tree_key = tree_display_keys
+                            .get(index)
+                            .cloned()
+                            .unwrap_or_else(|| row_id.clone());
+                        let expanded = tree_expanded.contains(&tree_key);
+                        if has_children {
+                            let click_state = tree_state_cell.clone();
+                            let click_key = tree_key.clone();
+                            let click_handler = tree_expand_handler.clone();
+                            row_base = row_base.child(
+                                div()
+                                    .id(ElementId::NamedChild(
+                                        Arc::new(row_id.clone()),
+                                        format!("{part}-tree-toggle").into(),
+                                    ))
+                                    .debug_selector(move || format!("table-tree-toggle-{index}"))
+                                    .w(px(24.))
+                                    .h_full()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .child(
+                                        Icon::named("caret-right").size(12.).rotate(if expanded {
+                                            90.
+                                        } else {
+                                            0.
+                                        }),
+                                    )
+                                    .on_click(move |_, window, cx| {
+                                        let next = !expanded;
+                                        if !tree_controlled && let Some(state) = &click_state {
+                                            state.update(cx, |state, cx| {
+                                                if next {
+                                                    state.expanded.insert(click_key.clone());
+                                                } else {
+                                                    state.expanded.remove(&click_key);
+                                                }
+                                                cx.notify();
+                                            });
+                                        }
+                                        if let Some(handler) = &click_handler {
+                                            handler(&click_key, next, window, cx);
+                                        }
+                                        cx.stop_propagation();
+                                        cx.notify(owner);
+                                        window.refresh();
+                                    }),
+                            );
+                        } else {
+                            row_base = row_base.child(div().w(px(24.)).h_full().flex_none());
+                        }
+                    }
                     if include_selection && let Some(state) = row_state_cell.as_ref() {
                         let click_state = state.clone();
                         let click_handler = row_selection_handler.clone();
@@ -2182,15 +2642,24 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 Arc::new(row_id.clone()),
                                 format!("{part}-cell-{column_index}").into(),
                             );
-                            Some(body_cell(
-                                cell_id,
-                                column,
-                                row,
-                                index,
-                                *column_index,
-                                &style,
-                                &cells,
-                            ))
+                            Some(
+                                body_cell(
+                                    cell_id,
+                                    column,
+                                    row,
+                                    index,
+                                    *column_index,
+                                    &style,
+                                    &cells,
+                                )
+                                .when(
+                                    tree_on && *column_index == 0,
+                                    |el| {
+                                        let depth = tree_depths.get(index).copied().unwrap_or(0);
+                                        el.pl(px(depth as f32 * 16.))
+                                    },
+                                ),
+                            )
                         }));
                     let is_hovered = hovered_row.is_some_and(|(row, _)| row == index);
                     let row_base = row_base
@@ -2264,6 +2733,36 @@ impl<T: 'static> RenderOnce for Table<T> {
                             .into_any_element()
                     } else {
                         row_base.into_any_element()
+                    };
+                    let row_el = if detail_on
+                        && detail_expanded.contains(&row_id)
+                        && let Some(render) = &detail_render
+                    {
+                        let leading = 40.
+                            + if tree_on { 24. } else { 0. }
+                            + if include_selection { 40. } else { 0. };
+                        div()
+                            .id(ElementId::NamedChild(
+                                Arc::new(row_id.clone()),
+                                format!("{part}-detail").into(),
+                            ))
+                            .debug_selector(move || format!("table-row-detail-{index}"))
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .child(row_el)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .border_b_1()
+                                    .border_color(border)
+                                    .p(px(12.))
+                                    .pl(px(leading))
+                                    .child(render(row, index)),
+                            )
+                            .into_any_element()
+                    } else {
+                        row_el
                     };
                     Some(row_el)
                 },
@@ -2526,6 +3025,60 @@ impl<T: 'static> RenderOnce for Table<T> {
                 }
             }
         };
+        let summary_row = summary.as_ref().map(|render| {
+            let line = border;
+            let mut row = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(key.clone()),
+                    "summary-row".into(),
+                ))
+                .flex()
+                .flex_none()
+                .w_full()
+                .role(gpui::Role::Row)
+                .aria_row_index(count + usize::from(show_header))
+                .border_b_1()
+                .border_color(border);
+            if detail_on {
+                row = row.child(div().w(px(40.)).h_full().flex_none());
+            }
+            if tree_on {
+                row = row.child(div().w(px(24.)).h_full().flex_none());
+            }
+            if row_state.is_some() {
+                row = row.child(div().w(px(40.)).h_full().flex_none());
+            }
+            let rows = data.source.as_slice();
+            for column_index in &summary_indices {
+                let Some(column) = columns.get(*column_index) else {
+                    continue;
+                };
+                row = row.child(
+                    div()
+                        .id(ElementId::NamedChild(
+                            Arc::new(key.clone()),
+                            format!("summary-cell-{column_index}").into(),
+                        ))
+                        .flex()
+                        .items_center()
+                        .min_w_0()
+                        .role(gpui::Role::Cell)
+                        .aria_row_index(count + usize::from(show_header))
+                        .aria_column_index(*column_index)
+                        .when_some(column.width, |el, width| el.w(px(width)).flex_none())
+                        .when_some(column.min_width, |el, min| el.flex_1().min_w(px(min)))
+                        .when(column.width.is_none() && column.min_width.is_none(), |el| {
+                            el.flex_1()
+                        })
+                        .when(bordered, |el| el.border_r_1().border_color(line))
+                        .overflow_hidden()
+                        .py(px(size.vertical_padding()))
+                        .px(px(tokens::spacing::DEFAULT))
+                        .child(render(*column_index, rows)),
+                );
+            }
+            row.into_any_element()
+        });
         let mut table = div()
             .id(ElementId::NamedChild(
                 Arc::new(key.clone()),
@@ -2536,7 +3089,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             .when(split, |el| el.flex_row().overflow_hidden())
             .when(!split, |el| el.flex_col())
             .role(gpui::Role::Table)
-            .aria_row_count(count + usize::from(show_header))
+            .aria_row_count(count + usize::from(show_header) + usize::from(summary_on))
             .aria_column_count(columns.len())
             .text_size(px(size.font_size()))
             .text_color(rgb(theme.regular_text()))
@@ -2546,7 +3099,8 @@ impl<T: 'static> RenderOnce for Table<T> {
             .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .bg(rgb(theme.background()))
             .when(bordered, |el| el.border_1().border_color(border))
-            .when_some(height, |el, height| el.h(px(height)));
+            .when_some(height, |el, height| el.h(px(height)))
+            .when_some(summary_row, |el, summary| el.child(summary));
         if let Some(selection) = selection {
             let focus = selection.read(cx).focus.clone();
             table = table
@@ -2918,6 +3472,63 @@ impl gpui::Render for TableHint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tree_key(id: usize) -> ElementId {
+        ElementId::Name(format!("node-{id}").into())
+    }
+
+    #[test]
+    fn tree_layout_orders_children_orphans_and_expansion() {
+        let rows = vec![
+            (1usize, None),
+            (2, Some(1)),
+            (3, Some(2)),
+            (4, Some(99)),
+            (5, Some(5)),
+        ];
+        let keys: Vec<ElementId> = rows.iter().map(|row| tree_key(row.0)).collect();
+        let parent = |row: &(usize, Option<usize>)| row.1.map(tree_key);
+        let mut expanded = HashSet::from([tree_key(1)]);
+        let layout = tree_layout(&rows, &keys, &parent, None, &expanded);
+        assert_eq!(
+            layout
+                .rows
+                .iter()
+                .map(|row| (row.source_index, row.depth, row.has_children))
+                .collect::<Vec<_>>(),
+            vec![(0, 0, true), (1, 1, true), (3, 0, false), (4, 0, false)]
+        );
+        expanded.extend([tree_key(2), tree_key(5)]);
+        let layout = tree_layout(&rows, &keys, &parent, None, &expanded);
+        assert_eq!(
+            layout
+                .rows
+                .iter()
+                .map(|row| (row.source_index, row.depth))
+                .collect::<Vec<_>>(),
+            vec![(0, 0), (1, 1), (2, 2), (3, 0), (4, 0)]
+        );
+        // A lazy row can advertise children before they exist in the data.
+        let lazy = |row: &(usize, Option<usize>)| row.0 == 4;
+        let layout = tree_layout(&rows, &keys, &parent, Some(&lazy), &HashSet::new());
+        assert!(
+            layout
+                .rows
+                .iter()
+                .any(|row| row.source_index == 3 && row.has_children)
+        );
+    }
+
+    #[test]
+    fn tree_layout_keeps_cycles_visible_without_looping() {
+        let rows = vec![(6usize, Some(7usize)), (7, Some(6))];
+        let keys: Vec<ElementId> = rows.iter().map(|row| tree_key(row.0)).collect();
+        let parent = |row: &(usize, Option<usize>)| row.1.map(tree_key);
+        let layout = tree_layout(&rows, &keys, &parent, None, &HashSet::new());
+        assert_eq!(layout.rows.len(), 2);
+        assert_eq!(layout.rows[0].source_index, 0);
+        assert_eq!(layout.rows[1].source_index, 1);
+    }
 
     fn press(view: &mut gpui::VisualTestContext, key: &str) {
         let keystroke = view
@@ -4032,5 +4643,241 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(selected.borrow().len(), 1);
         assert!(selected.borrow()[0].contains("row-b"));
+    }
+
+    #[derive(Clone)]
+    struct TreeNode {
+        id: usize,
+        parent: Option<usize>,
+        label: &'static str,
+    }
+
+    fn tree_rows() -> Vec<TreeNode> {
+        vec![
+            TreeNode {
+                id: 1,
+                parent: None,
+                label: "root",
+            },
+            TreeNode {
+                id: 2,
+                parent: Some(1),
+                label: "child",
+            },
+            TreeNode {
+                id: 3,
+                parent: Some(1),
+                label: "sibling",
+            },
+            TreeNode {
+                id: 4,
+                parent: Some(2),
+                label: "leaf",
+            },
+        ]
+    }
+
+    #[gpui::test]
+    fn tree_rows_expand_collapse_and_report_requests(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            events: Rc<RefCell<Vec<(ElementId, bool)>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let events = self.events.clone();
+                div().w(px(420.)).child(
+                    el_table(tree_rows())
+                        .id("tree-test")
+                        .row_key(|row: &TreeNode| ElementId::Name(format!("id-{}", row.id).into()))
+                        .tree_parent(|row| {
+                            row.parent
+                                .map(|id| ElementId::Name(format!("id-{id}").into()))
+                        })
+                        .on_tree_expand(move |key, expanded, _, _| {
+                            events.borrow_mut().push((key.clone(), expanded));
+                        })
+                        .column(
+                            Column::<TreeNode>::new("Name")
+                                .text(|row: &TreeNode, _| row.label.into()),
+                        ),
+                )
+            }
+        }
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let events = events.clone();
+            move |_, _| Harness { events }
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-row-0").is_some());
+        assert!(view.debug_bounds("table-row-1").is_none());
+        let toggle = view.debug_bounds("table-tree-toggle-0").unwrap();
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(events.borrow().len(), 1);
+        assert_eq!(events.borrow()[0].0, ElementId::Name("id-1".into()));
+        assert!(view.debug_bounds("table-row-1").is_some());
+        assert!(view.debug_bounds("table-row-2").is_some());
+        assert!(view.debug_bounds("table-row-3").is_none());
+        let child_toggle = view.debug_bounds("table-tree-toggle-1").unwrap();
+        view.simulate_click(child_toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-row-3").is_some());
+        let toggle = view.debug_bounds("table-tree-toggle-0").unwrap();
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-row-1").is_none());
+        let events = events.borrow();
+        assert_eq!(events.len(), 3);
+        assert!(events[0].1);
+        assert!(events[1].1);
+        assert!(!events[2].1);
+    }
+
+    #[gpui::test]
+    fn default_expand_all_shows_the_whole_tree(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(420.)).child(
+                    el_table(tree_rows())
+                        .id("default-expanded-tree")
+                        .row_key(|row: &TreeNode| ElementId::Name(format!("id-{}", row.id).into()))
+                        .tree_parent(|row| {
+                            row.parent
+                                .map(|id| ElementId::Name(format!("id-{id}").into()))
+                        })
+                        .default_expand_all(true)
+                        .column(
+                            Column::<TreeNode>::new("Name")
+                                .text(|row: &TreeNode, _| row.label.into()),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-row-0").is_some());
+        assert!(view.debug_bounds("table-row-3").is_some());
+    }
+
+    #[gpui::test]
+    fn lazy_tree_rows_keep_a_chevron_until_children_arrive(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            events: Rc<RefCell<Vec<(ElementId, bool)>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let events = self.events.clone();
+                div().w(px(360.)).child(
+                    el_table(tree_rows().into_iter().take(1))
+                        .id("lazy-tree-test")
+                        .row_key(|row: &TreeNode| ElementId::Name(format!("id-{}", row.id).into()))
+                        .tree_parent(|_| None)
+                        .tree_has_children(|_| true)
+                        .on_tree_expand(move |key, expanded, _, _| {
+                            events.borrow_mut().push((key.clone(), expanded));
+                        })
+                        .column(
+                            Column::<TreeNode>::new("Name")
+                                .text(|row: &TreeNode, _| row.label.into()),
+                        ),
+                )
+            }
+        }
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let events = events.clone();
+            move |_, _| Harness { events }
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let toggle = view
+            .debug_bounds("table-tree-toggle-0")
+            .expect("lazy chevron without loaded children");
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(events.borrow().len(), 1);
+        assert!(events.borrow()[0].1);
+    }
+
+    #[gpui::test]
+    fn detail_rows_toggle_below_their_parent(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            events: Rc<RefCell<Vec<(ElementId, bool)>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let events = self.events.clone();
+                div().w(px(360.)).child(
+                    el_table([1usize, 2])
+                        .id("detail-test")
+                        .row_key(|row: &usize| *row)
+                        .on_row_expand(move |key, expanded, _, _| {
+                            events.borrow_mut().push((key.clone(), expanded));
+                        })
+                        .expand_row(|row: &usize, index| {
+                            div()
+                                .id(ElementId::Name(format!("detail-{index}").into()))
+                                .debug_selector(move || format!("table-detail-{index}"))
+                                .child(format!("details for {row}"))
+                                .into_any_element()
+                        })
+                        .column(
+                            Column::<usize>::new("Value")
+                                .text(|row: &usize, _| row.to_string().into()),
+                        ),
+                )
+            }
+        }
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let events = events.clone();
+            move |_, _| Harness { events }
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-detail-0").is_none());
+        let toggle = view.debug_bounds("table-row-expand-0").unwrap();
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-detail-0").is_some());
+        let toggle = view.debug_bounds("table-row-expand-0").unwrap();
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-detail-0").is_none());
+        assert_eq!(events.borrow().len(), 2);
+    }
+
+    #[gpui::test]
+    fn summary_renders_below_the_body_without_a_data_row(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(360.)).child(
+                    el_table([10usize, 20, 30])
+                        .id("summary-test")
+                        .summary(|column, rows| {
+                            let total: usize = rows.iter().sum();
+                            div()
+                                .id("summary-value")
+                                .debug_selector(|| "table-summary-value".into())
+                                .child(if column == 0 {
+                                    format!("Total {total}")
+                                } else {
+                                    String::new()
+                                })
+                                .into_any_element()
+                        })
+                        .column(
+                            Column::<usize>::new("Value")
+                                .text(|row: &usize, _| row.to_string().into()),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-summary-value").is_some());
+        assert!(view.debug_bounds("table-row-0").is_some());
+        assert!(view.debug_bounds("table-row-2").is_some());
     }
 }

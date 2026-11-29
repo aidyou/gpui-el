@@ -854,10 +854,17 @@ impl RenderOnce for AutoComplete {
                         }
                     }
                     let scroll = state.read(cx).scroll.clone();
-                    let offset = -f32::from(scroll.offset().y);
+                    let content = filtered.len() as f32 * row_height;
+                    let max_offset = (content - viewport).max(0.);
+                    let offset = (-f32::from(scroll.offset().y)).min(max_offset);
+                    if -f32::from(scroll.offset().y) > max_offset {
+                        scroll.set_offset(point(px(0.), px(-max_offset)));
+                    }
                     let visible = (viewport / row_height).ceil() as usize + 2;
                     let first = (offset / row_height).floor().max(0.) as usize;
-                    let first = first.saturating_sub(2);
+                    let first = first
+                        .saturating_sub(2)
+                        .min(filtered.len().saturating_sub(1));
                     (first, (first + visible + 2).min(filtered.len()))
                 } else {
                     (0, filtered.len())
@@ -1071,6 +1078,101 @@ mod tests {
         view.simulate_click(option, gpui::Modifiers::default());
         assert_eq!(selected.borrow().len(), 2);
         assert_eq!(value.borrow().as_str(), "rust");
+    }
+
+    #[gpui::test]
+    fn ten_thousand_suggestions_window_scroll_and_filter(cx: &mut gpui::TestAppContext) {
+        use std::cell::{Cell, RefCell};
+        struct Harness {
+            state: gpui::Entity<AutoCompleteState>,
+            value: Rc<RefCell<SharedString>>,
+            painted: Rc<Cell<usize>>,
+            seen: Rc<RefCell<Vec<SharedString>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let painted = self.painted.clone();
+                let seen = self.seen.clone();
+                let options: Vec<AutoCompleteOption> = (0..10_000)
+                    .map(|index| {
+                        AutoCompleteOption::new(format!("v{index}"), format!("Suggestion {index}"))
+                    })
+                    .collect();
+                div().p(px(20.)).w(px(240.)).child(
+                    el_auto_complete()
+                        .id("virtual-autocomplete")
+                        .state(self.state.clone())
+                        .value(self.value.borrow().clone())
+                        .options(options)
+                        .option_render(move |option| {
+                            painted.set(painted.get() + 1);
+                            seen.borrow_mut().push(option.value.clone());
+                            div().child(option.label.clone()).into_any_element()
+                        }),
+                )
+            }
+        }
+        let value = Rc::new(RefCell::new(SharedString::from("")));
+        let painted = Rc::new(Cell::new(0));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let value = value.clone();
+            let painted = painted.clone();
+            let seen = seen.clone();
+            move |_, cx| Harness {
+                state: cx.new(|_| AutoCompleteState::default()),
+                value,
+                painted,
+                seen,
+            }
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(
+            view.update(|_, cx| harness.read(cx).state.read(cx).open),
+            "click should open the autocomplete popup"
+        );
+        painted.set(0);
+        seen.borrow_mut().clear();
+        view.update(|_, cx| harness.update(cx, |_, cx| cx.notify()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            painted.get() > 0 && painted.get() < 100,
+            "{}",
+            painted.get()
+        );
+
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(100.), px(220.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-340_000.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        painted.set(0);
+        seen.borrow_mut().clear();
+        view.update(|_, cx| harness.update(cx, |_, cx| cx.notify()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            painted.get() > 0 && painted.get() < 100,
+            "{}",
+            painted.get()
+        );
+        assert!(seen.borrow().iter().any(|value| value.as_ref() == "v9999"));
+
+        painted.set(0);
+        seen.borrow_mut().clear();
+        view.update(|_, cx| {
+            *harness.read(cx).value.borrow_mut() = SharedString::from("9999");
+            harness.update(cx, |_, cx| cx.notify());
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(seen.borrow().iter().all(|value| value.as_ref() == "v9999"));
+        assert!(!seen.borrow().is_empty());
+        assert!(painted.get() <= 4);
     }
 
     fn press_key(view: &mut gpui::VisualTestContext, key: &str) {
