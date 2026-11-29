@@ -3073,6 +3073,12 @@ const TABS: &[Row] = &[
         "覆盖活动标签的文字、指示条与悬停颜色。",
     ),
     (
+        "inactive_color, active_background, header_background, content_background, border_color",
+        "Hsla · semantic roles",
+        "Override tab text plus the card/pill strip, selected surface, pane/content, and borders for custom palettes.",
+        "为自定义配色覆盖标签文字，以及卡片/胶囊标签条、选中表面、内容区域与边框颜色。",
+    ),
+    (
         "line indicator",
         "automatic · 0.3 s",
         "Line tabs draw a full-width 2 px track and slide a 2 px active bar from the previous tab to the selected one; card variants use borders and hide the bar.",

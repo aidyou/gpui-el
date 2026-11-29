@@ -23,6 +23,29 @@ const TAB_PADDING_X: f32 = 16.;
 const TAB_HEADER_GAP: f32 = 12.;
 const TAB_BORDER_CARD_PADDING: f32 = 12.;
 
+/// Rounds only the corners on the outer edge of a tab strip.
+fn round_outer_corners(
+    el: gpui::Stateful<gpui::Div>,
+    index: usize,
+    last_index: usize,
+    position: TabsPosition,
+) -> gpui::Stateful<gpui::Div> {
+    match position {
+        TabsPosition::Top => el
+            .when(index == 0, |el| el.rounded_tl(px(5.)))
+            .when(index == last_index, |el| el.rounded_tr(px(5.))),
+        TabsPosition::Bottom => el
+            .when(index == 0, |el| el.rounded_bl(px(5.)))
+            .when(index == last_index, |el| el.rounded_br(px(5.))),
+        TabsPosition::Left => el
+            .when(index == 0, |el| el.rounded_tl(px(5.)))
+            .when(index == last_index, |el| el.rounded_bl(px(5.))),
+        TabsPosition::Right => el
+            .when(index == 0, |el| el.rounded_tr(px(5.)))
+            .when(index == last_index, |el| el.rounded_br(px(5.))),
+    }
+}
+
 struct TabScrollButton {
     id: ElementId,
     debug: &'static str,
@@ -137,7 +160,7 @@ pub enum TabsType {
     /// Underlined tabs over a full-width rule.
     #[default]
     Default,
-    /// A rounded card fill behind the selected tab.
+    /// An enclosed card strip with a rounded fill behind the selected tab.
     Card,
     /// A bordered surface whose selected tab fuses with the pane below it.
     BorderCard,
@@ -224,6 +247,11 @@ pub struct Tabs {
     addable: bool,
     editable: bool,
     active_color: Option<Hsla>,
+    inactive_color: Option<Hsla>,
+    active_background: Option<Hsla>,
+    header_background: Option<Hsla>,
+    content_background: Option<Hsla>,
+    border_color: Option<Hsla>,
     before_leave: Option<BeforeLeave>,
     ontabclick: Option<TabHandler>,
     onchange: Option<ChangeHandler>,
@@ -251,6 +279,11 @@ impl Default for Tabs {
             addable: false,
             editable: false,
             active_color: None,
+            inactive_color: None,
+            active_background: None,
+            header_background: None,
+            content_background: None,
+            border_color: None,
             before_leave: None,
             ontabclick: None,
             onchange: None,
@@ -318,6 +351,41 @@ impl Tabs {
     /// Overrides the active tab text, indicator, and hover color.
     pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
         self.active_color = Some(color.into());
+        self
+    }
+
+    /// Overrides inactive tab text. Disabled tabs keep the theme's disabled
+    /// text color.
+    pub fn inactive_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.inactive_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the selected tab surface for [`TabsType::Card`],
+    /// [`TabsType::BorderCard`], and [`TabsType::Pill`].
+    pub fn active_background(mut self, color: impl Into<Hsla>) -> Self {
+        self.active_background = Some(color.into());
+        self
+    }
+
+    /// Overrides the tab-strip/header surface for card and pill styles.
+    pub fn header_background(mut self, color: impl Into<Hsla>) -> Self {
+        self.header_background = Some(color.into());
+        self
+    }
+
+    /// Overrides the pane surface behind tab content. [`TabsType::BorderCard`]
+    /// also uses it for its container and selected tab unless
+    /// [`Tabs::active_background`] is set.
+    pub fn content_background(mut self, color: impl Into<Hsla>) -> Self {
+        self.content_background = Some(color.into());
+        self
+    }
+
+    /// Overrides tab separators, the line-tab track, and the
+    /// [`TabsType::BorderCard`] container border.
+    pub fn border_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.border_color = Some(color.into());
         self
     }
 
@@ -519,7 +587,24 @@ impl RenderOnce for Tabs {
         });
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
-        let accent: Hsla = self.active_color.unwrap_or(theme.colors().brand);
+        let colors = theme.colors();
+        let accent: Hsla = self.active_color.unwrap_or(colors.brand);
+        let inactive_text: Hsla = self.inactive_color.unwrap_or(colors.text_primary);
+        let content_background: Hsla = self.content_background.unwrap_or(colors.surface_overlay);
+        let standalone_content_background = if self.kind == TabsType::BorderCard {
+            None
+        } else {
+            self.content_background
+        };
+        let active_background: Hsla = self.active_background.unwrap_or_else(|| match self.kind {
+            TabsType::Card => colors.surface_muted,
+            TabsType::BorderCard => content_background,
+            TabsType::Pill => colors.surface_overlay,
+            TabsType::Default => gpui::transparent_black(),
+        });
+        let header_background: Hsla = self.header_background.unwrap_or(colors.surface_muted);
+        let border: Hsla = self.border_color.unwrap_or(colors.border_light);
+        let container_border: Hsla = self.border_color.unwrap_or(colors.border);
         let panes: Vec<_> = self
             .panes
             .iter()
@@ -602,9 +687,7 @@ impl RenderOnce for Tabs {
             .flex_shrink_0()
             .relative()
             .when(self.kind == TabsType::Pill, |el| {
-                el.bg(theme.colors().surface_muted)
-                    .rounded(px(16.))
-                    .p(px(2.))
+                el.bg(header_background).rounded(px(16.)).p(px(2.))
             })
             .when(vertical, |el| el.flex_col())
             .when(self.stretch, |el| el.w_full())
@@ -698,7 +781,7 @@ impl RenderOnce for Tabs {
                 } else if active {
                     accent
                 } else {
-                    rgb(theme.primary_text()).into()
+                    inactive_text
                 })
                 .role(gpui::Role::Tab)
                 .aria_selected(active)
@@ -716,11 +799,22 @@ impl RenderOnce for Tabs {
                 })
                 .when(disabled, |el| el.cursor_not_allowed())
                 .when(kind == TabsType::Card, |el| {
-                    // Apple-style desktop cards fill the whole selected tab
-                    // instead of drawing separators around the strip.
-                    let el = el.rounded(px(6.));
+                    // Element Plus card strips are enclosed by a separator
+                    // border. The selected tab additionally fills its whole
+                    // card, so inactive tabs still have a visible structure.
+                    let el = el.rounded(px(0.)).border_color(border);
+                    let el = if vertical {
+                        el.when(index != last_index, |el| el.border_b_1())
+                    } else {
+                        el.when(index != last_index, |el| el.border_r_1())
+                    };
                     if active {
-                        el.bg(theme.colors().surface_muted)
+                        round_outer_corners(
+                            el.bg(active_background),
+                            index,
+                            last_index,
+                            tab_position,
+                        )
                     } else {
                         el
                     }
@@ -729,26 +823,11 @@ impl RenderOnce for Tabs {
                     // The active card shares the overlay background with the
                     // pane and omits its divider, so the two surfaces read as
                     // one continuous card.
-                    let colors = theme.colors();
                     let el = el.rounded(px(0.));
                     if active {
-                        // Round only the outer corner(s) where the selected
-                        // surface meets the bordered container.
-                        let el = match tab_position {
-                            TabsPosition::Top => el
-                                .when(index == 0, |el| el.rounded_tl(px(5.)))
-                                .when(index == last_index, |el| el.rounded_tr(px(5.))),
-                            TabsPosition::Bottom => el
-                                .when(index == 0, |el| el.rounded_bl(px(5.)))
-                                .when(index == last_index, |el| el.rounded_br(px(5.))),
-                            TabsPosition::Left => el
-                                .when(index == 0, |el| el.rounded_tl(px(5.)))
-                                .when(index == last_index, |el| el.rounded_bl(px(5.))),
-                            TabsPosition::Right => el
-                                .when(index == 0, |el| el.rounded_tr(px(5.)))
-                                .when(index == last_index, |el| el.rounded_br(px(5.))),
-                        };
-                        let el = el.bg(colors.surface_overlay).border_color(colors.border);
+                        let el = round_outer_corners(el, index, last_index, tab_position)
+                            .bg(active_background)
+                            .border_color(container_border);
                         match tab_position {
                             TabsPosition::Top | TabsPosition::Bottom => {
                                 el.border_l_1().border_r_1()
@@ -758,7 +837,7 @@ impl RenderOnce for Tabs {
                             }
                         }
                     } else {
-                        let el = el.border_color(colors.border_light);
+                        let el = el.border_color(border);
                         match tab_position {
                             TabsPosition::Top => el.border_b_1(),
                             TabsPosition::Bottom => el.border_t_1(),
@@ -769,10 +848,7 @@ impl RenderOnce for Tabs {
                 .when(kind == TabsType::Pill, |el| {
                     let el = el.rounded(px(14.));
                     if active {
-                        let colors = theme.colors();
-                        el.bg(colors.surface_overlay)
-                            .border_1()
-                            .border_color(colors.border_light)
+                        el.bg(active_background).border_1().border_color(border)
                     } else {
                         el
                     }
@@ -976,7 +1052,7 @@ impl RenderOnce for Tabs {
             let mut track = div()
                 .debug_selector(|| "tabs-track".into())
                 .absolute()
-                .bg(theme.colors().border_light);
+                .bg(border);
             track = match self.position {
                 TabsPosition::Top => track.left_0().right_0().bottom_0().h(px(2.)),
                 TabsPosition::Bottom => track.left_0().right_0().top_0().h(px(2.)),
@@ -1197,7 +1273,22 @@ impl RenderOnce for Tabs {
             });
             window.refresh();
         });
-        if self.kind == TabsType::BorderCard {
+        if self.kind == TabsType::Card {
+            // Keep Element Plus' enclosed card strip: the outline makes
+            // unselected tabs visible even when only the active one is filled.
+            let radius = px(6.);
+            header = match self.position {
+                TabsPosition::Top => header.rounded_tl(radius).rounded_tr(radius),
+                TabsPosition::Bottom => header.rounded_bl(radius).rounded_br(radius),
+                TabsPosition::Left => header.rounded_tl(radius).rounded_bl(radius),
+                TabsPosition::Right => header.rounded_tr(radius).rounded_br(radius),
+            }
+            .border_1()
+            .border_color(border);
+            if self.header_background.is_some() {
+                header = header.bg(header_background);
+            }
+        } else if self.kind == TabsType::BorderCard {
             // Match the container's inner radius so the muted header does not
             // paint square corners over the bordered surface.
             let radius = px(5.);
@@ -1207,7 +1298,7 @@ impl RenderOnce for Tabs {
                 TabsPosition::Left => header.rounded_tl(radius).rounded_bl(radius),
                 TabsPosition::Right => header.rounded_tr(radius).rounded_br(radius),
             }
-            .bg(theme.colors().surface_muted);
+            .bg(header_background);
         }
         let mut content = div()
             .id(ElementId::NamedChild(
@@ -1218,6 +1309,9 @@ impl RenderOnce for Tabs {
             .flex_1()
             .when(self.kind == TabsType::BorderCard, |el| {
                 el.p(px(TAB_BORDER_CARD_PADDING))
+            })
+            .when_some(standalone_content_background, |el, background| {
+                el.bg(background)
             });
         for (index, pane) in self.panes.into_iter().enumerate() {
             let active = pane.name == current;
@@ -1250,8 +1344,8 @@ impl RenderOnce for Tabs {
             .when(self.kind == TabsType::BorderCard, |el| {
                 el.rounded(px(6.))
                     .border_1()
-                    .border_color(theme.colors().border)
-                    .bg(theme.colors().surface_overlay)
+                    .border_color(container_border)
+                    .bg(content_background)
             });
         if matches!(self.position, TabsPosition::Bottom | TabsPosition::Right) {
             root = root.child(content).child(header);
@@ -1302,10 +1396,26 @@ mod tests {
     }
 
     #[test]
-    fn active_color_role_is_optional() {
+    fn color_roles_can_be_overridden() {
         let accent = rgb(0x67c23a);
-        let widget = el_tabs().active_color(accent);
+        let inactive = rgb(0x606266);
+        let active_background = rgb(0xf0f2f5);
+        let header_background = rgb(0xf5f7fa);
+        let content_background = rgb(0xffffff);
+        let border = rgb(0xdcdfe6);
+        let widget = el_tabs()
+            .active_color(accent)
+            .inactive_color(inactive)
+            .active_background(active_background)
+            .header_background(header_background)
+            .content_background(content_background)
+            .border_color(border);
         assert_eq!(widget.active_color, Some(accent.into()));
+        assert_eq!(widget.inactive_color, Some(inactive.into()));
+        assert_eq!(widget.active_background, Some(active_background.into()));
+        assert_eq!(widget.header_background, Some(header_background.into()));
+        assert_eq!(widget.content_background, Some(content_background.into()));
+        assert_eq!(widget.border_color, Some(border.into()));
     }
     use std::cell::Cell;
 
