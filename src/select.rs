@@ -1330,9 +1330,13 @@ impl RenderOnce for Select {
                             .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                             .on_hover({
                                 let state = state.clone();
-                                move |_, window, cx| {
-                                    state.update(cx, |state, _| state.active = Some(active_index));
-                                    window.refresh();
+                                move |hovered, window, cx| {
+                                    if *hovered {
+                                        state.update(cx, |state, _| {
+                                            state.active = Some(active_index)
+                                        });
+                                        window.refresh();
+                                    }
                                 }
                             })
                             .on_click({
@@ -1389,9 +1393,11 @@ impl RenderOnce for Select {
                         .child(label)
                         .on_hover({
                             let state = state.clone();
-                            move |_, window, cx| {
-                                state.update(cx, |state, _| state.active = Some(active_index));
-                                window.refresh();
+                            move |hovered, window, cx| {
+                                if *hovered {
+                                    state.update(cx, |state, _| state.active = Some(active_index));
+                                    window.refresh();
+                                }
                             }
                         })
                         .on_click({
@@ -1736,6 +1742,52 @@ mod tests {
             prefer_character_input: false,
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    #[gpui::test]
+    fn hovering_options_moves_one_active_row(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).w(px(240.)).child(
+                    el_select()
+                        .id("hover-select")
+                        .state(self.state.clone())
+                        .options(options()),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| SelectState::default()),
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        let mut bounds = |value: &str| {
+            view.update(|_, cx| {
+                cx.read_entity(&state, |state, _| {
+                    state.option_bounds.get(&SharedString::from(value)).copied()
+                })
+            })
+        };
+        let first = bounds("daily").expect("first option");
+        let second = bounds("interval").expect("second option");
+        view.simulate_mouse_move(first.center(), None, gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.update(|_, cx| cx.read_entity(&state, |state, _| state.active)),
+            Some(0)
+        );
+        view.simulate_mouse_move(second.center(), None, gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.update(|_, cx| cx.read_entity(&state, |state, _| state.active)),
+            Some(1)
+        );
     }
 
     #[gpui::test]

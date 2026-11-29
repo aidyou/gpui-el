@@ -6,6 +6,11 @@
 //! and a configurable clear value. The text field itself reuses [`Input`], so
 //! caret movement, selection, clipboard, and IME composition stay native.
 //!
+//! Invalid characters are rejected before they reach the field: only digits,
+//! one decimal point (unless precision is 0), and a leading minus when
+//! `min < 0` are accepted; pasted or IME text is sanitized against the same
+//! rules.
+//!
 //! Native differences: `formatter` receives an `f64` and `parser` returns the
 //! text to parse; `name`, `inputmode`, `tabindex`, and the imperative
 //! `focus`/`blur` exposes have no direct mapping yet. `validate-event` belongs
@@ -169,10 +174,7 @@ impl InputNumberState {
         if self.props.disabled || self.props.readonly {
             return;
         }
-        let mut raw = reported.to_string();
-        if self.props.disabled_scientific {
-            raw.retain(|ch| !matches!(ch, 'e' | 'E'));
-        }
+        let raw = sanitize_numeric_text(&reported, &self.props);
         let parsed = parse_number(&raw, self.props.parser.as_ref());
         self.draft = Some(raw);
         self.last_value = parsed;
@@ -650,6 +652,58 @@ fn can_step(props: &NumberProps, current: Option<f64>, direction: i32) -> bool {
     }
 }
 
+/// Drops characters that cannot appear in a numeric edit and enforces a
+/// single decimal point, a leading minus (only when negatives are allowed),
+/// optional scientific notation, and the configured precision.
+fn sanitize_numeric_text(raw: &str, props: &NumberProps) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut dot = false;
+    let mut exponent = false;
+    for (index, character) in raw.chars().enumerate() {
+        match character {
+            '0'..='9' => out.push(character),
+            '-' if index == 0 && props.min < 0. => out.push(character),
+            '.' if props.precision != Some(0) && !dot && !exponent => {
+                if out.is_empty() || out == "-" {
+                    out.push('0');
+                }
+                out.push('.');
+                dot = true;
+            }
+            'e' | 'E' if !props.disabled_scientific && !exponent && !out.is_empty() => {
+                out.push(character);
+                exponent = true;
+            }
+            _ => {}
+        }
+    }
+    if let Some(precision) = props.precision
+        && let Some(dot_index) = out.find('.')
+        && !exponent
+    {
+        let fraction = out.len().saturating_sub(dot_index + 1);
+        if fraction > precision as usize {
+            out.truncate(dot_index + 1 + precision as usize);
+        }
+    }
+    if out == "-" || out == "." || out == "-." {
+        out.clear();
+    }
+    out
+}
+
+/// Whether a single typed character is acceptable; used by the input key
+/// filter so invalid keys never reach the field.
+fn numeric_key_allowed(character: char, draft: &str, props: &NumberProps) -> bool {
+    match character {
+        '0'..='9' => true,
+        '-' => props.min < 0. && draft.is_empty(),
+        '.' => props.precision != Some(0) && !draft.contains('.') && !draft.contains(['e', 'E']),
+        'e' | 'E' => !props.disabled_scientific && !draft.contains(['e', 'E']) && !draft.is_empty(),
+        _ => false,
+    }
+}
+
 fn number_width(size: InputSize) -> f32 {
     match size {
         InputSize::Large => 180.,
@@ -784,10 +838,28 @@ impl RenderOnce for InputNumber {
                     let direction = match event.keystroke.key.as_str() {
                         "up" => 1,
                         "down" => -1,
-                        _ => return false,
+                        _ => 0,
                     };
-                    state.update(cx, |state, cx| state.step(direction, window, cx));
-                    true
+                    if direction != 0 {
+                        state.update(cx, |state, cx| state.step(direction, window, cx));
+                        return true;
+                    }
+                    let Some(typed) = event.keystroke.key_char.as_ref() else {
+                        return false;
+                    };
+                    let mut characters = typed.chars();
+                    let Some(character) = characters.next() else {
+                        return false;
+                    };
+                    if characters.next().is_some() {
+                        return false;
+                    }
+                    let state = state.read(cx);
+                    let draft = state
+                        .draft
+                        .clone()
+                        .unwrap_or_else(|| format_value(state.last_value, &state.props));
+                    !numeric_key_allowed(character, &draft, &state.props)
                 }
             });
         if let Some(label) = accessibility_label {
@@ -827,6 +899,13 @@ impl RenderOnce for InputNumber {
             let state = state.clone();
             let mut control = div()
                 .id(control_id)
+                .debug_selector(move || {
+                    if direction > 0 {
+                        "input-number-increase".into()
+                    } else {
+                        "input-number-decrease".into()
+                    }
+                })
                 .absolute()
                 .flex()
                 .items_center()
@@ -978,6 +1057,66 @@ mod tests {
     }
 
     #[test]
+    fn numeric_text_drops_invalid_characters_and_enforces_precision() {
+        let mut config = props();
+        config.min = 0.;
+        assert_eq!(sanitize_numeric_text("1a2.5", &config), "12.5");
+        assert_eq!(sanitize_numeric_text("-1", &config), "1");
+        assert_eq!(sanitize_numeric_text("1.2.3", &config), "1.23");
+        config.precision = Some(2);
+        assert_eq!(sanitize_numeric_text("1.2345", &config), "1.23");
+        config.precision = Some(0);
+        assert_eq!(sanitize_numeric_text("1.5", &config), "15");
+        config.min = -10.;
+        config.precision = None;
+        assert_eq!(sanitize_numeric_text("-2.5", &config), "-2.5");
+        assert!(!numeric_key_allowed('a', "", &config));
+        assert!(!numeric_key_allowed('-', "1", &config));
+        assert!(!numeric_key_allowed('.', "1.2", &config));
+    }
+
+    #[gpui::test]
+    fn invalid_typing_is_rejected_before_commit(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell;
+        struct Harness(Rc<RefCell<Option<f64>>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let value = self.0.clone();
+                let current = *value.borrow();
+                div().p(px(20.)).child(
+                    el_input_number()
+                        .id("numeric-typing")
+                        .value(current)
+                        .min(0.)
+                        .max(100.)
+                        .oninput(move |reported, _, _| *value.borrow_mut() = reported),
+                )
+            }
+        }
+        let value = Rc::new(RefCell::new(None));
+        let (_, view) = cx.add_window_view(|_, _| Harness(value.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_mouse_down(
+            gpui::point(px(95.), px(36.)),
+            MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        for character in ['1', 'a', '.', '5'] {
+            view.simulate_event(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke {
+                    modifiers: gpui::Modifiers::default(),
+                    key: character.to_string(),
+                    key_char: Some(character.to_string()),
+                },
+                is_held: false,
+                prefer_character_input: false,
+            });
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert_eq!(*value.borrow(), Some(1.5));
+    }
+
+    #[test]
     fn verifies_ranges_precision_and_strict_steps() {
         let mut config = props();
         config.min = 0.;
@@ -1108,6 +1247,38 @@ mod tests {
             state.update(cx, |state, _| state.props.readonly = true);
             assert!(!state.update(cx, |state, cx| state.step(-1, window, cx)));
         });
+    }
+
+    #[gpui::test]
+    fn right_aligned_controls_step_on_click(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell;
+        struct Harness(Rc<RefCell<Option<f64>>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let value = self.0.clone();
+                let current = *value.borrow();
+                div().p(px(20.)).child(
+                    el_input_number()
+                        .id("right-controls")
+                        .value(current)
+                        .min(0.)
+                        .max(10.)
+                        .controls_right(true)
+                        .oninput(move |reported, _, _| *value.borrow_mut() = reported),
+                )
+            }
+        }
+        let value = Rc::new(RefCell::new(Some(4.)));
+        let (_, view) = cx.add_window_view(|_, _| Harness(value.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let increase = view.debug_bounds("input-number-increase").unwrap();
+        let decrease = view.debug_bounds("input-number-decrease").unwrap();
+        view.simulate_click(increase.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(*value.borrow(), Some(5.), "increase control");
+        view.simulate_click(decrease.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(*value.borrow(), Some(4.), "decrease control");
     }
 
     #[gpui::test]

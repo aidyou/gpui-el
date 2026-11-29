@@ -904,9 +904,11 @@ impl RenderOnce for AutoComplete {
                         .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                         .on_hover({
                             let state = state.clone();
-                            move |_, window, cx| {
-                                state.update(cx, |state, _| state.active = Some(index));
-                                window.refresh();
+                            move |hovered, window, cx| {
+                                if *hovered {
+                                    state.update(cx, |state, _| state.active = Some(index));
+                                    window.refresh();
+                                }
                             }
                         })
                         .on_click({

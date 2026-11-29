@@ -488,9 +488,11 @@ impl RenderOnce for Dropdown {
                 .when(!item.disabled, |el| {
                     el.cursor_pointer()
                         .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
-                        .on_hover(move |_, window, cx| {
-                            row_state.update(cx, |state, _| state.active = Some(index));
-                            window.refresh();
+                        .on_hover(move |hovered, window, cx| {
+                            if *hovered {
+                                row_state.update(cx, |state, _| state.active = Some(index));
+                                window.refresh();
+                            }
                         })
                         .on_click(move |_, window, cx| command(index, window, cx))
                 });
