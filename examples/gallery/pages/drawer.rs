@@ -32,7 +32,7 @@ impl Gallery {
                 "drawer-basic",
                 &s.drawer_basic,
                 || {
-                    "el_drawer().open(open).direction(DrawerDirection::Right).title(\"Details\");"
+                    "el_drawer().open(open).direction(DrawerDirection::Right).resizable(true).title(\"Details\");"
                         .into()
                 },
                 div().flex().flex_wrap().gap(px(8.)).children([
@@ -75,6 +75,7 @@ impl Gallery {
             .open(self.drawer.open)
             .direction(self.drawer.direction)
             .with_header(self.drawer.with_header)
+            .resizable(true)
             .title(s.drawer_title.as_str())
             .child(s.drawer_body.as_str())
             .footer(

@@ -2752,6 +2752,12 @@ const DIALOG: &[Row] = &[
         "创建受控对话框，并挂载到窗口根级。",
     ),
     (
+        "resizable, onresize",
+        "bool / Fn(f32, &mut Window, &mut App) · false",
+        "Show an inner-edge resize handle; drag it or use Ctrl+Arrow (Shift for larger steps) while the panel is focused. `onresize` receives the clamped size.",
+        "显示内边缘缩放手柄；拖拽它，或在面板聚焦时用 Ctrl+方向键（Shift 加速）缩放。`onresize` 接收夹取后的尺寸。",
+    ),
+    (
         "title, header, child, footer",
         "SharedString / IntoElement",
         "Set the title or custom header, body, and footer regions.",
@@ -2852,12 +2858,20 @@ const DRAWER: &[Row] = &[
         "指定初始焦点控件并为抽屉命名。",
     ),
 ];
-const DRAWER_EVENTS: &[Row] = &[(
-    "onopen, onclose, onopened, onclosing, onclosed",
-    "&mut Window, &mut App",
-    "Lifecycle: open starts, a user close request is accepted, opening settles, controlled closing starts, closing settles and focus returns.",
-    "生命周期：开始打开、用户关闭请求获准、打开完成、受控关闭开始、关闭完成并恢复焦点。",
-)];
+const DRAWER_EVENTS: &[Row] = &[
+    (
+        "onresize",
+        "f32, &mut Window, &mut App",
+        "A resize drag or Ctrl+Arrow step reports the clamped panel size.",
+        "拖拽缩放或 Ctrl+方向键步进时报告夹取后的面板尺寸。",
+    ),
+    (
+        "onopen, onclose, onopened, onclosing, onclosed",
+        "&mut Window, &mut App",
+        "Lifecycle: open starts, a user close request is accepted, opening settles, controlled closing starts, closing settles and focus returns.",
+        "生命周期：开始打开、用户关闭请求获准、打开完成、受控关闭开始、关闭完成并恢复焦点。",
+    ),
+];
 const MESSAGE: &[Row] = &[
     (
         "MessageState::new, push, close, close_all",

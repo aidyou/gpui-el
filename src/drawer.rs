@@ -4,8 +4,8 @@
 //! `drawer.scss`: a controlled edge-anchored modal surface with four
 //! directions, typed pixel/ratio sizing with min/max bounds, header/body/footer
 //! regions, backdrop and Escape closing, a direction-aware slide transition,
-//! and focus entry/trapping/restoration. Interactive resizing is not
-//! implemented; size is chosen by the host before opening.
+//! focus entry/trapping/restoration, and an optional inner-edge resize handle
+//! with pointer and arrow-key resizing.
 //!
 //! The open flag is controlled by the host. User-initiated closes are requests:
 //! `before_close` can veto them and `before_close_async` can confirm them
@@ -31,6 +31,7 @@ type DrawerCloseFuture = Pin<Box<dyn Future<Output = bool>>>;
 type AsyncBeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> DrawerCloseFuture>;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+type ResizeHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 type BeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 /// Drawer opening direction.
@@ -81,6 +82,7 @@ pub struct Drawer {
     size: Option<DrawerSize>,
     min_size: Option<f32>,
     max_size: Option<f32>,
+    resizable: bool,
     with_header: bool,
     modal: bool,
     close_on_click_modal: bool,
@@ -94,6 +96,7 @@ pub struct Drawer {
     onopened: Option<Handler>,
     onclosing: Option<Handler>,
     onclosed: Option<Handler>,
+    onresize: Option<ResizeHandler>,
     initial_focus: Option<FocusHandle>,
 }
 
@@ -116,6 +119,7 @@ impl Default for Drawer {
             size: None,
             min_size: None,
             max_size: None,
+            resizable: false,
             with_header: true,
             modal: true,
             close_on_click_modal: true,
@@ -129,6 +133,7 @@ impl Default for Drawer {
             onopened: None,
             onclosing: None,
             onclosed: None,
+            onresize: None,
             initial_focus: None,
         }
     }
@@ -196,6 +201,18 @@ impl Drawer {
     /// Upper bound in logical pixels, applied after the size resolves.
     pub fn max_size(mut self, max: f32) -> Self {
         self.max_size = Some(max.max(0.));
+        self
+    }
+
+    /// Enables a resize handle on the panel's inner edge.
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+        self
+    }
+
+    /// Reports the size after a resize drag or arrow-key step.
+    pub fn onresize(mut self, handler: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.onresize = Some(Rc::new(handler));
         self
     }
 
@@ -301,7 +318,17 @@ struct DrawerState {
     pending: Option<gpui::Task<()>>,
     confirming: bool,
     backdrop_pressed: bool,
+    resized: Option<f32>,
+    resize_start: Option<ResizeDrag>,
+    last_size: Option<DrawerSize>,
     layer: Option<layers::ModalTicket>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ResizeDrag {
+    x: f32,
+    y: f32,
+    size: f32,
 }
 
 impl DrawerState {
@@ -319,6 +346,9 @@ impl DrawerState {
             pending: None,
             confirming: false,
             backdrop_pressed: false,
+            resized: None,
+            resize_start: None,
+            last_size: None,
             layer: None,
         }
     }
@@ -408,6 +438,35 @@ fn cycle_focus(
     }
 }
 
+fn drag_drawer_size(
+    direction: DrawerDirection,
+    drag: ResizeDrag,
+    x: f32,
+    y: f32,
+    extent: f32,
+    min: Option<f32>,
+    max: Option<f32>,
+) -> f32 {
+    let delta = match direction {
+        DrawerDirection::Right => drag.x - x,
+        DrawerDirection::Left => x - drag.x,
+        DrawerDirection::Top => y - drag.y,
+        DrawerDirection::Bottom => drag.y - y,
+    };
+    clamp_drawer_size(drag.size + delta, extent, min, max)
+}
+
+fn clamp_drawer_size(value: f32, extent: f32, min: Option<f32>, max: Option<f32>) -> f32 {
+    let mut value = value.clamp(0., extent);
+    if let Some(min) = min {
+        value = value.max(min);
+    }
+    if let Some(max) = max {
+        value = value.min(max);
+    }
+    value.clamp(0., extent)
+}
+
 fn scroll_body(scroll: &gpui::ScrollHandle, key: &str) -> bool {
     let max = scroll.max_offset().y;
     if max <= px(0.) {
@@ -441,6 +500,7 @@ impl RenderOnce for Drawer {
             size,
             min_size,
             max_size,
+            resizable,
             with_header,
             modal,
             close_on_click_modal,
@@ -454,6 +514,7 @@ impl RenderOnce for Drawer {
             onopened,
             onclosing,
             onclosed,
+            onresize,
             initial_focus,
         } = self;
 
@@ -479,6 +540,8 @@ impl RenderOnce for Drawer {
                 state.from = from;
                 state.settled = false;
                 state.backdrop_pressed = false;
+                state.resized = None;
+                state.resize_start = None;
                 state.pending.take();
                 state.confirming = false;
                 if let Some(previous) = previous {
@@ -577,9 +640,25 @@ impl RenderOnce for Drawer {
         } else {
             viewport.height
         };
+        if state.read(cx).last_size != size {
+            state.update(cx, |state, _| {
+                state.last_size = size;
+                state.resized = None;
+                state.resize_start = None;
+            });
+        }
+        if !resizable && state.read(cx).resized.is_some() {
+            state.update(cx, |state, _| {
+                state.resized = None;
+                state.resize_start = None;
+            });
+        }
         let mut size = size
             .map(|size| size.resolve(extent))
             .unwrap_or(extent * 0.3);
+        if resizable && let Some(resized) = state.read(cx).resized {
+            size = px(resized);
+        }
         if let Some(min) = min_size {
             size = size.max(px(min));
         }
@@ -654,6 +733,11 @@ impl RenderOnce for Drawer {
                 let close = close.clone();
                 let panel = focus.clone();
                 let scroll = state.read(cx).scroll.clone();
+                let resize_state = state.clone();
+                let resize_handler = onresize.clone();
+                let resize_min = min_size;
+                let resize_max = max_size;
+                let resize_extent = f32::from(extent);
                 move |event, window, cx| {
                     if event.keystroke.key == "escape" && !window.default_prevented() {
                         if close_on_press_escape {
@@ -663,6 +747,47 @@ impl RenderOnce for Drawer {
                             window.prevent_default();
                             cx.stop_propagation();
                         }
+                    } else if resizable
+                        && panel.is_focused(window)
+                        && event.keystroke.modifiers.control
+                    {
+                        let forward =
+                            match (direction, event.keystroke.key.as_str()) {
+                                (DrawerDirection::Right, "left")
+                                | (DrawerDirection::Left, "right") => Some(true),
+                                (DrawerDirection::Right, "right")
+                                | (DrawerDirection::Left, "left") => Some(false),
+                                (DrawerDirection::Top, "down")
+                                | (DrawerDirection::Bottom, "up") => Some(true),
+                                (DrawerDirection::Top, "up")
+                                | (DrawerDirection::Bottom, "down") => Some(false),
+                                _ => None,
+                            };
+                        let Some(forward) = forward else {
+                            return;
+                        };
+                        let step = if event.keystroke.modifiers.shift {
+                            40.
+                        } else {
+                            16.
+                        };
+                        let current = resize_state
+                            .read(cx)
+                            .resized
+                            .unwrap_or_else(|| f32::from(size));
+                        let next = clamp_drawer_size(
+                            current + if forward { step } else { -step },
+                            resize_extent,
+                            resize_min,
+                            resize_max,
+                        );
+                        resize_state.update(cx, |state, _| state.resized = Some(next));
+                        if let Some(handler) = &resize_handler {
+                            handler(next, window, cx);
+                        }
+                        window.refresh();
+                        window.prevent_default();
+                        cx.stop_propagation();
                     } else if panel.is_focused(window) && scroll_body(&scroll, &event.keystroke.key)
                     {
                         window.refresh();
@@ -727,6 +852,8 @@ impl RenderOnce for Drawer {
             }
             panel = panel.child(header_row);
         }
+        let body_edge_state = state.clone();
+        let body_size = size;
         panel = panel.child(
             div()
                 .id(child_id("body"))
@@ -736,6 +863,28 @@ impl RenderOnce for Drawer {
                 .p(px(20.))
                 .overflow_y_scroll()
                 .track_scroll(&state.read(cx).scroll)
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    if !resizable {
+                        return;
+                    }
+                    let distance = match direction {
+                        DrawerDirection::Right => viewport.width - event.position.x,
+                        DrawerDirection::Left => event.position.x,
+                        DrawerDirection::Top => event.position.y,
+                        DrawerDirection::Bottom => viewport.height - event.position.y,
+                    };
+                    if distance.abs() > px(8.) {
+                        return;
+                    }
+                    body_edge_state.update(cx, |state, _| {
+                        state.resize_start = Some(ResizeDrag {
+                            x: f32::from(event.position.x),
+                            y: f32::from(event.position.y),
+                            size: f32::from(body_size),
+                        });
+                    });
+                    cx.stop_propagation();
+                })
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .child(content),
         );
@@ -749,6 +898,84 @@ impl RenderOnce for Drawer {
                     .justify_end()
                     .child(footer),
             );
+        }
+        if resizable {
+            let handle_size = size;
+            let move_state = state.clone();
+            let key_state = state.clone();
+            let key_handler = onresize.clone();
+            let key_min = min_size;
+            let key_max = max_size;
+            let extent_px = extent;
+            let mut handle = div()
+                .id(child_id("resize"))
+                .debug_selector(|| "drawer-resize".into())
+                .absolute()
+                .occlude()
+                .cursor(if horizontal {
+                    gpui::CursorStyle::ResizeLeftRight
+                } else {
+                    gpui::CursorStyle::ResizeUpDown
+                })
+                .focusable()
+                .tab_stop(true)
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    move_state.update(cx, |state, _| {
+                        state.resize_start = Some(ResizeDrag {
+                            x: f32::from(event.position.x),
+                            y: f32::from(event.position.y),
+                            size: f32::from(handle_size),
+                        });
+                    });
+                    cx.stop_propagation();
+                })
+                .on_key_down(move |event, window, cx| {
+                    let forward = match (direction, event.keystroke.key.as_str()) {
+                        (DrawerDirection::Right, "left") | (DrawerDirection::Left, "right") => true,
+                        (DrawerDirection::Right, "right") | (DrawerDirection::Left, "left") => {
+                            false
+                        }
+                        (DrawerDirection::Top, "down") | (DrawerDirection::Bottom, "up") => true,
+                        (DrawerDirection::Top, "up") | (DrawerDirection::Bottom, "down") => false,
+                        _ => return,
+                    };
+                    let step = if event.keystroke.modifiers.shift {
+                        40.
+                    } else {
+                        16.
+                    };
+                    let current = key_state
+                        .read(cx)
+                        .resized
+                        .unwrap_or_else(|| f32::from(handle_size));
+                    let next = clamp_drawer_size(
+                        current + if forward { step } else { -step },
+                        f32::from(extent_px),
+                        key_min,
+                        key_max,
+                    );
+                    key_state.update(cx, |state, _| state.resized = Some(next));
+                    if let Some(handler) = &key_handler {
+                        handler(next, window, cx);
+                    }
+                    window.refresh();
+                    window.prevent_default();
+                    cx.stop_propagation();
+                });
+            if horizontal {
+                handle = handle.top_0().bottom_0().w(px(8.));
+                handle = match direction {
+                    DrawerDirection::Right => handle.left_0(),
+                    _ => handle.right_0(),
+                };
+            } else {
+                handle = handle.left_0().right_0().h(px(8.));
+                handle = match direction {
+                    DrawerDirection::Bottom => handle.top_0(),
+                    _ => handle.bottom_0(),
+                };
+            }
+            panel = panel.child(handle);
         }
         // This marker is only installed for a modal. Keyboard traversal wraps
         // as soon as it reaches it, so it is never the final focused element.
@@ -804,12 +1031,61 @@ impl RenderOnce for Drawer {
             }
         }
 
+        let resize_move_state = state.clone();
+        let resize_up_state = state.clone();
+        let resize_handler = onresize.clone();
+        let edge_state = state.clone();
+        let edge_size = size;
         let overlay = div()
             .id(child_id("overlay"))
             .debug_selector(|| "drawer-overlay".into())
             .absolute()
             .inset_0()
             .on_scroll(|_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                if !resizable {
+                    return;
+                }
+                let distance = match direction {
+                    DrawerDirection::Right => viewport.width - event.position.x,
+                    DrawerDirection::Left => event.position.x,
+                    DrawerDirection::Top => event.position.y,
+                    DrawerDirection::Bottom => viewport.height - event.position.y,
+                };
+                if distance.abs() > px(8.) {
+                    return;
+                }
+                edge_state.update(cx, |state, _| {
+                    state.resize_start = Some(ResizeDrag {
+                        x: f32::from(event.position.x),
+                        y: f32::from(event.position.y),
+                        size: f32::from(edge_size),
+                    });
+                });
+                cx.stop_propagation();
+            })
+            .on_mouse_move(move |event, window, cx| {
+                let Some(drag) = resize_move_state.read(cx).resize_start else {
+                    return;
+                };
+                let next = drag_drawer_size(
+                    direction,
+                    drag,
+                    f32::from(event.position.x),
+                    f32::from(event.position.y),
+                    f32::from(extent),
+                    min_size,
+                    max_size,
+                );
+                resize_move_state.update(cx, |state, _| state.resized = Some(next));
+                if let Some(handler) = &resize_handler {
+                    handler(next, window, cx);
+                }
+                window.refresh();
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                resize_up_state.update(cx, |state, _| state.resize_start = None);
+            })
             .when(modal, |el| el.child(backdrop))
             .child(
                 div()
@@ -877,6 +1153,128 @@ mod tests {
         assert!((panel.size.width - px(240.)).abs() < px(1.));
         view.simulate_keystrokes("escape");
         assert_eq!(closes.get(), 1);
+    }
+
+    #[test]
+    fn resize_drag_geometry_uses_the_inner_edge_and_bounds() {
+        let drag = ResizeDrag {
+            x: 800.,
+            y: 600.,
+            size: 240.,
+        };
+        assert_eq!(
+            drag_drawer_size(
+                DrawerDirection::Right,
+                drag,
+                740.,
+                600.,
+                800.,
+                Some(200.),
+                Some(400.)
+            ),
+            300.
+        );
+        assert_eq!(
+            drag_drawer_size(
+                DrawerDirection::Left,
+                drag,
+                860.,
+                600.,
+                800.,
+                Some(200.),
+                Some(400.)
+            ),
+            300.
+        );
+        assert_eq!(
+            drag_drawer_size(
+                DrawerDirection::Top,
+                drag,
+                800.,
+                660.,
+                800.,
+                Some(200.),
+                Some(400.)
+            ),
+            300.
+        );
+        assert_eq!(
+            drag_drawer_size(
+                DrawerDirection::Bottom,
+                drag,
+                800.,
+                540.,
+                800.,
+                Some(200.),
+                Some(400.)
+            ),
+            300.
+        );
+        assert_eq!(
+            drag_drawer_size(
+                DrawerDirection::Right,
+                drag,
+                700.,
+                600.,
+                800.,
+                Some(350.),
+                Some(400.)
+            ),
+            350.
+        );
+    }
+
+    #[gpui::test]
+    fn resizable_drawer_steps_and_clamps_with_the_keyboard(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Harness {
+            sizes: Rc<std::cell::RefCell<Vec<f32>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let sizes = self.sizes.clone();
+                div().size_full().child(
+                    el_drawer()
+                        .id("resizable")
+                        .open(true)
+                        .size(240.)
+                        .resizable(true)
+                        .min_size(200.)
+                        .max_size(400.)
+                        .child("Body")
+                        .onresize(move |size, _, _| sizes.borrow_mut().push(size)),
+                )
+            }
+        }
+        let sizes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let sizes = sizes.clone();
+            move |_, _| Harness { sizes }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = view.debug_bounds("drawer-panel").expect("drawer panel");
+        assert!(view.debug_bounds("drawer-resize").is_some());
+        view.simulate_keystrokes("ctrl-left");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let resized = view.debug_bounds("drawer-panel").expect("resized panel");
+        assert!((resized.size.width - px(256.)).abs() < px(1.));
+        assert_eq!(sizes.borrow().last().copied(), Some(256.));
+        view.simulate_keystrokes("ctrl-shift-left");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let grown = view.debug_bounds("drawer-panel").expect("grown panel");
+        assert!((grown.size.width - px(296.)).abs() < px(1.));
+        for _ in 0..8 {
+            view.simulate_keystrokes("ctrl-left");
+        }
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let clamped = view.debug_bounds("drawer-panel").expect("clamped panel");
+        assert!((clamped.size.width - px(400.)).abs() < px(1.));
+        // Growing a right drawer moves its inner edge left.
+        assert!(panel.left() > resized.left());
     }
 
     #[gpui::test]

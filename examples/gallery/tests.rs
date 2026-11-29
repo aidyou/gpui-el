@@ -337,6 +337,12 @@ fn gallery_dialog_and_drawer_overlays_open(cx: &mut gpui::TestAppContext) {
         .debug_bounds("drawer-panel")
         .expect("drawer panel");
     assert!((panel.left() - px(0.)).abs() < px(1.));
+    drawer_view.simulate_keystrokes("ctrl-right");
+    drawer_view.update(|window, cx| window.draw(cx).clear(cx));
+    let resized = drawer_view
+        .debug_bounds("drawer-panel")
+        .expect("resized drawer panel");
+    assert!(resized.size.width > panel.size.width);
     drawer_view.simulate_keystrokes("escape");
     drawer.update(cx, |drawer, _| assert!(!drawer.drawer.open));
 }
