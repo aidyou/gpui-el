@@ -2626,10 +2626,10 @@ const DRAWER: &[Row] = &[
         "在窗口根级创建受控贴边抽屉。",
     ),
     (
-        "direction, size, with_header",
-        "DrawerDirection / f32 / bool · Right / 30% / true",
-        "Choose left/right/top/bottom, cross-axis size, and header visibility.",
-        "选择左/右/上/下、横向尺寸与标题栏可见性。",
+        "direction, size, size_ratio, min_size, max_size, with_header",
+        "DrawerDirection / DrawerSize / f32 · Right / 30% / none / none / true",
+        "Choose left/right/top/bottom, a pixel or viewport-ratio size, optional min/max pixel bounds, and header visibility.",
+        "选择左/右/上/下、像素或视口比例尺寸、可选最小/最大像素边界与标题栏可见性。",
     ),
     (
         "title, header, child, footer",

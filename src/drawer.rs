@@ -2,9 +2,10 @@
 //!
 //! Follows `drawer.md`, `components/drawer/src`, and Theme Chalk
 //! `drawer.scss`: a controlled edge-anchored modal surface with four
-//! directions, percentage/pixel sizing, header/body/footer regions, backdrop
-//! and Escape closing, a direction-aware slide transition, and focus
-//! entry/trapping/restoration.
+//! directions, typed pixel/ratio sizing with min/max bounds, header/body/footer
+//! regions, backdrop and Escape closing, a direction-aware slide transition,
+//! and focus entry/trapping/restoration. Interactive resizing is not
+//! implemented; size is chosen by the host before opening.
 //!
 //! The open flag is controlled by the host. User-initiated closes are requests:
 //! `before_close` can veto them and `before_close_async` can confirm them
@@ -42,6 +43,30 @@ pub enum DrawerDirection {
     Bottom,
 }
 
+/// A drawer's cross-axis size: logical pixels or a share of the viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DrawerSize {
+    /// Logical pixels, clamped to the available viewport.
+    Px(f32),
+    /// A fraction of the viewport width (left/right) or height (top/bottom).
+    Ratio(f32),
+}
+
+impl DrawerSize {
+    fn resolve(self, extent: gpui::Pixels) -> gpui::Pixels {
+        match self {
+            DrawerSize::Px(value) => px(value.max(0.)).min(extent),
+            DrawerSize::Ratio(ratio) => extent * ratio.clamp(0., 1.),
+        }
+    }
+}
+
+impl From<f32> for DrawerSize {
+    fn from(value: f32) -> Self {
+        DrawerSize::Px(value)
+    }
+}
+
 /// An Element Plus drawer.
 #[derive(IntoElement)]
 #[must_use]
@@ -53,7 +78,9 @@ pub struct Drawer {
     content: AnyElement,
     footer: Option<AnyElement>,
     direction: DrawerDirection,
-    size: Option<f32>,
+    size: Option<DrawerSize>,
+    min_size: Option<f32>,
+    max_size: Option<f32>,
     with_header: bool,
     modal: bool,
     close_on_click_modal: bool,
@@ -87,6 +114,8 @@ impl Default for Drawer {
             footer: None,
             direction: DrawerDirection::Right,
             size: None,
+            min_size: None,
+            max_size: None,
             with_header: true,
             modal: true,
             close_on_click_modal: true,
@@ -145,9 +174,28 @@ impl Drawer {
         self
     }
 
-    /// Sets the width for left/right drawers or height for top/bottom drawers.
-    pub fn size(mut self, size: f32) -> Self {
-        self.size = Some(size.max(0.));
+    /// Sets the width for left/right drawers or height for top/bottom drawers,
+    /// in logical pixels or as a viewport ratio.
+    pub fn size(mut self, size: impl Into<DrawerSize>) -> Self {
+        self.size = Some(size.into());
+        self
+    }
+
+    /// Sets the drawer size as a fraction of the viewport, clamped to `0..=1`.
+    pub fn size_ratio(mut self, ratio: f32) -> Self {
+        self.size = Some(DrawerSize::Ratio(ratio));
+        self
+    }
+
+    /// Lower bound in logical pixels, applied after the size resolves.
+    pub fn min_size(mut self, min: f32) -> Self {
+        self.min_size = Some(min.max(0.));
+        self
+    }
+
+    /// Upper bound in logical pixels, applied after the size resolves.
+    pub fn max_size(mut self, max: f32) -> Self {
+        self.max_size = Some(max.max(0.));
         self
     }
 
@@ -391,6 +439,8 @@ impl RenderOnce for Drawer {
             footer,
             direction,
             size,
+            min_size,
+            max_size,
             with_header,
             modal,
             close_on_click_modal,
@@ -522,13 +572,22 @@ impl RenderOnce for Drawer {
         let locale = Locale::current(cx);
         let viewport = window.viewport_size();
         let horizontal = matches!(direction, DrawerDirection::Left | DrawerDirection::Right);
-        let size = size.map(px).unwrap_or_else(|| {
-            if horizontal {
-                viewport.width * 0.3
-            } else {
-                viewport.height * 0.3
-            }
-        });
+        let extent = if horizontal {
+            viewport.width
+        } else {
+            viewport.height
+        };
+        let mut size = size
+            .map(|size| size.resolve(extent))
+            .unwrap_or(extent * 0.3);
+        if let Some(min) = min_size {
+            size = size.max(px(min));
+        }
+        if let Some(max) = max_size {
+            size = size.min(px(max));
+        }
+        // Shrinking the window never leaves the panel wider than the viewport.
+        let size = size.clamp(px(0.), extent);
         // Element Plus slides the panel out by its full size while the mask
         // fades; the panel itself stays opaque.
         let (dx, dy) = match direction {
@@ -990,5 +1049,59 @@ mod tests {
         view.simulate_keystrokes("escape");
         wait(view);
         assert_eq!((requests.get(), approvals.get()), (3, 1));
+    }
+
+    #[gpui::test]
+    fn typed_sizes_resolve_min_max_and_window_bounds(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Harness {
+            size: DrawerSize,
+            min: Option<f32>,
+            max: Option<f32>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mut drawer = el_drawer()
+                    .id("sized")
+                    .open(true)
+                    .direction(DrawerDirection::Right)
+                    .title("Sized")
+                    .child("Body")
+                    .size(self.size);
+                if let Some(min) = self.min {
+                    drawer = drawer.min_size(min);
+                }
+                if let Some(max) = self.max {
+                    drawer = drawer.max_size(max);
+                }
+                div().size_full().child(drawer)
+            }
+        }
+        let width_for = |cx: &mut gpui::TestAppContext, size, min, max| {
+            let (_, view) = cx.add_window_view(|_, _| Harness { size, min, max });
+            view.simulate_resize(gpui::size(px(800.), px(600.)));
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.debug_bounds("drawer-panel")
+                .expect("drawer panel")
+                .size
+                .width
+        };
+        // 25% of 800 = 200, raised to the 300 px minimum.
+        assert_eq!(
+            width_for(cx, DrawerSize::Ratio(0.25), Some(300.), None),
+            px(300.)
+        );
+        // 500 px capped at 400.
+        assert_eq!(
+            width_for(cx, DrawerSize::Px(500.), None, Some(400.)),
+            px(400.)
+        );
+        // A pixel size wider than the window shrinks to the viewport.
+        assert_eq!(width_for(cx, DrawerSize::Px(2000.), None, None), px(800.));
+        // Ratios are clamped to the viewport share.
+        assert_eq!(width_for(cx, DrawerSize::Ratio(2.), None, None), px(800.));
     }
 }
