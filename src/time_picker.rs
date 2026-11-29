@@ -4,14 +4,14 @@
 //! `date-picker/time-picker.scss`/`time-spinner.scss`: an Input trigger, scrolling
 //! hour/minute/second columns, keyboard stepping, and confirm/cancel actions.
 //!
-//! Native differences: this implementation covers single-time picking only;
-//! range mode, disabled-time callbacks, custom popper configuration, and
-//! imperative exposes are not mapped.
+//! Native differences: disabled-time callbacks, custom popper configuration,
+//! and imperative exposes are not mapped. Range mode uses one input showing
+//! `start - end` and two linked spinner groups in the panel.
 
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Hsla, IntoElement, MouseButton, Pixels, RenderOnce,
+    AnyElement, App, Bounds, Div, ElementId, Hsla, IntoElement, MouseButton, Pixels, RenderOnce,
     SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
@@ -27,7 +27,7 @@ pub enum TimeFormat {
     HourMinuteSecond,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 struct Time {
     hour: u32,
     minute: u32,
@@ -77,7 +77,29 @@ impl Time {
     }
 }
 
+fn format_range_display(start: Option<&str>, end: Option<&str>) -> String {
+    match (start, end) {
+        (Some(start), Some(end)) => format!("{start} - {end}"),
+        (Some(value), None) | (None, Some(value)) => value.to_string(),
+        (None, None) => String::new(),
+    }
+}
+
+fn parse_range_input(value: &str, format: TimeFormat) -> Option<(Time, Time)> {
+    let value = value.trim();
+    for separator in [" - ", " – ", "~", "-"] {
+        if let Some((start, end)) = value.split_once(separator) {
+            let start = Time::parse(start.trim(), format)?;
+            let end = Time::parse(end.trim(), format)?;
+            return Some((start, end));
+        }
+    }
+    None
+}
+
 type ChangeHandler = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
+type RangeChangeHandler =
+    Rc<dyn Fn(Option<SharedString>, Option<SharedString>, &mut Window, &mut App)>;
 type VisibleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type TimePredicate = Rc<dyn Fn(u32) -> bool>;
@@ -85,6 +107,8 @@ type TimePredicate = Rc<dyn Fn(u32) -> bool>;
 #[derive(Clone)]
 struct TimePickerProps {
     value: Option<SharedString>,
+    range: bool,
+    range_value: (Option<SharedString>, Option<SharedString>),
     format: TimeFormat,
     disabled: bool,
     readonly: bool,
@@ -97,6 +121,7 @@ struct TimePickerProps {
 #[derive(Clone, Default)]
 struct TimePickerHandlers {
     onchange: Option<ChangeHandler>,
+    onrangechange: Option<RangeChangeHandler>,
     onvisiblechange: Option<VisibleHandler>,
     onclear: Option<FocusHandler>,
     onfocus: Option<FocusHandler>,
@@ -105,6 +130,9 @@ struct TimePickerHandlers {
 
 struct TimePickerState {
     draft: Option<String>,
+    range_draft: (Option<String>, Option<String>),
+    range_input: Option<String>,
+    active_side: usize,
     open: bool,
     unit: usize,
     bounds: Option<Bounds<Pixels>>,
@@ -112,7 +140,8 @@ struct TimePickerState {
     props: TimePickerProps,
     handlers: TimePickerHandlers,
     last_value: Option<SharedString>,
-    scrolls: [gpui::ScrollHandle; 3],
+    last_range_value: (Option<SharedString>, Option<SharedString>),
+    scrolls: [[gpui::ScrollHandle; 3]; 2],
     open_scrolled: bool,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
@@ -121,12 +150,17 @@ impl Default for TimePickerState {
     fn default() -> Self {
         Self {
             draft: None,
+            range_draft: (None, None),
+            range_input: None,
+            active_side: 0,
             open: false,
             unit: 0,
             bounds: None,
             popup_bounds: None,
             props: TimePickerProps {
                 value: None,
+                range: false,
+                range_value: (None, None),
                 format: TimeFormat::HourMinute,
                 disabled: false,
                 readonly: false,
@@ -137,10 +171,18 @@ impl Default for TimePickerState {
             },
             handlers: TimePickerHandlers::default(),
             last_value: None,
+            last_range_value: (None, None),
             scrolls: [
-                gpui::ScrollHandle::new(),
-                gpui::ScrollHandle::new(),
-                gpui::ScrollHandle::new(),
+                [
+                    gpui::ScrollHandle::new(),
+                    gpui::ScrollHandle::new(),
+                    gpui::ScrollHandle::new(),
+                ],
+                [
+                    gpui::ScrollHandle::new(),
+                    gpui::ScrollHandle::new(),
+                    gpui::ScrollHandle::new(),
+                ],
             ],
             open_scrolled: false,
             layer: Default::default(),
@@ -154,8 +196,20 @@ impl TimePickerState {
             return;
         }
         self.last_value = value;
-        if !self.open {
+        if !self.open && !self.props.range {
             self.draft = None;
+        }
+    }
+
+    fn sync_range_value(&mut self, start: Option<SharedString>, end: Option<SharedString>) {
+        let value = (start, end);
+        if self.last_range_value == value {
+            return;
+        }
+        self.last_range_value = value;
+        if !self.open {
+            self.range_draft = (None, None);
+            self.range_input = None;
         }
     }
 
@@ -165,14 +219,59 @@ impl TimePickerState {
         }
         self.open = open;
         if open {
-            self.draft = self.props.value.as_ref().map(|value| value.to_string());
+            self.active_side = 0;
             self.open_scrolled = false;
+            if self.props.range {
+                let zero = Time::default().format(self.props.format).to_string();
+                let start = self
+                    .props
+                    .range_value
+                    .0
+                    .as_ref()
+                    .map(SharedString::to_string)
+                    .unwrap_or_else(|| zero.clone());
+                let end = self
+                    .props
+                    .range_value
+                    .1
+                    .as_ref()
+                    .map(SharedString::to_string)
+                    .unwrap_or_else(|| start.clone());
+                self.range_draft = (Some(start), Some(end));
+                self.range_input = None;
+            } else {
+                self.draft = self.props.value.as_ref().map(SharedString::to_string);
+            }
         } else {
             self.draft = None;
+            self.range_input = None;
         }
         if let Some(handler) = self.handlers.onvisiblechange.clone() {
             handler(open, window, cx);
         }
+    }
+
+    fn display_value(&self) -> String {
+        if !self.props.range {
+            return self
+                .draft
+                .clone()
+                .or_else(|| self.props.value.as_ref().map(SharedString::to_string))
+                .unwrap_or_default();
+        }
+        if self.open {
+            if let Some(input) = &self.range_input {
+                return input.clone();
+            }
+            return format_range_display(
+                self.range_draft.0.as_deref(),
+                self.range_draft.1.as_deref(),
+            );
+        }
+        format_range_display(
+            self.props.range_value.0.as_deref(),
+            self.props.range_value.1.as_deref(),
+        )
     }
 
     fn current_time(&self) -> Time {
@@ -181,6 +280,25 @@ impl TimePickerState {
             .or(self.props.value.as_deref())
             .and_then(|value| Time::parse(value, self.props.format))
             .unwrap_or_default()
+    }
+
+    fn time_for_side(&self, side: usize) -> Time {
+        if !self.props.range {
+            return self.current_time();
+        }
+        let value = if side == 0 {
+            &self.range_draft.0
+        } else {
+            &self.range_draft.1
+        };
+        value
+            .as_deref()
+            .and_then(|value| Time::parse(value, self.props.format))
+            .unwrap_or_default()
+    }
+
+    fn range_valid(&self) -> bool {
+        self.time_for_side(0) <= self.time_for_side(1)
     }
 
     fn is_disabled(&self, unit: usize, value: u32) -> bool {
@@ -207,11 +325,19 @@ impl TimePickerState {
         if self.props.disabled || self.props.readonly || !self.props.editable {
             return;
         }
-        self.draft = Some(value.to_string());
+        if self.props.range {
+            self.range_input = Some(value.to_string());
+        } else {
+            self.draft = Some(value.to_string());
+        }
     }
 
     fn commit(&mut self, value: Option<SharedString>, window: &mut Window, cx: &mut App) {
         if self.props.disabled || self.props.readonly {
+            return;
+        }
+        if self.props.range {
+            self.commit_range(value, window, cx);
             return;
         }
         let normalized = value
@@ -224,25 +350,66 @@ impl TimePickerState {
             normalized.or(value)
         };
         self.draft = None;
+        self.props.value = new_value.clone();
+        self.last_value = new_value.clone();
         if let Some(handler) = self.handlers.onchange.clone() {
             handler(new_value, window, cx);
         }
     }
 
-    fn select_component(&mut self, unit: usize, value: u32, window: &mut Window, cx: &mut App) {
+    fn commit_range(&mut self, value: Option<SharedString>, window: &mut Window, cx: &mut App) {
+        let raw = value.or_else(|| self.range_input.clone().map(SharedString::from));
+        let Some(raw) = raw else {
+            return;
+        };
+        if raw.trim().is_empty() {
+            self.range_draft = (None, None);
+            self.range_input = None;
+            self.emit_range(None, None, window, cx);
+            return;
+        }
+        let Some((start, end)) = parse_range_input(&raw, self.props.format) else {
+            return;
+        };
+        let start = start.format(self.props.format);
+        let end = end.format(self.props.format);
+        self.range_draft = (Some(start.to_string()), Some(end.to_string()));
+        self.range_input = None;
+        self.emit_range(Some(start), Some(end), window, cx);
+    }
+
+    fn select_component(
+        &mut self,
+        side: usize,
+        unit: usize,
+        value: u32,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         if self.props.disabled || self.props.readonly || self.is_disabled(unit, value) {
             return;
         }
-        let mut time = self.current_time();
+        let mut time = self.time_for_side(side);
         match unit {
             0 => time.hour = value.min(23),
             1 => time.minute = value.min(59),
             _ => time.second = value.min(59),
         }
+        self.active_side = side;
         self.unit = unit;
-        self.draft = Some(time.format(self.props.format).to_string());
-        if let Some(handler) = self.handlers.onchange.clone() {
-            handler(self.draft.clone().map(SharedString::from), window, cx);
+        let formatted = time.format(self.props.format).to_string();
+        if self.props.range {
+            if side == 0 {
+                self.range_draft.0 = Some(formatted);
+            } else {
+                self.range_draft.1 = Some(formatted);
+            }
+            self.range_input = None;
+        } else {
+            self.draft = Some(formatted);
+            if let Some(handler) = self.handlers.onchange.clone() {
+                handler(self.draft.clone().map(SharedString::from), window, cx);
+            }
         }
     }
 
@@ -250,7 +417,8 @@ impl TimePickerState {
         if self.props.disabled || self.props.readonly {
             return;
         }
-        let current = self.current_time();
+        let side = self.active_side;
+        let current = self.time_for_side(side);
         let count = match self.unit {
             0 => 24,
             1 => 60,
@@ -272,25 +440,75 @@ impl TimePickerState {
             }
             time = candidate;
         }
-        self.draft = Some(time.format(self.props.format).to_string());
-        if let Some(handler) = self.handlers.onchange.clone() {
-            handler(self.draft.clone().map(SharedString::from), window, cx);
+        let formatted = time.format(self.props.format).to_string();
+        if self.props.range {
+            if side == 0 {
+                self.range_draft.0 = Some(formatted);
+            } else {
+                self.range_draft.1 = Some(formatted);
+            }
+            self.range_input = None;
+        } else {
+            self.draft = Some(formatted);
+            if let Some(handler) = self.handlers.onchange.clone() {
+                handler(self.draft.clone().map(SharedString::from), window, cx);
+            }
+        }
+    }
+
+    fn emit_range(
+        &mut self,
+        start: Option<SharedString>,
+        end: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.props.range_value = (start.clone(), end.clone());
+        self.last_range_value = (start.clone(), end.clone());
+        if let Some(handler) = self.handlers.onrangechange.clone() {
+            handler(start, end, window, cx);
         }
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut App) {
-        let value = self.draft.clone().map(SharedString::from);
-        self.commit(value, window, cx);
+        if self.props.range {
+            if let Some(raw) = self.range_input.clone() {
+                let Some((start, end)) = parse_range_input(&raw, self.props.format) else {
+                    return;
+                };
+                self.range_draft = (
+                    Some(start.format(self.props.format).to_string()),
+                    Some(end.format(self.props.format).to_string()),
+                );
+                self.range_input = None;
+            }
+            if !self.range_valid() {
+                return;
+            }
+            let start = self.time_for_side(0).format(self.props.format);
+            let end = self.time_for_side(1).format(self.props.format);
+            self.emit_range(Some(start), Some(end), window, cx);
+        } else {
+            let value = self.draft.clone().map(SharedString::from);
+            self.commit(value, window, cx);
+        }
         self.set_open(false, window, cx);
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut App) {
         self.draft = None;
+        self.range_input = None;
         self.set_open(false, window, cx);
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut App) {
-        self.commit(None, window, cx);
+        if self.props.range {
+            self.range_draft = (None, None);
+            self.range_input = None;
+            self.emit_range(None, None, window, cx);
+        } else {
+            self.commit(None, window, cx);
+        }
         if let Some(handler) = self.handlers.onclear.clone() {
             handler(window, cx);
         }
@@ -301,6 +519,11 @@ impl TimePickerState {
         if self.props.disabled || self.props.readonly {
             return false;
         }
+        let last_unit = if self.props.format == TimeFormat::HourMinuteSecond {
+            2
+        } else {
+            1
+        };
         match key {
             "up" => {
                 self.step(1, window, cx);
@@ -311,16 +534,21 @@ impl TimePickerState {
                 true
             }
             "left" => {
-                self.unit = self.unit.saturating_sub(1);
+                if self.props.range && self.unit == 0 && self.active_side == 1 {
+                    self.active_side = 0;
+                    self.unit = last_unit;
+                } else {
+                    self.unit = self.unit.saturating_sub(1);
+                }
                 true
             }
             "right" => {
-                self.unit =
-                    (self.unit + 1).min(if self.props.format == TimeFormat::HourMinuteSecond {
-                        2
-                    } else {
-                        1
-                    });
+                if self.props.range && self.unit == last_unit && self.active_side == 0 {
+                    self.active_side = 1;
+                    self.unit = 0;
+                } else {
+                    self.unit = (self.unit + 1).min(last_unit);
+                }
                 true
             }
             "enter" => {
@@ -336,7 +564,7 @@ impl TimePickerState {
     }
 }
 
-/// An Element Plus single-time picker.
+/// An Element Plus time picker.
 #[derive(IntoElement)]
 #[must_use]
 pub struct TimePicker {
@@ -344,6 +572,8 @@ pub struct TimePicker {
     #[cfg(test)]
     state: Option<gpui::Entity<TimePickerState>>,
     value: Option<SharedString>,
+    range: bool,
+    range_value: (Option<SharedString>, Option<SharedString>),
     format: TimeFormat,
     size: InputSize,
     disabled: bool,
@@ -358,6 +588,7 @@ pub struct TimePicker {
     active_color: Option<Hsla>,
     prefix_icon: Option<Icon>,
     onchange: Option<ChangeHandler>,
+    onrangechange: Option<RangeChangeHandler>,
     onvisiblechange: Option<VisibleHandler>,
     onclear: Option<FocusHandler>,
     onfocus: Option<FocusHandler>,
@@ -377,6 +608,8 @@ impl Default for TimePicker {
             #[cfg(test)]
             state: None,
             value: None,
+            range: false,
+            range_value: (None, None),
             format: TimeFormat::HourMinute,
             size: InputSize::Default,
             disabled: false,
@@ -391,6 +624,7 @@ impl Default for TimePicker {
             active_color: None,
             prefix_icon: None,
             onchange: None,
+            onrangechange: None,
             onvisiblechange: None,
             onclear: None,
             onfocus: None,
@@ -417,6 +651,19 @@ impl TimePicker {
 
     pub fn value(mut self, value: Option<SharedString>) -> Self {
         self.value = value;
+        self
+    }
+
+    /// Enables the start/end time range mode.
+    pub fn range(mut self, range: bool) -> Self {
+        self.range = range;
+        self
+    }
+
+    /// Sets a controlled start/end range and enables range mode.
+    pub fn value_range(mut self, start: Option<SharedString>, end: Option<SharedString>) -> Self {
+        self.range = true;
+        self.range_value = (start, end);
         self
     }
 
@@ -504,6 +751,15 @@ impl TimePicker {
     }
 
     #[track_caller]
+    pub fn onrangechange(
+        mut self,
+        handler: impl Fn(Option<SharedString>, Option<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.onrangechange = Some(Rc::new(handler));
+        self
+    }
+
+    #[track_caller]
     pub fn onvisiblechange(
         mut self,
         handler: impl Fn(bool, &mut Window, &mut App) + 'static,
@@ -558,6 +814,105 @@ fn measure(
     }
 }
 
+struct TimeColumns<'a> {
+    state: &'a gpui::Entity<TimePickerState>,
+    id: &'a ElementId,
+    side: usize,
+    time: Time,
+    format: TimeFormat,
+    unit: usize,
+    active_side: usize,
+    list_h: Pixels,
+    theme: &'a Theme,
+    active_color: Option<Hsla>,
+}
+
+fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
+    let values = [
+        ("hour", 24, columns.time.hour),
+        ("minute", 60, columns.time.minute),
+        ("second", 60, columns.time.second),
+    ];
+    let mut column_lists = div().flex();
+    for (index, (name, count, selected)) in values.into_iter().enumerate() {
+        if index == 2 && columns.format == TimeFormat::HourMinute {
+            continue;
+        }
+        let scroll = columns
+            .state
+            .read(cx)
+            .scrolls
+            .get(columns.side)
+            .and_then(|row| row.get(index))
+            .cloned()
+            .unwrap_or_default();
+        let disabled_values: Vec<bool> = (0..count)
+            .map(|value| columns.state.read(cx).is_disabled(index, value))
+            .collect();
+        let mut list = div()
+            .id(ElementId::NamedChild(
+                Arc::new(columns.id.clone()),
+                format!("{}-{name}-list", columns.side).into(),
+            ))
+            .flex_1()
+            .h(columns.list_h)
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .on_scroll(|_, _, cx| cx.stop_propagation());
+        for value in 0..count {
+            let active = value == selected;
+            let disabled = disabled_values
+                .get(value as usize)
+                .copied()
+                .unwrap_or(false);
+            let side = columns.side;
+            let cell = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(columns.id.clone()),
+                    format!("{side}-{name}-{value}").into(),
+                ))
+                .debug_selector(move || format!("time-picker-{side}-{name}-{value}"))
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.))
+                .text_color(if disabled {
+                    rgb(columns.theme.disabled_text()).into()
+                } else if active {
+                    columns.active_color.unwrap_or(columns.theme.colors().brand)
+                } else {
+                    rgb(columns.theme.regular_text()).into()
+                })
+                .when(active, |el| el.font_weight(gpui::FontWeight::MEDIUM))
+                .when(
+                    columns.side == columns.active_side && columns.unit == index,
+                    |el| el.bg(rgb(columns.theme.fill(crate::theme::Fill::Light))),
+                )
+                .when(disabled, |el| {
+                    el.cursor_not_allowed()
+                        .bg(rgb(columns.theme.fill(crate::theme::Fill::Light)))
+                })
+                .when(!disabled, |el| {
+                    el.cursor_pointer().on_mouse_down(MouseButton::Left, {
+                        let state = columns.state.clone();
+                        move |_, window, cx| {
+                            cx.stop_propagation();
+                            state.update(cx, |state, cx| {
+                                state.select_component(side, index, value, window, cx)
+                            });
+                            window.refresh();
+                        }
+                    })
+                })
+                .child(value.to_string());
+            list = list.child(cell);
+        }
+        column_lists = column_lists.child(list);
+    }
+    column_lists
+}
+
 impl RenderOnce for TimePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let TimePicker {
@@ -565,6 +920,8 @@ impl RenderOnce for TimePicker {
             #[cfg(test)]
                 state: provided_state,
             value,
+            range,
+            range_value,
             format,
             size,
             disabled,
@@ -579,6 +936,7 @@ impl RenderOnce for TimePicker {
             active_color,
             prefix_icon,
             onchange,
+            onrangechange,
             onvisiblechange,
             onclear,
             onfocus,
@@ -586,6 +944,8 @@ impl RenderOnce for TimePicker {
         } = self;
         let props = TimePickerProps {
             value: value.clone(),
+            range,
+            range_value: range_value.clone(),
             format,
             disabled,
             readonly,
@@ -596,6 +956,7 @@ impl RenderOnce for TimePicker {
         };
         let handlers = TimePickerHandlers {
             onchange,
+            onrangechange,
             onvisiblechange,
             onclear,
             onfocus,
@@ -611,22 +972,35 @@ impl RenderOnce for TimePicker {
             state.props = props.clone();
             state.handlers = handlers;
         });
-        state.update(cx, |state, _| state.sync_value(value.clone()));
+        state.update(cx, |state, _| {
+            if range {
+                state.sync_range_value(range_value.0.clone(), range_value.1.clone());
+            } else {
+                state.sync_value(value.clone());
+            }
+        });
         let open = state.read(cx).open && !disabled && !readonly;
         let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
-        let display = state
-            .read(cx)
-            .draft
-            .clone()
-            .or_else(|| value.as_ref().map(SharedString::to_string))
-            .unwrap_or_default();
+        let display = state.read(cx).display_value();
         let locale = Locale::current(cx);
         let theme = Theme::current(cx);
+        let placeholder = placeholder.unwrap_or_else(|| {
+            if range {
+                format!(
+                    "{} - {}",
+                    locale.time_picker_start_placeholder(),
+                    locale.time_picker_end_placeholder()
+                )
+                .into()
+            } else {
+                locale.time_picker_placeholder().into()
+            }
+        });
         let prefix = prefix_icon.unwrap_or_else(|| el_icon("clock"));
         let mut input = el_input()
             .id(ElementId::NamedChild(Arc::new(id.clone()), "input".into()))
             .value(display)
-            .placeholder(placeholder.unwrap_or_else(|| locale.time_picker_placeholder().into()))
+            .placeholder(placeholder)
             .size(size)
             .radius_small()
             .disabled(disabled)
@@ -733,25 +1107,28 @@ impl RenderOnce for TimePicker {
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
             let list_h = px(192.).min((viewport.height - px(64.)).max(px(96.)));
-            let time = state.read(cx).current_time();
+            let range = state.read(cx).props.range;
             let unit = state.read(cx).unit;
-            let columns = [
-                ("hour", 24, time.hour),
-                ("minute", 60, time.minute),
-                ("second", 60, time.second),
-            ];
-            // Center the selected value once per open, so the columns do not
-            // start at 0 with the current time scrolled out of sight.
+            let active_side = state.read(cx).active_side;
+            // Center the selected values once per open, so the columns do not
+            // start at 0 with the current times scrolled out of sight.
             if !state.read(cx).open_scrolled {
                 let height = f32::from(list_h);
+                let sides = if range { 2 } else { 1 };
                 state.update(cx, |state, _| {
                     state.open_scrolled = true;
-                    for (index, (_, count, selected)) in columns.iter().copied().enumerate() {
-                        let max = (count as f32 * 32. - height).max(0.);
-                        let centered = selected as f32 * 32. - (height - 32.) / 2.;
-                        let y = centered.clamp(0., max);
-                        if let Some(scroll) = state.scrolls.get(index) {
-                            scroll.set_offset(point(px(0.), px(-y)));
+                    for side in 0..sides {
+                        let time = state.time_for_side(side);
+                        let columns = [(24, time.hour), (60, time.minute), (60, time.second)];
+                        for (index, (count, selected)) in columns.iter().copied().enumerate() {
+                            let max = (count as f32 * 32. - height).max(0.);
+                            let centered = selected as f32 * 32. - (height - 32.) / 2.;
+                            let y = centered.clamp(0., max);
+                            if let Some(scroll) =
+                                state.scrolls.get(side).and_then(|row| row.get(index))
+                            {
+                                scroll.set_offset(point(px(0.), px(-y)));
+                            }
                         }
                     }
                 });
@@ -759,7 +1136,7 @@ impl RenderOnce for TimePicker {
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "time-picker-panel".into())
-                .w(px(180.))
+                .w(if range { px(354.) } else { px(180.) })
                 .flex_col()
                 .rounded(px(2.))
                 .border_1()
@@ -767,73 +1144,74 @@ impl RenderOnce for TimePicker {
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .occlude();
-            let mut column_lists = div().flex();
-            for (index, (name, count, selected)) in columns.into_iter().enumerate() {
-                if index == 2 && format == TimeFormat::HourMinute {
-                    continue;
+            if range {
+                let mut content = div().flex().gap(px(8.)).p(px(10.));
+                for side in 0..2 {
+                    let time = state.read(cx).time_for_side(side);
+                    let header = if side == 0 {
+                        locale.time_picker_start_time()
+                    } else {
+                        locale.time_picker_end_time()
+                    };
+                    let columns = render_time_columns(
+                        TimeColumns {
+                            state: &state,
+                            id: &id,
+                            side,
+                            time,
+                            format,
+                            unit,
+                            active_side,
+                            list_h,
+                            theme: &theme,
+                            active_color,
+                        },
+                        cx,
+                    );
+                    content = content.child(
+                        div()
+                            .w(px(161.))
+                            .flex_col()
+                            .items_center()
+                            .child(
+                                div()
+                                    .mb(px(5.))
+                                    .text_size(px(14.))
+                                    .text_color(rgb(theme.regular_text()))
+                                    .child(header),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .rounded(px(2.))
+                                    .border_1()
+                                    .border_color(rgb(theme.border(false)))
+                                    .overflow_hidden()
+                                    .child(columns),
+                            ),
+                    );
                 }
-                let scroll = state
-                    .read(cx)
-                    .scrolls
-                    .get(index)
-                    .cloned()
-                    .unwrap_or_default();
-                let mut list = div()
-                    .id(ElementId::NamedChild(
-                        Arc::new(id.clone()),
-                        format!("{name}-list").into(),
-                    ))
-                    .flex_1()
-                    .h(list_h)
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .on_scroll(|_, _, cx| cx.stop_propagation());
-                for value in 0..count {
-                    let active = value == selected;
-                    let disabled = state.read(cx).is_disabled(index, value);
-                    let cell = div()
-                        .id(ElementId::NamedChild(
-                            Arc::new(id.clone()),
-                            format!("{name}-{value}").into(),
-                        ))
-                        .h(px(32.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(12.))
-                        .text_color(if disabled {
-                            rgb(theme.disabled_text()).into()
-                        } else if active {
-                            active_color.unwrap_or(theme.colors().brand)
-                        } else {
-                            rgb(theme.regular_text()).into()
-                        })
-                        .when(active, |el| el.font_weight(gpui::FontWeight::MEDIUM))
-                        .when(unit == index, |el| {
-                            el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
-                        })
-                        .when(disabled, |el| {
-                            el.cursor_not_allowed()
-                                .bg(rgb(theme.fill(crate::theme::Fill::Light)))
-                        })
-                        .when(!disabled, |el| {
-                            el.cursor_pointer().on_mouse_down(MouseButton::Left, {
-                                let state = state.clone();
-                                move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    state.update(cx, |state, cx| {
-                                        state.select_component(index, value, window, cx)
-                                    });
-                                    window.refresh();
-                                }
-                            })
-                        })
-                        .child(value.to_string());
-                    list = list.child(cell);
-                }
-                column_lists = column_lists.child(list);
+                panel = panel.child(content);
+            } else {
+                let time = state.read(cx).current_time();
+                panel = panel.child(render_time_columns(
+                    TimeColumns {
+                        state: &state,
+                        id: &id,
+                        side: 0,
+                        time,
+                        format,
+                        unit,
+                        active_side,
+                        list_h,
+                        theme: &theme,
+                        active_color,
+                    },
+                    cx,
+                ));
             }
-            panel = panel.child(column_lists);
+            let confirm_disabled = range && !state.read(cx).range_valid();
             let mut actions = div()
                 .flex()
                 .items_center()
@@ -843,35 +1221,40 @@ impl RenderOnce for TimePicker {
                 .border_t_1()
                 .border_color(rgb(theme.border_lighter()));
             actions = actions.child(
-                el_button()
-                    .id(ElementId::NamedChild(Arc::new(id.clone()), "cancel".into()))
-                    .small()
-                    .text()
-                    .label(locale.time_picker_cancel())
-                    .onclick({
-                        let state = state.clone();
-                        move |_, window, cx| {
-                            state.update(cx, |state, cx| state.cancel(window, cx));
-                            window.refresh();
-                        }
-                    }),
+                div().debug_selector(|| "time-picker-cancel".into()).child(
+                    el_button()
+                        .id(ElementId::NamedChild(Arc::new(id.clone()), "cancel".into()))
+                        .small()
+                        .text()
+                        .label(locale.time_picker_cancel())
+                        .onclick({
+                            let state = state.clone();
+                            move |_, window, cx| {
+                                state.update(cx, |state, cx| state.cancel(window, cx));
+                                window.refresh();
+                            }
+                        }),
+                ),
             );
             actions = actions.child(
-                el_button()
-                    .id(ElementId::NamedChild(
-                        Arc::new(id.clone()),
-                        "confirm".into(),
-                    ))
-                    .small()
-                    .primary()
-                    .label(locale.time_picker_confirm())
-                    .onclick({
-                        let state = state.clone();
-                        move |_, window, cx| {
-                            state.update(cx, |state, cx| state.confirm(window, cx));
-                            window.refresh();
-                        }
-                    }),
+                div().debug_selector(|| "time-picker-confirm".into()).child(
+                    el_button()
+                        .id(ElementId::NamedChild(
+                            Arc::new(id.clone()),
+                            "confirm".into(),
+                        ))
+                        .small()
+                        .primary()
+                        .disabled(confirm_disabled)
+                        .label(locale.time_picker_confirm())
+                        .onclick({
+                            let state = state.clone();
+                            move |_, window, cx| {
+                                state.update(cx, |state, cx| state.confirm(window, cx));
+                                window.refresh();
+                            }
+                        }),
+                ),
             );
             panel = panel
                 .child(actions)
@@ -929,6 +1312,104 @@ mod tests {
         assert_eq!(time.step(0, 1).hour, 0);
         assert_eq!(time.step(1, -1).minute, 59);
         assert_eq!(time.step(2, 1).second, 0);
+    }
+
+    #[test]
+    fn parses_range_input_and_formats_display() {
+        assert_eq!(
+            parse_range_input("09:00 - 10:30", TimeFormat::HourMinute),
+            Some((
+                Time {
+                    hour: 9,
+                    minute: 0,
+                    second: 0,
+                },
+                Time {
+                    hour: 10,
+                    minute: 30,
+                    second: 0,
+                },
+            ))
+        );
+        assert!(parse_range_input("11:00 - 09:00", TimeFormat::HourMinute).is_some());
+        assert!(parse_range_input("09:00", TimeFormat::HourMinute).is_none());
+        assert_eq!(
+            format_range_display(Some("09:00"), Some("10:30")),
+            "09:00 - 10:30"
+        );
+    }
+
+    #[test]
+    fn range_builders_enable_range_mode() {
+        let picker = el_time_picker().value_range(Some("09:00".into()), Some("10:00".into()));
+        assert!(picker.range);
+        assert_eq!(
+            picker.range_value,
+            (Some("09:00".into()), Some("10:00".into()))
+        );
+        assert!(el_time_picker().range(true).range);
+    }
+
+    #[gpui::test]
+    fn range_panel_selects_both_sides_and_rejects_inverted_confirm(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TimePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| TimePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.range = true;
+                    state.props.range_value = (Some("09:00".into()), Some("10:00".into()));
+                    state.handlers.onrangechange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |start, end, _, _| changes.borrow_mut().push((start, end))
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            state.update(cx, |state, cx| {
+                state.select_component(0, 0, 8, window, cx);
+                state.select_component(1, 0, 9, window, cx);
+            });
+            assert_eq!(state.read(cx).display_value(), "08:00 - 09:00".to_string());
+            state.update(cx, |state, cx| state.confirm(window, cx));
+            assert!(!state.read(cx).open);
+        });
+        assert_eq!(
+            *changes.borrow(),
+            [(
+                Some(SharedString::from("08:00")),
+                Some(SharedString::from("09:00"))
+            )]
+        );
+
+        let (harness, view) = cx.add_window_view(|_, cx| {
+            let state = cx.new(|_| TimePickerState::default());
+            state.update(cx, |state, _| {
+                state.props.range = true;
+                state.props.range_value = (Some("11:00".into()), Some("10:00".into()));
+            });
+            Harness { state }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            assert!(!state.read(cx).range_valid());
+            state.update(cx, |state, cx| state.confirm(window, cx));
+            assert!(state.read(cx).open);
+        });
     }
 
     #[gpui::test]
@@ -1014,7 +1495,7 @@ mod tests {
             let state = harness.read(cx).state.clone();
             state.update(cx, |state, cx| state.step(1, window, cx));
             assert_eq!(state.read(cx).draft.as_deref(), Some("11:30"));
-            state.update(cx, |state, cx| state.select_component(0, 10, window, cx));
+            state.update(cx, |state, cx| state.select_component(0, 0, 10, window, cx));
             assert_eq!(state.read(cx).draft.as_deref(), Some("11:30"));
         });
     }
@@ -1046,8 +1527,8 @@ mod tests {
         view.update(|window, cx| {
             let state = harness.read(cx).state.clone();
             state.update(cx, |state, cx| state.set_open(true, window, cx));
-            state.update(cx, |state, cx| state.select_component(0, 9, window, cx));
-            state.update(cx, |state, cx| state.select_component(1, 30, window, cx));
+            state.update(cx, |state, cx| state.select_component(0, 0, 9, window, cx));
+            state.update(cx, |state, cx| state.select_component(0, 1, 30, window, cx));
             assert!(state.read(cx).open);
             state.update(cx, |state, cx| state.confirm(window, cx));
             assert!(!state.read(cx).open);

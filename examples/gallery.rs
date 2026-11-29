@@ -37,6 +37,7 @@ use copy::{Copy, strings};
 #[derive(Default)]
 struct Gallery {
     dark: bool,
+    high_contrast: bool,
     reduced_motion: bool,
     /// Press origin of a title-bar drag, used to tell a drag from a double
     /// click before the compositor takes over the pointer.
@@ -82,6 +83,7 @@ impl Gallery {
         } else {
             Theme::light()
         };
+        theme.high_contrast = self.high_contrast;
         theme.reduced_motion = self.reduced_motion;
         theme.set(cx);
     }

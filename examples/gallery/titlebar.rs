@@ -112,6 +112,23 @@ impl Gallery {
             )
             .child(
                 icon_button(
+                    "contrast",
+                    if self.high_contrast { "Hide" } else { "View" },
+                    if self.high_contrast {
+                        s.normal_contrast.as_str()
+                    } else {
+                        s.high_contrast.as_str()
+                    },
+                    true,
+                )
+                .onclick(cx.listener(|this, _, _, cx| {
+                    this.high_contrast = !this.high_contrast;
+                    this.apply_theme(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                icon_button(
                     "theme",
                     if self.dark { "Sunny" } else { "Moon" },
                     if self.dark {

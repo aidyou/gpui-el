@@ -4,9 +4,9 @@
 //! Chalk `tree-select.scss`: a Select-like trigger over an expandable tree,
 //! single/multiple values, disabled nodes, filtering, and clearable display.
 //!
-//! Native differences: this implementation covers static trees and node-key
-//! values; lazy loading, cache-data, custom node rendering, virtual scrolling,
-//! and imperative tree/select exposes are not mapped.
+//! Native differences: this implementation covers static and lazily loaded
+//! trees plus node-key values; cache-data, custom node rendering, virtual
+//! scrolling, and imperative tree/select exposes are not mapped.
 
 use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 

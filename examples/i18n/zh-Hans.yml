@@ -98,6 +98,8 @@ window_close: 关闭窗口
 language: English
 dark: 切换深色主题
 light: 切换浅色主题
+high_contrast: 切换高对比主题
+normal_contrast: 切换普通对比主题
 reduce_motion: 减少动效
 restore_motion: 恢复动效
 copy: 复制代码
@@ -441,6 +443,7 @@ color_picker_clear: 隐藏清空操作
 time_picker_intro: 通过滚动小时/分钟列、可选秒、键盘步进与确定/取消选择单个时间。
 time_picker_page: TimePicker 时间选择器
 time_picker_basic: 基本用法
+time_picker_range: 范围选择
 time_picker_seconds: 包含秒
 time_picker_sizes: 尺寸
 time_picker_states: 只读与禁用

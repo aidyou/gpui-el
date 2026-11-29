@@ -5,6 +5,7 @@ use crate::{Gallery, copy::Copy, demo::row};
 
 pub(crate) struct State {
     basic: Option<SharedString>,
+    range: (Option<SharedString>, Option<SharedString>),
     seconds: Option<SharedString>,
     sized: Option<SharedString>,
     readonly: Option<SharedString>,
@@ -15,6 +16,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             basic: Some("09:30".into()),
+            range: (Some("09:00".into()), Some("10:30".into())),
             seconds: Some("18:45:12".into()),
             sized: Some("12:00".into()),
             readonly: Some("08:15".into()),
@@ -26,6 +28,11 @@ impl Default for State {
 #[cfg(test)]
 pub(crate) fn basic_value(state: &State) -> Option<&SharedString> {
     state.basic.as_ref()
+}
+
+#[cfg(test)]
+pub(crate) fn range_value(state: &State) -> (&Option<SharedString>, &Option<SharedString>) {
+    (&state.range.0, &state.range.1)
 }
 
 impl Gallery {
@@ -69,6 +76,28 @@ impl Gallery {
                 )
                 .format(TimeFormat::HourMinuteSecond),
             ),
+        );
+        let range = row().child(
+            div()
+                .w(px(260.))
+                .debug_selector(|| "time-picker-range".into())
+                .child(
+                    el_time_picker()
+                        .id("time-picker-range")
+                        .value_range(
+                            self.time_picker.range.0.clone(),
+                            self.time_picker.range.1.clone(),
+                        )
+                        .onrangechange({
+                            let view = view.clone();
+                            move |start, end, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.time_picker.range = (start, end);
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                ),
         );
         let sizes = row().children([
             div().w(px(240.)).child(
@@ -134,6 +163,13 @@ impl Gallery {
                 &s.time_picker_basic,
                 || "el_time_picker().value(Some(\"09:30\".into()));".into(),
                 basic.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "time-picker-range",
+                &s.time_picker_range,
+                || "el_time_picker().value_range(Some(\"09:00\".into()), Some(\"10:30\".into()));".into(),
+                range.into_any_element(),
             ))
             .child(self.section(
                 cx,

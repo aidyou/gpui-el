@@ -4,9 +4,9 @@
 //! `cascader.scss`: hierarchical options, path values, column expansion,
 //! single/multiple leaf selection, filtering, and clearable display.
 //!
-//! Native differences: this implementation covers static options and leaf or
-//! strict parent selection; lazy loading, collapse-tag tooltips, custom
-//! rendering, virtual scrolling, and imperative exposes are not mapped.
+//! Native differences: this implementation covers static and lazily loaded
+//! options plus leaf or strict parent selection; collapse-tag tooltips,
+//! custom rendering, virtual scrolling, and imperative exposes are not mapped.
 
 use std::{rc::Rc, sync::Arc};
 

@@ -127,6 +127,10 @@ struct TimePickerMessages {
     confirm: String,
     cancel: String,
     placeholder: String,
+    start_placeholder: String,
+    end_placeholder: String,
+    start_time: String,
+    end_time: String,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +248,10 @@ impl Messages {
                 confirm: "Confirm".into(),
                 cancel: "Cancel".into(),
                 placeholder: "Select time".into(),
+                start_placeholder: "Start time".into(),
+                end_placeholder: "End time".into(),
+                start_time: "Start time".into(),
+                end_time: "End time".into(),
             },
             date_picker: DatePickerMessages {
                 placeholder: "Select date".into(),
@@ -401,6 +409,18 @@ impl Locale {
     pub(crate) fn time_picker_placeholder(self) -> &'static str {
         &self.messages().time_picker.placeholder
     }
+    pub(crate) fn time_picker_start_placeholder(self) -> &'static str {
+        &self.messages().time_picker.start_placeholder
+    }
+    pub(crate) fn time_picker_end_placeholder(self) -> &'static str {
+        &self.messages().time_picker.end_placeholder
+    }
+    pub(crate) fn time_picker_start_time(self) -> &'static str {
+        &self.messages().time_picker.start_time
+    }
+    pub(crate) fn time_picker_end_time(self) -> &'static str {
+        &self.messages().time_picker.end_time
+    }
     pub(crate) fn date_picker_placeholder(self) -> &'static str {
         &self.messages().date_picker.placeholder
     }
@@ -535,6 +555,16 @@ mod tests {
             Locale::SimplifiedChinese.time_picker_placeholder(),
             "选择时间"
         );
+        assert_eq!(
+            Locale::default().time_picker_start_placeholder(),
+            "Start time"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.time_picker_end_placeholder(),
+            "结束时间"
+        );
+        assert_eq!(Locale::default().time_picker_start_time(), "Start time");
+        assert_eq!(Locale::SimplifiedChinese.time_picker_end_time(), "结束时间");
         assert_eq!(Locale::default().date_picker_placeholder(), "Select date");
         assert_eq!(
             Locale::SimplifiedChinese.date_picker_placeholder(),

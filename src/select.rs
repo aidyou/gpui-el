@@ -12,9 +12,8 @@
 //! chips. `Backspace` removes the last enabled selection and `onremove`
 //! reports every removal. Remote search is caller-driven
 //! through `filter_method`; `debounce` delays those calls and cancels stale
-//! ones, and `option_render` supplies custom option content. Removable Tag
-//! chips, collapse-tag tooltips, and imperative focus/blur exposes are not
-//! mapped.
+//! ones, and `option_render` supplies custom option content. Collapse-tag
+//! tooltips and imperative focus/blur exposes are not mapped.
 
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 

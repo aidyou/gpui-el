@@ -98,6 +98,8 @@ window_close: Close window
 language: 简体中文
 dark: Switch to dark theme
 light: Switch to light theme
+high_contrast: Switch to high contrast
+normal_contrast: Switch to normal contrast
 reduce_motion: Reduce motion
 restore_motion: Restore motion
 copy: Copy code
@@ -441,6 +443,7 @@ color_picker_clear: Hide the clear action
 time_picker_intro: Pick a single time with scrolling hour/minute columns, optional seconds, keyboard stepping, and confirm/cancel.
 time_picker_page: TimePicker
 time_picker_basic: Basic usage
+time_picker_range: Range selection
 time_picker_seconds: Include seconds
 time_picker_sizes: Sizes
 time_picker_states: Read-only and disabled

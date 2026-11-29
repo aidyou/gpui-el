@@ -150,6 +150,50 @@ fn gallery_time_picker_panel_is_visible_and_selects_hours(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn gallery_time_picker_range_selects_both_sides(cx: &mut gpui::TestAppContext) {
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::TimePicker,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let target = view
+        .debug_bounds("time-picker-range")
+        .expect("gallery time range bounds");
+    view.simulate_click(target.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let panel = view
+        .debug_bounds("time-picker-panel")
+        .expect("gallery time range panel");
+    assert!(panel.size.width > px(300.), "range panel={panel:?}");
+    let start = view
+        .debug_bounds("time-picker-0-hour-8")
+        .expect("start hour cell");
+    view.simulate_click(start.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let end = view
+        .debug_bounds("time-picker-1-hour-9")
+        .expect("end hour cell");
+    view.simulate_click(end.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let confirm = view
+        .debug_bounds("time-picker-confirm")
+        .expect("range confirm");
+    view.simulate_click(confirm.center(), gpui::Modifiers::default());
+    gallery.update(cx, |gallery, _| {
+        let (start, end) = pages::time_picker::range_value(&gallery.time_picker);
+        assert_eq!(start.as_ref().map(|value| value.as_ref()), Some("08:00"));
+        assert_eq!(end.as_ref().map(|value| value.as_ref()), Some("09:30"));
+    });
+}
+
+#[gpui::test]
 fn gallery_cascader_and_tree_select_panels_are_anchored(cx: &mut gpui::TestAppContext) {
     for (page, target_selector, panel_selector) in [
         (Page::Cascader, "cascader-basic", "cascader-panel"),
@@ -683,93 +727,96 @@ fn gallery_date_picker_switches_views_and_range_selects(cx: &mut gpui::TestAppCo
 fn all_pages_draw_at_wide_and_narrow_sizes_in_both_languages_and_themes(
     cx: &mut gpui::TestAppContext,
 ) {
-    for locale in [Locale::English, Locale::SimplifiedChinese] {
-        for (dark, width) in [(false, 1040.), (true, 400.)] {
-            for page in Page::ALL {
-                let window = cx.add_window(move |_, cx| {
-                    locale.set(cx);
-                    cx.set_reduce_motion(true);
-                    let gallery = Gallery {
-                        page,
-                        dark,
-                        expanded: HashSet::from([
-                            "solid",
-                            "plain",
-                            "dashed",
-                            "text-samples",
-                            "sizes",
-                            "icons",
-                            "activation",
-                            "button-group",
-                            "button-custom",
-                            "icon-catalog",
-                            "icon-explicit",
-                            "init-example",
-                            "container",
-                            "grid-basic",
-                            "grid-gutter",
-                            "grid-mixed",
-                            "grid-offset",
-                            "grid-alignment",
-                            "grid-responsive",
-                            "space-presets",
-                            "space-wrap",
-                            "table-basic",
-                            "table-stripe",
-                            "table-fixed",
-                            "table-status",
-                            "table-empty",
-                            "link-basic",
-                            "link-disabled",
-                            "link-underline",
-                            "link-with-icon",
-                            "text-basic",
-                            "text-sizes",
-                            "text-truncated",
-                            "text-clamp",
-                            "text-decorations",
-                            "text-mixed",
-                            "scrollbar-basic",
-                            "scrollbar-horizontal",
-                            "scrollbar-max-height",
-                            "scrollbar-manual",
-                            "scrollbar-infinite",
-                            "splitter-basic",
-                            "splitter-vertical",
-                            "splitter-collapsible",
-                            "splitter-disabled",
-                            "splitter-size",
-                            "splitter-lazy",
-                            "tag-basic",
-                            "tag-removable",
-                            "tag-editable",
-                            "tag-sizes",
-                            "tag-theme",
-                            "tag-rounded",
-                            "tag-checkable",
-                            "menu-vertical",
-                            "menu-nested",
-                            "menu-horizontal",
-                            "mask",
-                        ]),
-                        loading: pages::loading::State { masked: true },
-                        menu: pages::menu::State::with_collapse(dark),
-                        ..Gallery::default()
-                    };
-                    gallery.apply_theme(cx);
-                    gallery
-                });
-                cx.simulate_window_resize(window.into(), size(px(width), px(660.)));
-                let window_handle: gpui::AnyWindowHandle = window.into();
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        assert_eq!(window.viewport_size().width, px(width));
-                        for _ in 0..2 {
-                            window.draw(cx).clear(cx);
-                        }
-                        window.remove_window();
-                    })
-                    .unwrap();
+    for high_contrast in [false, true] {
+        for locale in [Locale::English, Locale::SimplifiedChinese] {
+            for (dark, width) in [(false, 1040.), (true, 400.)] {
+                for page in Page::ALL {
+                    let window = cx.add_window(move |_, cx| {
+                        locale.set(cx);
+                        cx.set_reduce_motion(true);
+                        let gallery = Gallery {
+                            page,
+                            dark,
+                            high_contrast,
+                            expanded: HashSet::from([
+                                "solid",
+                                "plain",
+                                "dashed",
+                                "text-samples",
+                                "sizes",
+                                "icons",
+                                "activation",
+                                "button-group",
+                                "button-custom",
+                                "icon-catalog",
+                                "icon-explicit",
+                                "init-example",
+                                "container",
+                                "grid-basic",
+                                "grid-gutter",
+                                "grid-mixed",
+                                "grid-offset",
+                                "grid-alignment",
+                                "grid-responsive",
+                                "space-presets",
+                                "space-wrap",
+                                "table-basic",
+                                "table-stripe",
+                                "table-fixed",
+                                "table-status",
+                                "table-empty",
+                                "link-basic",
+                                "link-disabled",
+                                "link-underline",
+                                "link-with-icon",
+                                "text-basic",
+                                "text-sizes",
+                                "text-truncated",
+                                "text-clamp",
+                                "text-decorations",
+                                "text-mixed",
+                                "scrollbar-basic",
+                                "scrollbar-horizontal",
+                                "scrollbar-max-height",
+                                "scrollbar-manual",
+                                "scrollbar-infinite",
+                                "splitter-basic",
+                                "splitter-vertical",
+                                "splitter-collapsible",
+                                "splitter-disabled",
+                                "splitter-size",
+                                "splitter-lazy",
+                                "tag-basic",
+                                "tag-removable",
+                                "tag-editable",
+                                "tag-sizes",
+                                "tag-theme",
+                                "tag-rounded",
+                                "tag-checkable",
+                                "menu-vertical",
+                                "menu-nested",
+                                "menu-horizontal",
+                                "mask",
+                            ]),
+                            loading: pages::loading::State { masked: true },
+                            menu: pages::menu::State::with_collapse(dark),
+                            ..Gallery::default()
+                        };
+                        gallery.apply_theme(cx);
+                        gallery
+                    });
+                    cx.simulate_window_resize(window.into(), size(px(width), px(660.)));
+                    let window_handle: gpui::AnyWindowHandle = window.into();
+                    window_handle
+                        .update(cx, |_, window, cx| {
+                            assert_eq!(window.viewport_size().width, px(width));
+                            for _ in 0..2 {
+                                window.draw(cx).clear(cx);
+                            }
+                            window.remove_window();
+                        })
+                        .unwrap();
+                }
             }
         }
     }

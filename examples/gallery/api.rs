@@ -1547,8 +1547,8 @@ const TIME_PICKER: &[Row] = &[
     (
         "el_time_picker(), TimePicker::new, id",
         "ElementId · call site",
-        "Create a single-time picker with a stable sibling-unique ID.",
-        "创建单选时间选择器；同一调用位置生成多个时提供稳定且同级唯一的 ID。",
+        "Create a time picker with a stable sibling-unique ID; enable range mode with range(true) or value_range.",
+        "创建时间选择器；同一调用位置生成多个时提供稳定且同级唯一的 ID，可用 range(true) 或 value_range 启用范围模式。",
     ),
     (
         "value",
@@ -1561,6 +1561,12 @@ const TIME_PICKER: &[Row] = &[
         "TimeFormat · HourMinute",
         "Choose HH:mm or HH:mm:ss input, display, and output.",
         "选择 HH:mm 或 HH:mm:ss 输入、显示与输出。",
+    ),
+    (
+        "range, value_range",
+        "bool / (Option<SharedString>, Option<SharedString>) · false",
+        "Enable a start/end range. The input shows `start - end`; the panel has two linked spinners and rejects inverted confirmation.",
+        "启用开始/结束范围。输入显示 `开始 - 结束`，面板含两组联动时间列，并拒绝倒置范围确认。",
     ),
     (
         "size, large, small",
@@ -1611,6 +1617,12 @@ const TIME_PICKER_EVENTS: &[Row] = &[
         "Option<SharedString>, &mut Window, &mut App",
         "A column, keyboard step, blur, clear, or confirm changes the time.",
         "列选择、键盘步进、失焦、清空或确认改变时间。",
+    ),
+    (
+        "onrangechange",
+        "Option<SharedString>, Option<SharedString>, &mut Window, &mut App",
+        "A confirmed, edited, or cleared time range changes.",
+        "确认、编辑或清空时间范围时触发。",
     ),
     (
         "onvisiblechange",

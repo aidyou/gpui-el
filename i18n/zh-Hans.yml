@@ -47,6 +47,10 @@ time_picker:
   confirm: 确定
   cancel: 取消
   placeholder: 选择时间
+  start_placeholder: 开始时间
+  end_placeholder: 结束时间
+  start_time: 开始时间
+  end_time: 结束时间
 date_picker:
   placeholder: 选择日期
   start_placeholder: 开始日期
