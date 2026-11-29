@@ -38,6 +38,7 @@ type SelectHandler = Rc<dyn Fn(AutoCompleteOption, &mut Window, &mut App)>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type VisibleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type FetchMethod = Arc<dyn Fn(&str, &mut Window, &mut App)>;
+type OptionRender = Rc<dyn Fn(&AutoCompleteOption) -> AnyElement>;
 
 #[derive(Clone)]
 struct AutoCompleteProps {
@@ -317,6 +318,7 @@ pub struct AutoComplete {
     footer: Option<AnyElement>,
     loading_text: Option<SharedString>,
     fetch_method: Option<FetchMethod>,
+    option_render: Option<OptionRender>,
     oninput: Option<InputHandler>,
     onchange: Option<InputHandler>,
     onselect: Option<SelectHandler>,
@@ -356,6 +358,7 @@ impl Default for AutoComplete {
             footer: None,
             loading_text: None,
             fetch_method: None,
+            option_render: None,
             oninput: None,
             onchange: None,
             onselect: None,
@@ -481,6 +484,15 @@ impl AutoComplete {
         self
     }
 
+    /// Replaces each suggestion's label with custom content.
+    pub fn option_render(
+        mut self,
+        render: impl Fn(&AutoCompleteOption) -> AnyElement + 'static,
+    ) -> Self {
+        self.option_render = Some(Rc::new(render));
+        self
+    }
+
     #[track_caller]
     pub fn oninput(
         mut self,
@@ -558,6 +570,7 @@ impl RenderOnce for AutoComplete {
             footer,
             loading_text,
             fetch_method,
+            option_render,
             oninput,
             onchange,
             onselect,
@@ -856,7 +869,10 @@ impl RenderOnce for AutoComplete {
                         .text_color(rgb(theme.regular_text()))
                         .aria_selected(active)
                         .aria_label(option.label.clone())
-                        .child(option.label.clone())
+                        .child(match option_render.as_ref() {
+                            Some(render) => render(option),
+                            None => option.label.clone().into_any_element(),
+                        })
                         .cursor_pointer()
                         .when(active, |el| {
                             el.bg(rgb(theme.fill(crate::theme::Fill::Light)))

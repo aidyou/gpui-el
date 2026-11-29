@@ -72,6 +72,7 @@ type ChangeHandler =
     Rc<dyn Fn(Vec<SharedString>, TransferDirection, Vec<SharedString>, &mut Window, &mut App)>;
 type CheckHandler = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
 type FilterMethod = Rc<dyn Fn(&str, &TransferItem) -> bool>;
+type ItemRender = Rc<dyn Fn(&TransferItem) -> AnyElement>;
 
 #[derive(Clone)]
 struct TransferProps {
@@ -292,6 +293,7 @@ pub struct Transfer {
     right_footer: Option<AnyElement>,
     left_empty: Option<AnyElement>,
     right_empty: Option<AnyElement>,
+    item_render: Option<ItemRender>,
     onchange: Option<ChangeHandler>,
     onleftcheckchange: Option<CheckHandler>,
     onrightcheckchange: Option<CheckHandler>,
@@ -319,6 +321,7 @@ impl Default for Transfer {
             right_footer: None,
             left_empty: None,
             right_empty: None,
+            item_render: None,
             onchange: None,
             onleftcheckchange: None,
             onrightcheckchange: None,
@@ -397,6 +400,12 @@ impl Transfer {
     }
 
     #[track_caller]
+    /// Replaces each panel row's label with custom content.
+    pub fn item_render(mut self, render: impl Fn(&TransferItem) -> AnyElement + 'static) -> Self {
+        self.item_render = Some(Rc::new(render));
+        self
+    }
+
     pub fn onchange(
         mut self,
         handler: impl Fn(Vec<SharedString>, TransferDirection, Vec<SharedString>, &mut Window, &mut App)
@@ -441,6 +450,7 @@ impl RenderOnce for Transfer {
             mut right_footer,
             mut left_empty,
             mut right_empty,
+            item_render,
             onchange,
             onleftcheckchange,
             onrightcheckchange,
@@ -638,26 +648,30 @@ impl RenderOnce for Transfer {
                         .flex()
                         .items_center()
                         .px(px(12.))
-                        .child(
-                            el_checkbox()
+                        .child({
+                            let mut checkbox = el_checkbox()
                                 .id(ElementId::NamedChild(
                                     Arc::new(id.clone()),
                                     format!("{side}-check-{index}").into(),
                                 ))
                                 .checked(checked.contains(&item.key))
-                                .disabled(item.disabled)
-                                .label(item.label.clone())
-                                .onchange({
-                                    let state = state.clone();
-                                    let key = item.key.clone();
-                                    move |_, window, cx| {
-                                        state.update(cx, |state, cx| {
-                                            state.toggle(right, key.clone(), window, cx)
-                                        });
-                                        window.refresh();
-                                    }
-                                }),
-                        ),
+                                .disabled(item.disabled);
+                            if let Some(render) = item_render.as_ref() {
+                                checkbox = checkbox.content(render(item));
+                            } else {
+                                checkbox = checkbox.label(item.label.clone());
+                            }
+                            checkbox.onchange({
+                                let state = state.clone();
+                                let key = item.key.clone();
+                                move |_, window, cx| {
+                                    state.update(cx, |state, cx| {
+                                        state.toggle(right, key.clone(), window, cx)
+                                    });
+                                    window.refresh();
+                                }
+                            })
+                        }),
                 );
             }
             if virtualize && last < items.len() {
@@ -771,6 +785,13 @@ mod tests {
             TransferItem::new("b", "Beta"),
             TransferItem::new("c", "Gamma").disabled(true),
         ]
+    }
+
+    #[test]
+    fn custom_item_content_is_optional() {
+        let transfer = el_transfer()
+            .item_render(|item| gpui::div().child(item.label.clone()).into_any_element());
+        assert!(transfer.item_render.is_some());
     }
 
     #[test]

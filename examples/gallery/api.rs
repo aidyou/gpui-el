@@ -1327,6 +1327,12 @@ const AUTO_COMPLETE: &[Row] = &[
         "输入或聚焦时获取调用方建议；提供的选项不经过本地过滤。",
     ),
     (
+        "option_render",
+        "Fn(&AutoCompleteOption) → AnyElement",
+        "Replace each suggestion label with custom content.",
+        "用自定义内容替换每条建议的标签。",
+    ),
+    (
         "trigger_on_focus, highlight_first",
         "bool · true / false",
         "Open suggestions on focus and optionally highlight the first item.",
@@ -1871,6 +1877,12 @@ const TRANSFER: &[Row] = &[
         "bool / SharedString / Fn · false / locale / label match",
         "Filter each list by label or a caller-provided predicate.",
         "按标签或调用方提供的谓词过滤各列表。",
+    ),
+    (
+        "item_render",
+        "Fn(&TransferItem) → AnyElement",
+        "Replace each panel row label with custom content.",
+        "用自定义内容替换各面板行的标签。",
     ),
     (
         "target_order",
