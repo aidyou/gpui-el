@@ -201,8 +201,8 @@ pub struct Scrollbar {
     onscroll: Option<ScrollHandler>,
     onreached: Option<EndReachedHandler>,
     distance: f32,
-    thumb_color: Option<gpui::Hsla>,
-    thumb_hover_color: Option<gpui::Hsla>,
+    inactive_color: Option<gpui::Hsla>,
+    active_color: Option<gpui::Hsla>,
 }
 
 impl Scrollbar {
@@ -243,26 +243,15 @@ impl Scrollbar {
 
     /// Overrides the resting thumb color; the theme secondary text color at
     /// 30% opacity by default.
-    pub fn thumb_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
-        self.thumb_color = Some(color.into());
+    pub fn inactive_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.inactive_color = Some(color.into());
         self
     }
 
     /// Overrides the hovered/dragged thumb color.
-    pub fn thumb_hover_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
-        self.thumb_hover_color = Some(color.into());
+    pub fn active_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.active_color = Some(color.into());
         self
-    }
-
-    /// Alias for [`Self::thumb_color`], matching the active/inactive naming
-    /// used by the other controls.
-    pub fn inactive_color(self, color: impl Into<gpui::Hsla>) -> Self {
-        self.thumb_color(color)
-    }
-
-    /// Alias for [`Self::thumb_hover_color`] (hovered/dragged thumb).
-    pub fn active_color(self, color: impl Into<gpui::Hsla>) -> Self {
-        self.thumb_hover_color(color)
     }
 
     /// Sets the minimum thumb length in logical pixels, like `min-size`.
@@ -337,16 +326,14 @@ impl RenderOnce for Scrollbar {
         let show_thumbs = !self.native && (self.always || interactive);
         let theme = Theme::current(cx);
         let thumb_base: gpui::Hsla = self
-            .thumb_color
+            .inactive_color
             .unwrap_or_else(|| rgb(theme.secondary_text()).into());
-        let thumb_idle = if self.thumb_color.is_some() {
+        let thumb_idle = if self.inactive_color.is_some() {
             thumb_base
         } else {
             thumb_base.opacity(0.3)
         };
-        let thumb_hover = self
-            .thumb_hover_color
-            .unwrap_or_else(|| thumb_base.opacity(0.5));
+        let thumb_hover = self.active_color.unwrap_or_else(|| thumb_base.opacity(0.5));
         let min_size = if self.min_size > 0. {
             self.min_size
         } else {
@@ -551,10 +538,10 @@ mod tests {
         let idle = rgb(0x909399);
         let hover = rgb(0x606266);
         let scrollbar = Scrollbar::new("colors")
-            .thumb_color(idle)
-            .thumb_hover_color(hover);
-        assert_eq!(scrollbar.thumb_color, Some(idle.into()));
-        assert_eq!(scrollbar.thumb_hover_color, Some(hover.into()));
+            .inactive_color(idle)
+            .active_color(hover);
+        assert_eq!(scrollbar.inactive_color, Some(idle.into()));
+        assert_eq!(scrollbar.active_color, Some(hover.into()));
     }
     use std::cell::RefCell;
 

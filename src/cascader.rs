@@ -24,6 +24,8 @@ pub struct CascaderOption {
     label: SharedString,
     disabled: bool,
     children: Vec<CascaderOption>,
+    /// Marks an empty node as a true leaf so lazy loading is not attempted.
+    leaf: bool,
 }
 
 impl CascaderOption {
@@ -33,6 +35,7 @@ impl CascaderOption {
             label: label.into(),
             disabled: false,
             children: Vec::new(),
+            leaf: false,
         }
     }
 
@@ -43,6 +46,13 @@ impl CascaderOption {
 
     pub fn children(mut self, children: impl IntoIterator<Item = CascaderOption>) -> Self {
         self.children = children.into_iter().collect();
+        self.leaf = false;
+        self
+    }
+
+    /// Marks this node as a leaf, so a lazy cascader does not request children.
+    pub fn leaf(mut self, leaf: bool) -> Self {
+        self.leaf = leaf;
         self
     }
 
@@ -79,6 +89,7 @@ impl Default for CascaderSelection {
 type ChangeHandler = Rc<dyn Fn(CascaderSelection, &mut Window, &mut App)>;
 type VisibleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type LoadHandler = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
 type FilterMethod = Rc<dyn Fn(&CascaderOption, &str) -> bool>;
 
 #[derive(Clone)]
@@ -481,6 +492,8 @@ pub struct Cascader {
     filterable: bool,
     check_strictly: bool,
     filter_method: Option<FilterMethod>,
+    lazy: bool,
+    onload: Option<LoadHandler>,
     show_all_levels: bool,
     separator: SharedString,
     size: InputSize,
@@ -513,6 +526,8 @@ impl Default for Cascader {
             filterable: false,
             check_strictly: false,
             filter_method: None,
+            lazy: false,
+            onload: None,
             show_all_levels: true,
             separator: " / ".into(),
             size: InputSize::Default,
@@ -630,6 +645,22 @@ impl Cascader {
     }
 
     #[track_caller]
+    /// Enables lazy child loading for non-leaf nodes with no children.
+    pub fn lazy(mut self, lazy: bool) -> Self {
+        self.lazy = lazy;
+        self
+    }
+
+    /// Receives the node path when a lazy node is activated; the host updates
+    /// `options` with the loaded children.
+    pub fn onload(
+        mut self,
+        handler: impl Fn(Vec<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.onload = Some(Rc::new(handler));
+        self
+    }
+
     pub fn onchange(
         mut self,
         handler: impl Fn(CascaderSelection, &mut Window, &mut App) + 'static,
@@ -703,6 +734,8 @@ impl RenderOnce for Cascader {
             filterable,
             check_strictly,
             filter_method,
+            lazy,
+            onload,
             show_all_levels,
             separator,
             size,
@@ -974,7 +1007,7 @@ impl RenderOnce for Cascader {
                                 })
                             })
                             .child(node.label.clone());
-                        if !node.children.is_empty() {
+                        if !node.children.is_empty() || (lazy && !node.leaf) {
                             row = row.child(div().flex_1()).child(
                                 el_icon("arrow-right")
                                     .size(12.)
@@ -993,11 +1026,20 @@ impl RenderOnce for Cascader {
                             let state = state.clone();
                             let path = path.clone();
                             let node = node.clone();
+                            let load = onload.clone();
                             move |_, window, cx| {
                                 cx.stop_propagation();
-                                state.update(cx, |state, cx| {
-                                    state.click_node(path.clone(), node.clone(), window, cx)
-                                });
+                                if lazy
+                                    && node.children.is_empty()
+                                    && !node.leaf
+                                    && let Some(handler) = &load
+                                {
+                                    handler(path.clone(), window, cx);
+                                } else {
+                                    state.update(cx, |state, cx| {
+                                        state.click_node(path.clone(), node.clone(), window, cx)
+                                    });
+                                }
                                 window.refresh();
                             }
                         });
@@ -1094,6 +1136,15 @@ impl RenderOnce for Cascader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lazy_loading_and_leaf_marking_are_configurable() {
+        let option = CascaderOption::new("a", "A").leaf(true);
+        assert!(option.leaf);
+        let cascader = el_cascader().lazy(true).onload(|_, _, _| {});
+        assert!(cascader.lazy);
+        assert!(cascader.onload.is_some());
+    }
 
     fn options() -> Vec<CascaderOption> {
         vec![CascaderOption::new("guide", "Guide").children([

@@ -473,7 +473,7 @@ const SCROLLBAR: &[Row] = &[
         "常显滑块、退化为无滑块容器，以及滑块的最小长度。",
     ),
     (
-        "thumb_color, thumb_hover_color",
+        "inactive_color, active_color",
         "Hsla · secondary @30% / @50%",
         "Override the resting and hovered/dragged thumb colors; explicit colors are used at full opacity.",
         "覆盖静止与悬停/拖动时的滑块颜色；显式颜色按不透明使用。",
@@ -971,7 +971,7 @@ const INPUT: &[Row] = &[
         "原生圆角配置：Off 0 px、Small 4 px、Default 8 px、Large 12 px，Round 为胶囊两端。",
     ),
     (
-        "active_border_color, outline, text_color",
+        "active_color, outline, text_color",
         "Rgba / bool · primary / false / theme",
         "Customize the focused border, optional 2 px focus ring, and normal text/caret color. Disabled text keeps its theme token.",
         "自定义激活边框、可选 2 px 焦点环，以及正常文字与插入符号颜色；禁用文字仍使用主题令牌。",
@@ -1781,6 +1781,18 @@ const CASCADER: &[Row] = &[
         "设置嵌套值/标签节点；单个节点可禁用。",
     ),
     (
+        "lazy, onload",
+        "bool / Fn(Vec<SharedString>, &mut Window, &mut App) · false",
+        "Load children on demand for non-leaf empty nodes and report the node path to the host.",
+        "对非叶空节点按需加载子项，并把节点路径上报宿主。",
+    ),
+    (
+        "CascaderOption::leaf",
+        "bool · false",
+        "Marks an empty node as a true leaf so a lazy cascader does not request children.",
+        "将空节点标记为真正叶节点，避免懒加载为其请求子项。",
+    ),
+    (
         "multiple, filterable, check_strictly, filter_method",
         "bool / bool / bool / Fn · false",
         "Enable multiple selection, path filtering, direct parent selection, or custom node filtering.",
@@ -2449,9 +2461,9 @@ const SWITCH: &[Row] = &[
         "滑块内部按状态显示的内容。",
     ),
     (
-        "active_color, inactive_color, knob_color",
+        "active_color, inactive_color, handle_color",
         "Hsla · primary / border / white",
-        "Core colors for each state and the sliding knob independently.",
+        "Core colors for each state and the sliding handle independently.",
         "两个状态的轨道颜色，以及独立的滑块颜色。",
     ),
     (
@@ -2593,7 +2605,7 @@ const CHECK_TAG: &[Row] = &[
         "选中状态的语义颜色。",
     ),
     (
-        "checked_color, checked_background",
+        "active_color, active_background",
         "Hsla · —",
         "Override the checked text and background independently of the semantic type.",
         "独立于语义类型覆盖选中文字与底色。",

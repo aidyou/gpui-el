@@ -193,16 +193,20 @@ el_button_group().direction(Direction::Vertical).buttons([
             .child(section(
                 "button-custom",
                 &s.button_custom,
-                r#"el_button().color(rgb(0x626aef)).label("Primary");
-el_button().color(rgb(0x626aef)).plain().label("Primary");
+                r#"el_button().active_color(rgb(0x626aef)).label("Primary");
+el_button().active_color(rgb(0x626aef)).plain().label("Primary");
 // Two Han characters get the extra space; caller labels are never translated.
 el_button().auto_insert_space(true).label("确定");"#,
                 row()
-                    .child(el_button().label(s.primary.as_str()).color(rgb(0x626aef)))
                     .child(
                         el_button()
                             .label(s.primary.as_str())
-                            .color(rgb(0x626aef))
+                            .active_color(rgb(0x626aef)),
+                    )
+                    .child(
+                        el_button()
+                            .label(s.primary.as_str())
+                            .active_color(rgb(0x626aef))
                             .plain(),
                     )
                     .child(el_button().label("确定").auto_insert_space(true)),

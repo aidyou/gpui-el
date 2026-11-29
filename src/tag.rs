@@ -477,32 +477,22 @@ pub struct CheckTag {
     checked: bool,
     disabled: bool,
     kind: TagType,
-    checked_color: Option<Hsla>,
-    checked_background: Option<Hsla>,
+    active_color: Option<Hsla>,
+    active_background: Option<Hsla>,
     onchange: Option<ChangeHandler>,
 }
 
 impl CheckTag {
     /// Overrides the checked text color independently of the type color.
     pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.checked_color = Some(color.into());
+        self.active_color = Some(color.into());
         self
     }
 
     /// Overrides the checked background independently of the tint.
     pub fn active_background(mut self, color: impl Into<Hsla>) -> Self {
-        self.checked_background = Some(color.into());
+        self.active_background = Some(color.into());
         self
-    }
-
-    /// Compatibility alias for [`Self::active_color`].
-    pub fn checked_color(self, color: impl Into<Hsla>) -> Self {
-        self.active_color(color)
-    }
-
-    /// Compatibility alias for [`Self::active_background`].
-    pub fn checked_background(self, color: impl Into<Hsla>) -> Self {
-        self.active_background(color)
     }
 
     /// Creates a default check tag with a stable GPUI element ID.
@@ -604,12 +594,12 @@ impl RenderOnce for CheckTag {
         };
         let (bg, text): (Hsla, Hsla) = if self.checked {
             (
-                self.checked_background
+                self.active_background
                     .unwrap_or_else(|| rgb(tint(8)).into()),
                 if self.disabled {
                     rgb(disabled_text).into()
                 } else {
-                    self.checked_color.unwrap_or_else(|| rgb(base).into())
+                    self.active_color.unwrap_or_else(|| rgb(base).into())
                 },
             )
         } else {
@@ -625,7 +615,7 @@ impl RenderOnce for CheckTag {
         let hover_bg: Hsla = if self.disabled {
             bg
         } else if self.checked {
-            self.checked_background
+            self.active_background
                 .map(|color| color.opacity(0.85))
                 .unwrap_or_else(|| rgb(tint(7)).into())
         } else {
@@ -703,10 +693,10 @@ mod tests {
         let background = rgb(0x409eff);
         let tag = el_check_tag()
             .checked(true)
-            .checked_color(text)
-            .checked_background(background);
-        assert_eq!(tag.checked_color, Some(text.into()));
-        assert_eq!(tag.checked_background, Some(background.into()));
+            .active_color(text)
+            .active_background(background);
+        assert_eq!(tag.active_color, Some(text.into()));
+        assert_eq!(tag.active_background, Some(background.into()));
     }
 
     #[test]

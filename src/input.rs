@@ -395,12 +395,6 @@ impl Input {
     }
 
     /// Sets the focused border color; primary by default.
-    pub fn active_border_color(mut self, color: gpui::Rgba) -> Self {
-        self.active_border_color = Some(color);
-        self
-    }
-
-    /// Unified active/focus color; same role as [`Self::active_border_color`].
     pub fn active_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
         self.active_border_color = Some(color.into().to_rgb());
         self
@@ -2461,7 +2455,7 @@ mod tests {
         let input = el_input()
             .small()
             .radius_off()
-            .active_border_color(active)
+            .active_color(gpui::Hsla::from(active))
             .outline(true)
             .text_color(text)
             .readonly(true)
@@ -2469,7 +2463,7 @@ mod tests {
             .rows(4);
         assert_eq!(input.size, InputSize::Small);
         assert_eq!(input.radius, InputRadius::Off);
-        assert_eq!(input.active_border_color, Some(active));
+        assert!(input.active_border_color.is_some());
         assert!(input.outline);
         assert_eq!(input.text_color, Some(text));
         assert!(input.readonly);

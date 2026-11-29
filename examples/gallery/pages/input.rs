@@ -148,7 +148,7 @@ impl Gallery {
         let styled = row().child(
             width().child(
                 field(6, "input-styled".into(), &self.input.styled)
-                    .active_border_color(rgb(0x67c23a))
+                    .active_color(rgb(0x67c23a))
                     .outline(true)
                     .text_color(rgb(0x303133)),
             ),
@@ -221,7 +221,7 @@ impl Gallery {
                 cx,
                 "input-styled",
                 &s.input_styled,
-                || "el_input()\n    .active_border_color(rgb(0x67c23a))\n    .outline(true)\n    .text_color(rgb(0x303133));".into(),
+                || "el_input()\n    .active_color(rgb(0x67c23a))\n    .outline(true)\n    .text_color(rgb(0x303133));".into(),
                 styled.into_any_element(),
             ))
             .child(self.section(

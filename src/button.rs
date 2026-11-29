@@ -232,15 +232,9 @@ impl Button {
         self
     }
 
-    /// Unified accent color; same role as [`Self::color`].
+    /// Overrides the semantic accent color.
     pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
         self.color = Some(color.into().to_rgb());
-        self
-    }
-
-    /// Overrides the semantic accent with an opaque sRGB color.
-    pub fn color(mut self, color: gpui::Rgba) -> Self {
-        self.color = Some(color);
         self
     }
 
