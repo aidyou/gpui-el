@@ -20,6 +20,7 @@ struct Messages {
     button: ButtonMessages,
     menu: MenuMessages,
     navigation: NavigationMessages,
+    scrollbar: ScrollbarMessages,
     tag: TagMessages,
     table: TableMessages,
     input_number: InputNumberMessages,
@@ -57,6 +58,12 @@ struct NavigationMessages {
 #[serde(deny_unknown_fields)]
 struct EmptyMessages {
     description: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScrollbarMessages {
+    label: String,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +208,9 @@ impl Messages {
                 tabs_close: "Close tab".into(),
                 tabs_scroll_left: "Scroll tabs left".into(),
                 tabs_scroll_right: "Scroll tabs right".into(),
+            },
+            scrollbar: ScrollbarMessages {
+                label: "Scrollable area".into(),
             },
             button: ButtonMessages {
                 loading: "Loading".into(),
@@ -353,6 +363,9 @@ impl Locale {
     }
     pub(crate) fn tabs_scroll_right(self) -> &'static str {
         &self.messages().navigation.tabs_scroll_right
+    }
+    pub(crate) fn scrollbar_label(self) -> &'static str {
+        &self.messages().scrollbar.label
     }
     pub(crate) fn tag_close(self) -> &'static str {
         &self.messages().tag.close
@@ -524,6 +537,8 @@ mod tests {
         assert_eq!(Locale::SimplifiedChinese.button_loading(), "加载中");
         assert_eq!(Locale::default().tag_close(), "Close");
         assert_eq!(Locale::SimplifiedChinese.tag_close(), "关闭");
+        assert_eq!(Locale::default().scrollbar_label(), "Scrollable area");
+        assert_eq!(Locale::SimplifiedChinese.scrollbar_label(), "可滚动区域");
         assert_eq!(Locale::default().table_copy(), "Copy as markdown");
         assert_eq!(Locale::SimplifiedChinese.table_copy(), "复制为 Markdown");
         assert_eq!(Locale::default().table_copied(), "Copied");
@@ -700,5 +715,6 @@ mod tests {
         assert_eq!(fallback.form.required, embedded.form.required);
         assert_eq!(fallback.form.min, embedded.form.min);
         assert_eq!(fallback.form.max, embedded.form.max);
+        assert_eq!(fallback.scrollbar.label, embedded.scrollbar.label);
     }
 }

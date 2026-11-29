@@ -4,6 +4,11 @@
 //! component wraps the content in an overflow container and draws the Theme
 //! Chalk thumbs itself: 6 px bars inset 2 px, 4 px radius, secondary-color
 //! fills at 0.3 opacity (0.5 hovered).
+//!
+//! The viewport is a single tab stop with a visible focus ring. Arrow keys
+//! scroll 40 px, PageUp/PageDown scroll one viewport, and Home/End jump to the
+//! start/end; keys that can move the viewport are not forwarded to an outer
+//! scroller. Its accessible group name is localized.
 
 use std::rc::Rc;
 
@@ -12,7 +17,7 @@ use gpui::{
     Point, RenderOnce, ScrollHandle, Size, Window, div, prelude::*, px, rgb,
 };
 
-use crate::Theme;
+use crate::{Locale, Theme};
 
 /// Bar metrics from Theme Chalk `scrollbar.scss`.
 const BAR: f32 = 6.;
@@ -20,6 +25,40 @@ const INSET: f32 = 2.;
 const RADIUS: f32 = 4.;
 /// Upstream `min-size`, the shortest a thumb can get.
 const DEFAULT_MIN_SIZE: f32 = 20.;
+/// One arrow-key scroll step, in logical pixels.
+const KEY_STEP: f32 = 40.;
+
+/// Applies one keyboard scroll command to an offset in GPUI's negative
+/// translation space. Returns `None` for keys the viewport does not own.
+fn scroll_from_key(
+    offset: Point<Pixels>,
+    max: Point<Pixels>,
+    viewport: Size<Pixels>,
+    key: &str,
+) -> Option<Point<Pixels>> {
+    let page = viewport.height;
+    let mut next = offset;
+    match key {
+        "up" if max.y > px(0.) => next.y += px(KEY_STEP),
+        "down" if max.y > px(0.) => next.y -= px(KEY_STEP),
+        "pageup" if max.y > px(0.) => next.y += page,
+        "pagedown" if max.y > px(0.) => next.y -= page,
+        "left" if max.x > px(0.) => next.x += px(KEY_STEP),
+        "right" if max.x > px(0.) => next.x -= px(KEY_STEP),
+        "home" if max.x > px(0.) || max.y > px(0.) => {
+            next.x = px(0.);
+            next.y = px(0.);
+        }
+        "end" if max.x > px(0.) || max.y > px(0.) => {
+            next.x = -max.x;
+            next.y = -max.y;
+        }
+        _ => return None,
+    }
+    next.x = next.x.clamp(-max.x, px(0.));
+    next.y = next.y.clamp(-max.y, px(0.));
+    Some(next)
+}
 
 /// Scroll offsets reported while the viewport moves, in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -314,6 +353,12 @@ impl RenderOnce for Scrollbar {
             .id
             .unwrap_or_else(|| ElementId::CodeLocation(*std::panic::Location::caller()));
         let state = window.use_keyed_state(id.clone(), cx, |_, _| ScrollbarState::default());
+        let focus = window
+            .use_keyed_state((id.clone(), "keyboard-focus"), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
         if let Some(handle) = self.handle.clone() {
             state.update(cx, |state, _| state.handle = handle);
         }
@@ -344,6 +389,8 @@ impl RenderOnce for Scrollbar {
             onreached: self.onreached,
             distance: self.distance,
         });
+        let focus_ring = theme.colors().focus;
+        let label = Locale::current(cx).scrollbar_label();
 
         let mut root = div()
             .id(id.clone())
@@ -370,7 +417,46 @@ impl RenderOnce for Scrollbar {
                     .overflow_x_scroll()
                     .overflow_y_scroll()
                     .track_scroll(&handle)
+                    .track_focus(&focus)
+                    .tab_stop(true)
+                    .focusable()
+                    .role(gpui::Role::Group)
+                    .aria_label(label)
+                    .focus_visible(move |style| {
+                        style.shadow(vec![gpui::BoxShadow {
+                            color: focus_ring,
+                            offset: gpui::point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(2.),
+                            inset: false,
+                        }])
+                    })
                     .children(self.children)
+                    .on_key_down({
+                        let state = state.clone();
+                        let handle = handle.clone();
+                        let sink = sink.clone();
+                        move |event: &gpui::KeyDownEvent, window, cx| {
+                            let max = handle.max_offset();
+                            let offset = handle.offset();
+                            let Some(next) = scroll_from_key(
+                                offset,
+                                max,
+                                handle.bounds().size,
+                                event.keystroke.key.as_str(),
+                            ) else {
+                                return;
+                            };
+                            // The viewport owns keys that can scroll it, and
+                            // does not forward them to an outer scroll area.
+                            cx.stop_propagation();
+                            if next != offset {
+                                handle.set_offset(next);
+                                sink.deliver(&state, &handle, window, cx);
+                                window.refresh();
+                            }
+                        }
+                    })
                     .on_scroll({
                         let state = state.clone();
                         let handle = handle.clone();
@@ -887,5 +973,101 @@ mod tests {
             "{} vs {expected}",
             position.y
         );
+    }
+
+    #[test]
+    fn keyboard_commands_respect_axes_and_bounds() {
+        let max = Point::new(px(300.), px(200.));
+        let viewport = Size::new(px(100.), px(120.));
+        let origin = Point::new(px(0.), px(0.));
+        assert_eq!(
+            scroll_from_key(origin, max, viewport, "down"),
+            Some(Point::new(px(0.), px(-KEY_STEP)))
+        );
+        assert_eq!(
+            scroll_from_key(origin, max, viewport, "right"),
+            Some(Point::new(px(-KEY_STEP), px(0.)))
+        );
+        assert_eq!(
+            scroll_from_key(Point::new(px(0.), px(-KEY_STEP)), max, viewport, "pageup"),
+            Some(Point::new(px(0.), px(0.)))
+        );
+        assert_eq!(
+            scroll_from_key(origin, max, viewport, "end"),
+            Some(Point::new(px(-300.), px(-200.)))
+        );
+        assert_eq!(
+            scroll_from_key(Point::new(px(-300.), px(-200.)), max, viewport, "home"),
+            Some(origin)
+        );
+        // An axis with no overflow does not consume that axis's keys.
+        assert_eq!(
+            scroll_from_key(origin, Point::new(px(0.), px(0.)), viewport, "down"),
+            None
+        );
+        assert_eq!(
+            scroll_from_key(origin, Point::new(px(300.), px(0.)), viewport, "down"),
+            None
+        );
+    }
+
+    #[gpui::test]
+    fn keyboard_scrolls_the_focused_viewport(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            handle: ScrollHandle,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().id("keyboard-root").tab_group().size_full().child(
+                    div().w(px(200.)).h(px(120.)).child(
+                        el_scrollbar()
+                            .id("keyboard-scroll")
+                            .height(120.)
+                            .handle(self.handle.clone())
+                            .child(
+                                div()
+                                    .w(px(800.))
+                                    .h(px(600.))
+                                    .bg(rgb(0xff0000))
+                                    .child("content"),
+                            ),
+                    ),
+                )
+            }
+        }
+        let handle = ScrollHandle::new();
+        let (_, view) = cx.add_window_view({
+            let handle = handle.clone();
+            move |_, _| Harness { handle }
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        assert!(handle.max_offset().y > px(0.));
+        assert!(handle.max_offset().x > px(0.));
+
+        view.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        view.simulate_keystrokes("down");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(handle.offset().y, px(-KEY_STEP));
+
+        view.simulate_keystrokes("right");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(handle.offset().x, px(-KEY_STEP));
+
+        view.simulate_keystrokes("end");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            handle.offset(),
+            gpui::point(-handle.max_offset().x, -handle.max_offset().y)
+        );
+
+        view.simulate_keystrokes("home");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(handle.offset(), gpui::point(px(0.), px(0.)));
     }
 }

@@ -5,6 +5,8 @@ navigation:
   tabs_scroll_left: 向左滚动标签页
   tabs_scroll_right: 向右滚动标签页
   tabs_close: 关闭标签页
+scrollbar:
+  label: 可滚动区域
 empty:
   description: 暂无数据
 button:

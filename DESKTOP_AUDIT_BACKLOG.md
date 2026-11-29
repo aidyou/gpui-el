@@ -52,6 +52,7 @@
 
 - 已完成：C01 剩余组件迁移到 `Theme::colors()`；C02 实例颜色角色；P01 Select 浮层实测翻转回归与 Tooltip FocusHandle；F03 Select 折叠标签提示、Cascader/TreeSelect `option_render`；F04 InputNumber `form_field` 与 Form 数值校验；P2 `Tree`、`MessageBox`、嵌套模态/表单与大数据表格组合展厅；T02 左右固定列（共享表头/表体横向滚动、固定行高对齐、行选择留在左窗格）。
 - 颜色语义收尾：新增 `SemanticColors::inverse_surface` / `inverse_text`，Button/Slider/Table hint、Menu 折叠提示和焦点色、Popconfirm 默认警告色、Switch/Capsule 选中前景、Link 禁用色改用语义角色；`Menu::active_text_color` 改名为 `Menu::active_color`。
+- Scrollbar：视口现在是一个可聚焦 Tab 停靠点，方向键、PageUp/PageDown、Home/End 滚动，已处理的按键不再向外层滚动容器冒泡，并补双语可访问名称与回归测试。
 - 仍延期：Table 树形/懒加载/汇总行按 T02 原约定延期。固定列要求显式宽度；分栏后行使用最小高度，较高自定义行内容会被裁剪。文件上传仍取决于宿主需求，未提供通用实现。
 - 仍待外部验收：M03、T01、K02、S01 的 macOS/Windows/X11/Wayland、读屏、高 DPI、性能与发布预演；当前环境无图形会话，自动化测试不能替代。
 
@@ -65,7 +66,6 @@
 - [ ] **T03 大选项集合的 1 万项回归矩阵。** Select 已有 1 万项“只构建可见窗口”测试；AutoComplete、Cascader、TreeSelect、Transfer 已实现视口渲染，但缺少同规模的构建窗口、过滤后滚动、异步刷新和活动项可见性回归。
 - [ ] **P2 两个独立组合展厅页。** 当前 `Scenarios` 是一个页面内的“嵌套模态/表单”和“大数据表格”两个 section，尚未拆成 backlog 所述两个独立组合页；如接受合并展示，需要在验收记录中明确等价关系。
 - [ ] **文件上传集成契约。** 仍按 backlog 约定等待宿主需求；确定需要后先做原生文件对话框/拖放、进度、取消与重试契约，网络传输交给宿主。
-- [ ] **S01 Scrollbar 键盘与焦点路径。** Splitter 已有键盘聚焦和方向键调整；Scrollbar 目前依赖滚轮/触控板与拖拽，尚无独立键盘焦点和 Page/Home/End 滚动路径。
 
 ### 目标桌面与发布验收
 

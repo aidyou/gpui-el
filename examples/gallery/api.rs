@@ -461,6 +461,12 @@ const SCROLLBAR: &[Row] = &[
         "滚动的正文内容。",
     ),
     (
+        "keyboard focus",
+        "Tab stop · —",
+        "The viewport is one tab stop. Arrow keys scroll 40 px, PageUp/PageDown scroll one viewport, Home/End jump to the start/end, and handled keys do not bubble to an outer scroller.",
+        "视口本身是一个 Tab 停靠点。方向键滚动 40 px，PageUp/PageDown 滚动一屏，Home/End 跳到起点/终点；已处理的按键不会冒泡到外层滚动容器。",
+    ),
+    (
         "height, max_height",
         "f32 · 100% of parent / —",
         "Constrain the scroll box itself. Content wider than the viewport must state a width; GPUI has no inline-block wrapper.",
@@ -501,8 +507,8 @@ const SCROLLBAR_EVENTS: &[Row] = &[
     (
         "onscroll",
         "ScrollbarEvent { scroll_left, scroll_top }",
-        "The wheel, a drag, or a manual set_offset moved the viewport.",
-        "滚轮、拖拽滑块或手动 set_offset 改变视口位置时触发。",
+        "The wheel, a drag, keyboard scrolling, or a manual set_offset moved the viewport.",
+        "滚轮、拖拽滑块、键盘滚动或手动 set_offset 改变视口位置时触发。",
     ),
     (
         "onreached",
