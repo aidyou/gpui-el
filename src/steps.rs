@@ -8,7 +8,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
+    App, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -100,6 +100,8 @@ pub struct Steps {
     space: Option<f32>,
     process_status: StepStatus,
     finish_status: StepStatus,
+    /// Per-status instance overrides, indexed like [`StepStatus`].
+    status_colors: [Option<Hsla>; 5],
     onchange: Option<Handler>,
 }
 
@@ -121,6 +123,7 @@ impl Default for Steps {
             space: None,
             process_status: StepStatus::Process,
             finish_status: StepStatus::Finish,
+            status_colors: [None; 5],
             onchange: None,
         }
     }
@@ -176,6 +179,15 @@ impl Steps {
         self
     }
 
+    /// Overrides one status color for this instance; the theme color is the
+    /// default. Disabled/wait colors are separate statuses.
+    pub fn status_color(mut self, status: StepStatus, color: impl Into<Hsla>) -> Self {
+        if let Some(slot) = self.status_colors.get_mut(status_index(status)) {
+            *slot = Some(color.into());
+        }
+        self
+    }
+
     pub fn onchange(mut self, handler: impl Fn(usize, usize, &mut App) + 'static) -> Self {
         self.onchange = Some(Rc::new(handler));
         self
@@ -185,6 +197,16 @@ impl Steps {
 #[derive(Default)]
 struct StepsState {
     previous_active: Option<usize>,
+}
+
+fn status_index(status: StepStatus) -> usize {
+    match status {
+        StepStatus::Wait => 0,
+        StepStatus::Process => 1,
+        StepStatus::Finish => 2,
+        StepStatus::Error => 3,
+        StepStatus::Success => 4,
+    }
 }
 
 fn status_for(
@@ -249,7 +271,12 @@ impl RenderOnce for Steps {
             let Some(&status) = statuses.get(index) else {
                 continue;
             };
-            let color = status.color(&theme);
+            let color = self
+                .status_colors
+                .get(status_index(status))
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| rgb(status.color(&theme)).into());
             let last = index + 1 == self.items.len();
             if self.simple {
                 let mut step = div()
@@ -269,7 +296,7 @@ impl RenderOnce for Steps {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_color(rgb(color))
+                            .text_color(color)
                             .child(if let Some(icon) = item.icon.clone() {
                                 icon.size(18.).into_any_element()
                             } else if status == StepStatus::Success {
@@ -287,7 +314,7 @@ impl RenderOnce for Steps {
                             .when(status == StepStatus::Process, |el| {
                                 el.font_weight(gpui::FontWeight::BOLD)
                             })
-                            .text_color(rgb(color))
+                            .text_color(color)
                             .child(item.title),
                     );
                 if !last {
@@ -353,7 +380,7 @@ impl RenderOnce for Steps {
                     })
                     .child(
                         div()
-                            .bg(rgb(color))
+                            .bg(color)
                             .when(vertical, |el| {
                                 if connector_fill {
                                     el.h_full()
@@ -380,9 +407,9 @@ impl RenderOnce for Steps {
                 .justify_center()
                 .rounded(px(icon_size / 2.))
                 .border_2()
-                .border_color(rgb(color))
+                .border_color(color)
                 .bg(rgb(theme.background()))
-                .text_color(rgb(color))
+                .text_color(color)
                 .child(if let Some(icon) = item.icon.clone() {
                     icon.size(24.).into_any_element()
                 } else if status == StepStatus::Success {
@@ -408,7 +435,7 @@ impl RenderOnce for Steps {
                         .when(status == StepStatus::Process, |el| {
                             el.font_weight(gpui::FontWeight::BOLD)
                         })
-                        .text_color(rgb(color))
+                        .text_color(color)
                         .child(item.title),
                 );
             if let Some(description) = item.description {
@@ -417,7 +444,7 @@ impl RenderOnce for Steps {
                         .mt(px(-5.))
                         .text_size(px(12.))
                         .line_height(px(20.))
-                        .text_color(rgb(color))
+                        .text_color(color)
                         .child(description),
                 );
             }
@@ -431,6 +458,24 @@ impl RenderOnce for Steps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_status_colors_are_independent() {
+        let process = rgb(0x67c23a);
+        let error = rgb(0xf56c6c);
+        let steps = el_steps()
+            .status_color(StepStatus::Process, process)
+            .status_color(StepStatus::Error, error);
+        assert_eq!(
+            steps.status_colors[status_index(StepStatus::Process)],
+            Some(process.into())
+        );
+        assert_eq!(
+            steps.status_colors[status_index(StepStatus::Error)],
+            Some(error.into())
+        );
+        assert_eq!(steps.status_colors[status_index(StepStatus::Wait)], None);
+    }
 
     #[test]
     fn statuses_follow_active_process_and_finish_rules() {

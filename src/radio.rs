@@ -119,6 +119,8 @@ pub struct Radio {
     explicit_border: bool,
     active_color: Option<Hsla>,
     inactive_color: Option<Hsla>,
+    /// The selected dot, independent of the filled circle; white by default.
+    mark_color: Option<Hsla>,
     onchange: Option<ChangeHandler>,
 }
 
@@ -212,6 +214,13 @@ impl Radio {
         self
     }
 
+    /// Sets the selected dot independently of the filled circle; white by
+    /// default. Disabled radios keep their neutral disabled mark.
+    pub fn mark_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.mark_color = Some(color.into());
+        self
+    }
+
     /// Reports that this radio was activated by pointer or keyboard. Not
     /// emitted while disabled, and clicking the already selected radio does
     /// not switch it elsewhere, like upstream.
@@ -244,27 +253,28 @@ impl RenderOnce for Radio {
         let border = theme.border(false);
         let active_color: Hsla = self.active_color.unwrap_or_else(|| rgb(PRIMARY).into());
         let inactive_color: Hsla = self.inactive_color.unwrap_or_else(|| rgb(border).into());
-        let (input_bg, input_border, dot) = if self.disabled {
+        let mark_color: Hsla = self.mark_color.unwrap_or_else(|| rgb(WHITE).into());
+        let (input_bg, input_border, dot): (Hsla, Hsla, Hsla) = if self.disabled {
             if self.checked {
                 (
                     rgb(theme.fill(Fill::Light)).into(),
                     rgb(border).into(),
-                    theme.disabled_text(),
+                    rgb(theme.disabled_text()).into(),
                 )
             } else {
                 (
                     rgb(theme.fill(Fill::Light)).into(),
                     rgb(border).into(),
-                    theme.fill(Fill::Light),
+                    rgb(theme.fill(Fill::Light)).into(),
                 )
             }
         } else if self.checked {
-            (active_color, active_color, WHITE)
+            (active_color, active_color, mark_color)
         } else {
             (
                 rgb(theme.background()).into(),
                 inactive_color,
-                theme.background(),
+                rgb(theme.background()).into(),
             )
         };
         let label_color: Hsla = if self.disabled {
@@ -345,12 +355,7 @@ impl RenderOnce for Radio {
                         })
                         .when(self.checked, |el| {
                             // `$radio` `::after`: a 4 px dot at half the input.
-                            el.child(
-                                div()
-                                    .size(px((input / 2.) - 3.))
-                                    .rounded_full()
-                                    .bg(rgb(dot)),
-                            )
+                            el.child(div().size(px((input / 2.) - 3.)).rounded_full().bg(dot))
                         }),
                 )
                 .when_some(content, |el, content| {
@@ -650,6 +655,15 @@ impl RenderOnce for RadioGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_selected_dot_color_is_separate_from_the_fill() {
+        let active = rgb(0x409eff);
+        let mark = rgb(0xffffff);
+        let radio = el_radio().active_color(active).mark_color(mark);
+        assert_eq!(radio.active_color, Some(active.into()));
+        assert_eq!(radio.mark_color, Some(mark.into()));
+    }
 
     #[test]
     fn sizes_map_the_theme_chalk_tokens() {

@@ -139,6 +139,8 @@ pub struct Switch {
     speed: Option<MotionSpeed>,
     active_color: Option<Hsla>,
     inactive_color: Option<Hsla>,
+    /// The sliding knob color; white by default.
+    knob_color: Option<Hsla>,
     active_text: Option<SharedString>,
     inactive_text: Option<SharedString>,
     active_value: Option<SharedString>,
@@ -230,6 +232,13 @@ impl Switch {
     /// Sets `$switch-off-color`, which defaults to the border color.
     pub fn inactive_color(mut self, color: impl Into<Hsla>) -> Self {
         self.inactive_color = Some(color.into());
+        self
+    }
+
+    /// Sets the sliding knob color independently of the track; white by
+    /// default. Disabled switches keep their neutral knob.
+    pub fn knob_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.knob_color = Some(color.into());
         self
     }
 
@@ -493,7 +502,7 @@ impl RenderOnce for Switch {
                     .left(px(knob_left))
                     .size(px(metrics.button))
                     .rounded_full()
-                    .bg(rgb(0xffffff))
+                    .bg(self.knob_color.unwrap_or_else(|| rgb(0xffffff).into()))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -568,6 +577,15 @@ impl RenderOnce for Switch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_knob_color_is_separate_from_the_track() {
+        let active = rgb(0x409eff);
+        let knob = rgb(0xffffff);
+        let switch = el_switch().active_color(active).knob_color(knob);
+        assert_eq!(switch.active_color, Some(active.into()));
+        assert_eq!(switch.knob_color, Some(knob.into()));
+    }
 
     #[test]
     fn sizes_map_the_theme_chalk_tokens() {

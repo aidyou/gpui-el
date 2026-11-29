@@ -2257,10 +2257,10 @@ const RADIO: &[Row] = &[
         "绘制外边框与禁止触发。",
     ),
     (
-        "active_color, inactive_color",
-        "Hsla · primary / border",
-        "Native color overrides for the selected accent, and the unchecked outline. Disabled radios keep their neutral disabled colors.",
-        "原生颜色覆盖：选中强调色使用 active_color，未选中轮廓使用 inactive_color。禁用态保持中性禁用色。",
+        "active_color, inactive_color, mark_color",
+        "Hsla · primary / border / white",
+        "Native color overrides for the selected accent, the unchecked outline, and the selected dot independently. Disabled radios keep their neutral disabled colors.",
+        "原生颜色覆盖：选中强调色、未选中轮廓，以及独立于填充的选中圆点。禁用态保持中性禁用色。",
     ),
     (
         "accessibility_label",
@@ -2377,10 +2377,10 @@ const SWITCH: &[Row] = &[
         "滑块内部按状态显示的内容。",
     ),
     (
-        "active_color, inactive_color",
-        "Hsla · primary / border",
-        "Core colors for each state, like the upstream CSS variables.",
-        "两个状态的轨道颜色，对应上游的 CSS 变量。",
+        "active_color, inactive_color, knob_color",
+        "Hsla · primary / border / white",
+        "Core colors for each state and the sliding knob independently.",
+        "两个状态的轨道颜色，以及独立的滑块颜色。",
     ),
     (
         "inline_prompt",
@@ -2893,6 +2893,12 @@ const STEPS: &[Row] = &[
         "StepStatus · Process / Finish",
         "Choose automatic current and completed statuses.",
         "选择自动当前与完成状态。",
+    ),
+    (
+        "Steps::status_color",
+        "StepStatus, Hsla · theme",
+        "Override wait/process/finish/error/success colors per instance; the theme color is the default.",
+        "按实例覆盖等待、进行、完成、错误与成功颜色；默认为主题色。",
     ),
     (
         "StepItem::new, description, icon, status",
