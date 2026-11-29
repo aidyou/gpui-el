@@ -1,5 +1,5 @@
 use gpui::{Context, Div, SharedString, div, prelude::*, px};
-use gpui_el::{DatePickerType, el_button, el_date_picker, el_icon};
+use gpui_el::{DatePickerType, TimeFormat, el_button, el_date_picker, el_icon};
 
 use crate::{Gallery, copy::Copy, demo::row};
 
@@ -74,6 +74,8 @@ impl Gallery {
                 el_date_picker()
                     .id("date-picker-datetime")
                     .picker_type(DatePickerType::DateTime)
+                    .format("YYYY/MM/DD HH:mm")
+                    .time_format(TimeFormat::HourMinute)
                     .value(self.date_picker.datetime.clone())
                     .onchange({
                         let view = view.clone();
@@ -242,7 +244,7 @@ impl Gallery {
                 cx,
                 "date-picker-datetime",
                 &s.date_picker_datetime,
-                || "el_date_picker()\n    .picker_type(DatePickerType::DateTime)\n    .value(Some(\"2026-11-28 09:30:00\".into()));".into(),
+                || "el_date_picker()\n    .picker_type(DatePickerType::DateTime)\n    .format(\"YYYY/MM/DD HH:mm\")\n    .time_format(TimeFormat::HourMinute)\n    .value(Some(\"2026-11-28 09:30:00\".into()));".into(),
                 datetime.into_any_element(),
             ))
             .child(self.section(

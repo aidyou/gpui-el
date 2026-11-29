@@ -1647,8 +1647,8 @@ const DATE_PICKER: &[Row] = &[
     (
         "DatePickerType::DateTime",
         "bottom-bar time picker",
-        "Date panel plus a time picker at the bottom-left (HH:mm:ss); confirm emits `YYYY-MM-DD HH:mm:ss`. Now sets both date and current time.",
-        "日期面板左下带时间选择器（HH:mm:ss）；确认后输出 `YYYY-MM-DD HH:mm:ss`，Now 同时设置日期与当前时间。",
+        "Date panel plus a time picker at the bottom-left. Time precision and the displayed/bound format are configurable; the default is `YYYY-MM-DD HH:mm:ss`.",
+        "日期面板左下带时间选择器；时间精度与显示/绑定格式可配置，默认 `YYYY-MM-DD HH:mm:ss`。",
     ),
     (
         "active_color",
@@ -1659,8 +1659,8 @@ const DATE_PICKER: &[Row] = &[
     (
         "value, value_range, values",
         "Option<SharedString> / tuple / Vec · empty",
-        "Control a single value, a two-ended range, or multiple values. Strings use YYYY-MM-DD unless value_format is set.",
-        "控制单值、两端范围或多选值。未设置 value_format 时使用 YYYY-MM-DD 字符串。",
+        "Control a single value, a two-ended range, or multiple values. Strings use the picker's ISO-style default unless value_format is set; datetime values default to YYYY-MM-DD HH:mm:ss.",
+        "控制单值、两端范围或多选值。未设置 value_format 时使用各组件的 ISO 风格默认值；日期时间默认 YYYY-MM-DD HH:mm:ss。",
     ),
     (
         "size, large, small",
@@ -1701,8 +1701,14 @@ const DATE_PICKER: &[Row] = &[
     (
         "format, value_format",
         "String · picker default / ISO",
-        "Format displayed and bound strings with YYYY, YY, MM, DD, MMM, Q, WW, HH, mm, and ss tokens.",
-        "使用 YYYY、YY、MM、DD、MMM、Q、WW、HH、mm、ss 标记格式化显示值与绑定值。",
+        "Format displayed and bound strings with YYYY, YY, MM, DD, MMM, Q, WW, HH, mm, and ss tokens. DateTime accepts a combined date and time pattern.",
+        "使用 YYYY、YY、MM、DD、MMM、Q、WW、HH、mm、ss 标记格式化显示值与绑定值；日期时间可传入日期与时间组合模式。",
+    ),
+    (
+        "time_format",
+        "TimeFormat · inferred",
+        "Set datetime time precision to HH:mm or HH:mm:ss. It is inferred from HH/mm/ss tokens in format when omitted; an explicit call wins.",
+        "将日期时间精度设为 HH:mm 或 HH:mm:ss；未设置时根据 format 中的 HH/mm/ss 推断，显式调用优先。",
     ),
     (
         "default_value",

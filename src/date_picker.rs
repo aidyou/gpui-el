@@ -96,6 +96,14 @@ impl DatePickerType {
             _ => "%Y-%m-%d",
         }
     }
+
+    fn default_time_format(self) -> TimeFormat {
+        if self == Self::DateTime {
+            TimeFormat::HourMinuteSecond
+        } else {
+            TimeFormat::HourMinute
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -147,6 +155,7 @@ struct DatePickerProps {
     editable: bool,
     format: Option<String>,
     value_format: Option<String>,
+    time_format: Option<TimeFormat>,
     default_value: Option<SharedString>,
     start_placeholder: Option<SharedString>,
     end_placeholder: Option<SharedString>,
@@ -172,6 +181,7 @@ impl Default for DatePickerProps {
             editable: true,
             format: None,
             value_format: None,
+            time_format: None,
             default_value: None,
             start_placeholder: None,
             end_placeholder: None,
@@ -188,6 +198,23 @@ impl Default for DatePickerProps {
 }
 
 impl DatePickerProps {
+    fn effective_time_format(&self) -> TimeFormat {
+        self.time_format.unwrap_or_else(|| {
+            self.format
+                .as_deref()
+                .map(|pattern| {
+                    if pattern_has_seconds(pattern) {
+                        TimeFormat::HourMinuteSecond
+                    } else if pattern_has_minutes(pattern) {
+                        TimeFormat::HourMinute
+                    } else {
+                        self.picker_type.default_time_format()
+                    }
+                })
+                .unwrap_or_else(|| self.picker_type.default_time_format())
+        })
+    }
+
     fn bound_value(&self) -> BoundValue {
         if self.picker_type.is_range() {
             BoundValue::Range(self.range.0.clone(), self.range.1.clone())
@@ -427,45 +454,30 @@ impl DatePickerState {
     }
 
     fn format_display(&self, date: NaiveDate, locale: Locale) -> SharedString {
-        let pattern = self
-            .props
-            .format
-            .as_deref()
-            .unwrap_or(self.props.picker_type.default_format());
-        let date = format_date_pattern(
-            date,
-            if self.props.picker_type == DatePickerType::DateTime {
-                "%Y-%m-%d"
-            } else {
-                pattern
-            },
-            locale,
-        );
-        if self.props.picker_type == DatePickerType::DateTime {
-            return format!("{date} {}", self.time.format("%H:%M:%S")).into();
-        }
-        date.into()
+        self.format_selected(date, self.props.format.as_deref(), locale)
     }
 
     fn format_bound(&self, date: NaiveDate) -> SharedString {
-        let pattern = self
-            .props
-            .value_format
-            .as_deref()
-            .unwrap_or(self.props.picker_type.default_format());
-        let date = format_date_pattern(
-            date,
-            if self.props.picker_type == DatePickerType::DateTime {
-                "%Y-%m-%d"
-            } else {
-                pattern
-            },
-            Locale::English,
-        );
-        if self.props.picker_type == DatePickerType::DateTime {
-            return format!("{date} {}", self.time.format("%H:%M:%S")).into();
+        self.format_selected(date, self.props.value_format.as_deref(), Locale::English)
+    }
+
+    fn format_selected(
+        &self,
+        date: NaiveDate,
+        pattern: Option<&str>,
+        locale: Locale,
+    ) -> SharedString {
+        if self.props.picker_type != DatePickerType::DateTime {
+            let pattern = pattern.unwrap_or(self.props.picker_type.default_format());
+            return format_date_pattern(date, pattern, locale).into();
         }
-        date.into()
+
+        let time_format = self.props.effective_time_format();
+        if let Some(pattern) = pattern.filter(|pattern| pattern_has_time(pattern)) {
+            return format_pattern(date, Some(self.time), pattern, locale).into();
+        }
+        let date = format_date_pattern(date, pattern.unwrap_or("%Y-%m-%d"), locale);
+        format!("{date} {}", format_time(self.time, time_format)).into()
     }
 
     /// Updates the datetime time part without committing; the confirm action
@@ -501,15 +513,15 @@ impl DatePickerState {
         } else if self.props.picker_type.is_multiple() {
             let values = value
                 .split(',')
-                .filter_map(|value| parse_bound_date_with(&self.props, value.trim()))
+                .filter_map(|value| parse_input_date_with(&self.props, value.trim()))
                 .map(|date| self.format_bound(date))
                 .collect();
             self.emit_multiple(values, window, cx);
         } else if value.is_empty() {
             self.emit_single(None, window, cx);
-        } else if let Some(date) = parse_bound_date_with(&self.props, &value) {
+        } else if let Some(date) = parse_input_date_with(&self.props, &value) {
             if self.props.picker_type == DatePickerType::DateTime
-                && let Some(time) = parse_bound_time_with(&self.props, &value)
+                && let Some(time) = parse_input_time_with(&self.props, &value)
             {
                 self.time = time;
             }
@@ -529,8 +541,8 @@ impl DatePickerState {
         for (index, _) in value.match_indices(separator) {
             let start = &value[..index];
             let end = &value[index + separator.len()..];
-            let start = parse_bound_date_with(&self.props, start.trim());
-            let end = parse_bound_date_with(&self.props, end.trim());
+            let start = parse_input_date_with(&self.props, start.trim());
+            let end = parse_input_date_with(&self.props, end.trim());
             if start.is_some() || end.is_some() {
                 return Some((
                     start.map(|date| self.format_bound(date)),
@@ -883,6 +895,7 @@ pub struct DatePicker {
     prefix_icon: Option<Icon>,
     format: Option<String>,
     value_format: Option<String>,
+    time_format: Option<TimeFormat>,
     default_value: Option<SharedString>,
     unlink_panels: bool,
     single_panel: bool,
@@ -927,6 +940,7 @@ impl Default for DatePicker {
             prefix_icon: None,
             format: None,
             value_format: None,
+            time_format: None,
             default_value: None,
             unlink_panels: false,
             single_panel: false,
@@ -1047,13 +1061,32 @@ impl DatePicker {
         self
     }
 
+    /// Sets the display pattern using YYYY, YY, MM, DD, MMM, Q, WW, HH, mm,
+    /// and ss tokens.
+    ///
+    /// For [`DatePickerType::DateTime`], the pattern may include both date and
+    /// time tokens. If it only contains date tokens, the selected time is
+    /// appended using [`time_format`](Self::time_format).
     pub fn format(mut self, format: impl Into<String>) -> Self {
         self.format = Some(format.into());
         self
     }
 
+    /// Sets the bound-value pattern using the same tokens as
+    /// [`format`](Self::format).
     pub fn value_format(mut self, format: impl Into<String>) -> Self {
         self.value_format = Some(format.into());
+        self
+    }
+
+    /// Sets the precision used by the datetime time picker and for the time
+    /// part appended to a date-only [`format`](Self::format) pattern.
+    ///
+    /// The default is `HH:mm:ss`. When `format` contains `HH:mm` or
+    /// `HH:mm:ss`, the precision is inferred from it; an explicit
+    /// `time_format` call wins over that inference.
+    pub fn time_format(mut self, format: TimeFormat) -> Self {
+        self.time_format = Some(format);
         self
     }
 
@@ -1201,6 +1234,7 @@ impl RenderOnce for DatePicker {
             prefix_icon,
             format,
             value_format,
+            time_format,
             default_value,
             unlink_panels,
             single_panel,
@@ -1227,6 +1261,7 @@ impl RenderOnce for DatePicker {
             editable,
             format,
             value_format,
+            time_format,
             default_value,
             start_placeholder,
             end_placeholder,
@@ -1428,12 +1463,17 @@ impl RenderOnce for DatePicker {
                 if is_datetime {
                     let time_state = state.clone();
                     let visible_state = state.clone();
-                    let time_text = state.read(cx).time.format("%H:%M:%S").to_string();
+                    let time_format = props.effective_time_format();
+                    let time_text = state
+                        .read(cx)
+                        .time
+                        .format(time_pattern(time_format))
+                        .to_string();
                     footer = footer.child(
                         el_time_picker()
                             .id(ElementId::NamedChild(Arc::new(id.clone()), "time".into()))
                             .size(InputSize::Small)
-                            .format(TimeFormat::HourMinuteSecond)
+                            .format(time_format)
                             .value(Some(SharedString::from(time_text)))
                             .onvisiblechange(move |open, window, cx| {
                                 visible_state.update(cx, |state, cx| {
@@ -1446,11 +1486,7 @@ impl RenderOnce for DatePicker {
                                 let Some(value) = value else {
                                     return;
                                 };
-                                let parsed = chrono::NaiveTime::parse_from_str(&value, "%H:%M:%S")
-                                    .or_else(|_| {
-                                        chrono::NaiveTime::parse_from_str(&value, "%H:%M")
-                                    });
-                                if let Ok(time) = parsed {
+                                if let Some(time) = parse_time_value(&value, time_format) {
                                     time_state.update(cx, |state, cx| {
                                         state.set_time(time, window, cx);
                                         cx.notify();
@@ -2098,13 +2134,10 @@ fn parse_bound_date(value: &str) -> Option<NaiveDate> {
 fn parse_bound_date_with(props: &DatePickerProps, value: &str) -> Option<NaiveDate> {
     let value = value.trim();
     if let Some(pattern) = props.value_format.as_deref() {
-        return NaiveDate::parse_from_str(value, &chrono_pattern(pattern)).ok();
+        return parse_date_pattern_value(value, pattern, props.picker_type);
     }
     match props.picker_type {
-        DatePickerType::DateTime => {
-            let date = value.split_once(' ').map(|(date, _)| date).unwrap_or(value);
-            NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
-        }
+        DatePickerType::DateTime => NaiveDate::parse_from_str(date_part(value), "%Y-%m-%d").ok(),
         DatePickerType::Quarter | DatePickerType::QuarterRange | DatePickerType::Quarters => {
             let (year, quarter) = value.split_once("-Q")?;
             let quarter = quarter.parse::<u32>().ok()?;
@@ -2118,22 +2151,130 @@ fn parse_bound_date_with(props: &DatePickerProps, value: &str) -> Option<NaiveDa
     }
 }
 
+fn parse_input_date_with(props: &DatePickerProps, value: &str) -> Option<NaiveDate> {
+    let value = value.trim();
+    if let Some(pattern) = props.format.as_deref()
+        && let Some(date) = parse_date_pattern_value(value, pattern, props.picker_type)
+    {
+        return Some(date);
+    }
+    parse_bound_date_with(props, value)
+}
+
+fn parse_date_pattern_value(
+    value: &str,
+    pattern: &str,
+    picker_type: DatePickerType,
+) -> Option<NaiveDate> {
+    let pattern = chrono_pattern(pattern);
+    if picker_type == DatePickerType::DateTime {
+        if pattern_has_time(&pattern) {
+            return chrono::NaiveDateTime::parse_from_str(value, &pattern)
+                .ok()
+                .map(|datetime| datetime.date());
+        }
+        let date = value
+            .rsplit_once(' ')
+            .map(|(date, _)| date)
+            .unwrap_or(value);
+        return NaiveDate::parse_from_str(date, &pattern).ok();
+    }
+    NaiveDate::parse_from_str(value, &pattern).ok()
+}
+
 fn parse_bound_time_with(props: &DatePickerProps, value: &str) -> Option<chrono::NaiveTime> {
-    if props.value_format.is_some() {
+    if props.picker_type != DatePickerType::DateTime {
         return None;
     }
     let value = value.trim();
+    if let Some(pattern) = props.value_format.as_deref() {
+        let pattern = chrono_pattern(pattern);
+        if !pattern_has_time(&pattern) {
+            return None;
+        }
+        if let Ok(datetime) = chrono::NaiveDateTime::parse_from_str(value, &pattern) {
+            return Some(datetime.time());
+        }
+    }
+    parse_time_part(value, props.effective_time_format())
+}
+
+fn parse_input_time_with(props: &DatePickerProps, value: &str) -> Option<chrono::NaiveTime> {
+    if props.picker_type != DatePickerType::DateTime {
+        return None;
+    }
+    let value = value.trim();
+    if let Some(pattern) = props.format.as_deref() {
+        let pattern = chrono_pattern(pattern);
+        if pattern_has_time(&pattern)
+            && let Ok(datetime) = chrono::NaiveDateTime::parse_from_str(value, &pattern)
+        {
+            return Some(datetime.time());
+        }
+    }
+    parse_bound_time_with(props, value)
+}
+
+fn date_part(value: &str) -> &str {
+    value
+        .rsplit_once(' ')
+        .map(|(date, _)| date)
+        .or_else(|| value.rsplit_once('T').map(|(date, _)| date))
+        .unwrap_or(value)
+}
+
+fn parse_time_part(value: &str, format: TimeFormat) -> Option<chrono::NaiveTime> {
     let time = value
-        .split_once(' ')
+        .rsplit_once(' ')
         .map(|(_, time)| time)
-        .or_else(|| value.split_once('T').map(|(_, time)| time))?;
-    chrono::NaiveTime::parse_from_str(time, "%H:%M:%S")
-        .or_else(|_| chrono::NaiveTime::parse_from_str(time, "%H:%M"))
+        .or_else(|| value.rsplit_once('T').map(|(_, time)| time))?;
+    parse_time_value(time, format)
+}
+
+fn parse_time_value(value: &str, format: TimeFormat) -> Option<chrono::NaiveTime> {
+    let fallback = match format {
+        TimeFormat::HourMinute => "%H:%M:%S",
+        TimeFormat::HourMinuteSecond => "%H:%M",
+    };
+    chrono::NaiveTime::parse_from_str(value, time_pattern(format))
+        .or_else(|_| chrono::NaiveTime::parse_from_str(value, fallback))
         .ok()
+}
+
+fn time_pattern(format: TimeFormat) -> &'static str {
+    match format {
+        TimeFormat::HourMinute => "%H:%M",
+        TimeFormat::HourMinuteSecond => "%H:%M:%S",
+    }
+}
+
+fn format_time(time: chrono::NaiveTime, format: TimeFormat) -> String {
+    time.format(time_pattern(format)).to_string()
+}
+
+fn pattern_has_time(pattern: &str) -> bool {
+    pattern_has_minutes(pattern) || pattern_has_seconds(pattern)
+}
+
+fn pattern_has_minutes(pattern: &str) -> bool {
+    pattern.contains("mm") || pattern.contains("%M")
+}
+
+fn pattern_has_seconds(pattern: &str) -> bool {
+    pattern.contains("ss") || pattern.contains("%S")
 }
 
 fn chrono_pattern(pattern: &str) -> String {
     pattern
+        .replace("%b", "MMM")
+        .replace("%Y", "YYYY")
+        .replace("%y", "YY")
+        .replace("%m", "MM")
+        .replace("%d", "DD")
+        .replace("%V", "WW")
+        .replace("%H", "HH")
+        .replace("%M", "mm")
+        .replace("%S", "ss")
         .replace("MMM", "%b")
         .replace("YYYY", "%Y")
         .replace("YY", "%y")
@@ -2146,6 +2287,15 @@ fn chrono_pattern(pattern: &str) -> String {
 }
 
 fn format_date_pattern(date: NaiveDate, pattern: &str, locale: Locale) -> String {
+    format_pattern(date, None, pattern, locale)
+}
+
+fn format_pattern(
+    date: NaiveDate,
+    time: Option<chrono::NaiveTime>,
+    pattern: &str,
+    locale: Locale,
+) -> String {
     if pattern == "%Y-%m-%d" {
         return date.format("%Y-%m-%d").to_string();
     }
@@ -2167,10 +2317,13 @@ fn format_date_pattern(date: NaiveDate, pattern: &str, locale: Locale) -> String
         if rest.starts_with("YYYY") {
             output.push_str(&format!("{:04}", date.year()));
             rest = &rest[4..];
-        } else if rest.starts_with("YY") {
+        } else if rest.starts_with("%Y") {
+            output.push_str(&format!("{:04}", date.year()));
+            rest = &rest[2..];
+        } else if rest.starts_with("YY") || rest.starts_with("%y") {
             output.push_str(&format!("{:02}", date.year().rem_euclid(100)));
             rest = &rest[2..];
-        } else if rest.starts_with("MMM") {
+        } else if rest.starts_with("MMM") || rest.starts_with("%b") {
             output.push_str(
                 locale
                     .date_picker_months()
@@ -2178,21 +2331,42 @@ fn format_date_pattern(date: NaiveDate, pattern: &str, locale: Locale) -> String
                     .map(String::as_str)
                     .unwrap_or(""),
             );
-            rest = &rest[3..];
-        } else if rest.starts_with("MM") {
+            rest = rest
+                .strip_prefix("MMM")
+                .or_else(|| rest.strip_prefix("%b"))
+                .unwrap_or(rest);
+        } else if rest.starts_with("MM") || rest.starts_with("%m") {
             output.push_str(&format!("{:02}", date.month()));
             rest = &rest[2..];
-        } else if rest.starts_with("DD") {
+        } else if rest.starts_with("DD") || rest.starts_with("%d") {
             output.push_str(&format!("{:02}", date.day()));
             rest = &rest[2..];
         } else if rest.starts_with("Q") {
             output.push_str(&((date.month() - 1) / 3 + 1).to_string());
             rest = &rest[1..];
-        } else if rest.starts_with("WW") {
+        } else if rest.starts_with("WW") || rest.starts_with("%V") {
             output.push_str(&date.format("%V").to_string());
             rest = &rest[2..];
-        } else if rest.starts_with("HH") || rest.starts_with("mm") || rest.starts_with("ss") {
-            output.push_str("00");
+        } else if rest.starts_with("HH") || rest.starts_with("%H") {
+            output.push_str(
+                &time
+                    .map(|time| time.format("%H").to_string())
+                    .unwrap_or_else(|| "00".into()),
+            );
+            rest = &rest[2..];
+        } else if rest.starts_with("mm") || rest.starts_with("%M") {
+            output.push_str(
+                &time
+                    .map(|time| time.format("%M").to_string())
+                    .unwrap_or_else(|| "00".into()),
+            );
+            rest = &rest[2..];
+        } else if rest.starts_with("ss") || rest.starts_with("%S") {
+            output.push_str(
+                &time
+                    .map(|time| time.format("%S").to_string())
+                    .unwrap_or_else(|| "00".into()),
+            );
             rest = &rest[2..];
         } else if let Some(character) = rest.chars().next() {
             output.push(character);
@@ -2308,6 +2482,72 @@ mod tests {
                 .as_ref(),
             "2026-11-28 09:30:15"
         );
+    }
+
+    #[test]
+    fn datetime_formats_date_and_time_independently() {
+        let date = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+        let time = chrono::NaiveTime::from_hms_opt(9, 30, 15).unwrap();
+        let props = DatePickerProps {
+            picker_type: DatePickerType::DateTime,
+            format: Some("DD/MM/YYYY HH:mm".into()),
+            ..DatePickerProps::default()
+        };
+        let state = DatePickerState {
+            props,
+            time,
+            ..DatePickerState::default()
+        };
+        assert_eq!(
+            state.format_display(date, Locale::English).as_ref(),
+            "28/11/2026 09:30"
+        );
+        assert_eq!(state.format_bound(date).as_ref(), "2026-11-28 09:30");
+        assert_eq!(
+            parse_input_date_with(&state.props, "28/11/2026 09:30"),
+            Some(date)
+        );
+        assert_eq!(
+            parse_input_time_with(&state.props, "28/11/2026 09:30"),
+            chrono::NaiveTime::from_hms_opt(9, 30, 0)
+        );
+        assert_eq!(state.props.effective_time_format(), TimeFormat::HourMinute);
+    }
+
+    #[test]
+    fn datetime_value_format_parses_combined_date_and_time() {
+        let date = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+        let props = DatePickerProps {
+            picker_type: DatePickerType::DateTime,
+            format: Some("YYYY-MM-DD".into()),
+            value_format: Some("YYYY/MM/DD HH:mm".into()),
+            time_format: Some(TimeFormat::HourMinute),
+            ..DatePickerProps::default()
+        };
+        let state = DatePickerState {
+            props,
+            time: chrono::NaiveTime::from_hms_opt(9, 30, 15).unwrap(),
+            ..DatePickerState::default()
+        };
+        assert_eq!(
+            state.format_display(date, Locale::English).as_ref(),
+            "2026-11-28 09:30"
+        );
+        assert_eq!(state.format_bound(date).as_ref(), "2026/11/28 09:30");
+        assert_eq!(
+            parse_bound_date_with(&state.props, "2026/11/28 09:30"),
+            Some(date)
+        );
+        assert_eq!(
+            parse_bound_time_with(&state.props, "2026/11/28 09:30"),
+            chrono::NaiveTime::from_hms_opt(9, 30, 0)
+        );
+    }
+
+    #[test]
+    fn datetime_time_format_builder_is_optional() {
+        let picker = el_date_picker().time_format(TimeFormat::HourMinute);
+        assert_eq!(picker.time_format, Some(TimeFormat::HourMinute));
     }
 
     #[test]
