@@ -313,6 +313,10 @@ radio_colors: 自定义颜色
 radio_prepare: 备货
 radio_ship: 发货
 radio_pickup: 自提
+pagination_intro: 使用有界分页器浏览服务端数据。
+pagination_page: 分页
+pagination_basic: 基础
+pagination_window: 有界分页窗口
 empty_intro: 可组合的空状态，支持可选图片、描述与操作。
 empty_page: 空状态
 empty_default: 默认

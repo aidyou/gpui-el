@@ -240,6 +240,7 @@ mod menu;
 mod message;
 pub mod motion;
 mod notification;
+mod pagination;
 mod popconfirm;
 mod popover;
 mod popup;
@@ -309,6 +310,7 @@ pub use notification::{
     NotificationOptions, NotificationPosition, NotificationStack, NotificationState,
     el_notification_stack,
 };
+pub use pagination::{PagerItem, Pagination, el_pagination, pager_items};
 pub use popconfirm::{Popconfirm, el_popconfirm};
 pub use popover::{Popover, el_popover};
 pub use popup::PopupPlacement;

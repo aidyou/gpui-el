@@ -313,6 +313,10 @@ radio_colors: Custom colors
 radio_prepare: Prepare
 radio_ship: Ship
 radio_pickup: Pickup
+pagination_intro: Page through server-side rows with a bounded pager.
+pagination_page: Pagination
+pagination_basic: Basic
+pagination_window: Bounded pager window
 empty_intro: A composable empty state with an optional image, description, and action.
 empty_page: Empty
 empty_default: Default

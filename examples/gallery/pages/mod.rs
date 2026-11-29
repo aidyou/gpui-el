@@ -23,6 +23,7 @@ pub(super) mod loading;
 pub(super) mod menu;
 pub(super) mod message;
 pub(super) mod notification;
+pub(super) mod pagination;
 pub(super) mod popconfirm;
 pub(super) mod popover;
 pub(super) mod progress;

@@ -72,6 +72,7 @@ struct Gallery {
     slider: pages::slider::State,
     input: pages::input::State,
     input_number: pages::input_number::State,
+    pagination: pages::pagination::State,
 }
 
 impl Gallery {
@@ -122,6 +123,7 @@ enum Page {
     Menu,
     Breadcrumb,
     Dropdown,
+    Pagination,
     Steps,
     Tabs,
     Loading,
@@ -154,7 +156,7 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 45] = [
+    const ALL: [Self; 46] = [
         Self::Init,
         Self::Button,
         Self::Icon,
@@ -171,6 +173,7 @@ impl Page {
         Self::Menu,
         Self::Breadcrumb,
         Self::Dropdown,
+        Self::Pagination,
         Self::Steps,
         Self::Tabs,
         Self::Loading,
@@ -220,6 +223,7 @@ impl Page {
             Self::Menu => &s.menu_intro,
             Self::Breadcrumb => &s.breadcrumb_intro,
             Self::Dropdown => &s.dropdown_intro,
+            Self::Pagination => &s.pagination_intro,
             Self::Steps => &s.steps_intro,
             Self::Tabs => &s.tabs_intro,
             Self::Loading => &s.loading_intro,
@@ -270,6 +274,7 @@ impl Page {
             Self::Menu => "menu",
             Self::Breadcrumb => "breadcrumb",
             Self::Dropdown => "dropdown",
+            Self::Pagination => "pagination",
             Self::Steps => "steps",
             Self::Tabs => "tabs",
             Self::Loading => "loading",
@@ -320,6 +325,7 @@ impl Page {
             Self::Menu => &s.menu_page,
             Self::Breadcrumb => &s.breadcrumb_page,
             Self::Dropdown => &s.dropdown_page,
+            Self::Pagination => &s.pagination_page,
             Self::Steps => &s.steps_page,
             Self::Tabs => &s.tabs_page,
             Self::Loading => &s.loading_page,
@@ -381,6 +387,7 @@ impl Page {
             ],
             Self::Breadcrumb => &["el-breadcrumb", "el-breadcrumb-item"],
             Self::Dropdown => &["el-dropdown"],
+            Self::Pagination => &["el-pagination"],
             Self::Steps => &["el-steps", "el-step"],
             Self::Tabs => &["el-tabs", "el-tab-pane"],
             Self::Loading => &["v-loading"],
@@ -516,6 +523,7 @@ impl Render for Gallery {
                                         .entry(item(Page::Menu))
                                         .entry(item(Page::Breadcrumb))
                                         .entry(item(Page::Dropdown))
+                                        .entry(item(Page::Pagination))
                                         .entry(item(Page::Steps))
                                         .entry(item(Page::Tabs)),
                                 )
@@ -575,6 +583,7 @@ impl Render for Gallery {
             Page::Menu => self.menus(s, cx),
             Page::Breadcrumb => self.breadcrumbs(s, cx),
             Page::Dropdown => self.dropdowns(s, cx),
+            Page::Pagination => self.paginations(s, cx),
             Page::Steps => self.steps(s, cx),
             Page::Tabs => self.tabs(s, cx),
             Page::Loading => self.loading(s, cx),

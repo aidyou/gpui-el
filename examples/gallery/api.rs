@@ -155,6 +155,26 @@ const ICON: &[Row] = &[
         "启动时注册自定义字体文件。",
     ),
 ];
+const PAGINATION: &[Row] = &[
+    (
+        "el_pagination(total), Pagination::new, id",
+        "usize / ElementId · call site",
+        "Create a controlled pager for server-side rows.",
+        "为服务端数据创建受控分页器。",
+    ),
+    (
+        "current, page_size, pager_count, disabled",
+        "usize / usize / usize / bool · 1 / 10 / 7 / false",
+        "Set the 1-based page, rows per page, the bounded pager width, and the disabled state.",
+        "设置从 1 开始的页码、每页行数、有界分页宽度与禁用状态。",
+    ),
+    (
+        "onchange",
+        "usize, &mut Window, &mut App",
+        "Reports the requested page after a pointer or keyboard click; the host owns the page state.",
+        "在指针或键盘点击后上报请求页码；页码状态由宿主持有。",
+    ),
+];
 const EMPTY: &[Row] = &[
     (
         "el_empty(), Empty::new, id",
@@ -3071,6 +3091,15 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::Icon => (ICON, &[]),
         Page::Container => (CONTAINER, &[]),
         Page::Empty => (EMPTY, &[]),
+        Page::Pagination => (
+            PAGINATION,
+            &[(
+                "onchange",
+                "usize, &mut Window, &mut App",
+                "The requested 1-based page.",
+                "请求的从 1 开始的页码。",
+            )],
+        ),
         Page::Layout => (LAYOUT, &[]),
         Page::Link => (LINK, LINK_EVENTS),
         Page::Text => (TEXT, &[]),
