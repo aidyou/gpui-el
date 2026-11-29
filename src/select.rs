@@ -6,9 +6,11 @@
 //! options, a 274 px popup, and keyboard navigation. The field reuses
 //! [`Input`] so filtering keeps native caret, clipboard, and IME behavior.
 //!
-//! Native differences: multiple selections are summarized as comma-separated
-//! labels instead of removable Tag chips; `Backspace` removes the last
-//! enabled selection and `onremove` reports it. Remote search is caller-driven
+//! Native differences: multiple selections render as removable tag chips in
+//! the field (first three, then a `+N` count) instead of upstream's full tag
+//! layout with collapse-tag tooltips; while filtering, the query replaces the
+//! chips. `Backspace` removes the last enabled selection and `onremove`
+//! reports every removal. Remote search is caller-driven
 //! through `filter_method`; `debounce` delays those calls and cancels stale
 //! ones, and `option_render` supplies custom option content. Removable Tag
 //! chips, collapse-tag tooltips, and imperative focus/blur exposes are not
@@ -959,21 +961,99 @@ impl RenderOnce for Select {
             .map(SharedString::as_ref)
             .collect::<Vec<_>>()
             .join(", ");
+        let theme = Theme::current(cx);
         let editing = filterable && (focused || open);
-        let display = if editing {
-            query.clone()
+        let selected_values: Vec<SharedString> = match &value {
+            SelectValue::Multiple(values) => values.clone(),
+            SelectValue::Single(value) => value.iter().cloned().collect(),
+        };
+        let show_tags = multiple && !editing && !selected_values.is_empty();
+        let display: SharedString = if show_tags {
+            SharedString::default()
+        } else if editing {
+            query.clone().into()
         } else {
-            summary.clone()
+            summary.clone().into()
         };
         let locale = Locale::current(cx);
         let placeholder = placeholder.unwrap_or_else(|| locale.select_placeholder().into());
-        let placeholder = if editing && query.is_empty() && !summary.is_empty() {
-            summary.into()
+        let placeholder = if show_tags {
+            SharedString::default()
+        } else if editing && query.is_empty() && !summary.is_empty() {
+            SharedString::from(summary)
         } else {
             placeholder
         };
+        let tag_prefix = show_tags.then(|| {
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .min_w_0()
+                .overflow_hidden();
+            const MAX_TAGS: usize = 3;
+            for (index, (selected, label)) in selected_values
+                .iter()
+                .zip(labels.iter())
+                .enumerate()
+                .take(MAX_TAGS)
+            {
+                let state = state.clone();
+                let value = selected.clone();
+                row = row.child(
+                    div()
+                        .id(ElementId::NamedChild(
+                            Arc::new(id.clone()),
+                            format!("tag-{index}").into(),
+                        ))
+                        .debug_selector(move || format!("select-tag-{index}"))
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .h(px(20.))
+                        .px(px(5.))
+                        .rounded(px(2.))
+                        .bg(rgb(theme.fill(crate::theme::Fill::Light)))
+                        .text_size(px(11.))
+                        .text_color(rgb(theme.regular_text()))
+                        .child(label.clone())
+                        .child(
+                            div()
+                                .id(ElementId::NamedChild(
+                                    Arc::new(id.clone()),
+                                    format!("tag-remove-{index}").into(),
+                                ))
+                                .debug_selector(move || format!("select-tag-remove-{index}"))
+                                .flex_none()
+                                .cursor_pointer()
+                                .focusable()
+                                .tab_stop(true)
+                                .aria_label(locale.select_remove())
+                                .role(gpui::Role::Button)
+                                .child(el_icon("close").size(10.))
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    state.update(cx, |state, cx| {
+                                        state.remove_value(value.clone(), window, cx)
+                                    });
+                                    window.refresh();
+                                }),
+                        ),
+                );
+            }
+            if selected_values.len() > MAX_TAGS {
+                row = row.child(
+                    div()
+                        .flex_none()
+                        .px(px(4.))
+                        .text_size(px(11.))
+                        .text_color(rgb(theme.secondary_text()))
+                        .child(format!("+{}", selected_values.len() - MAX_TAGS)),
+                );
+            }
+            row
+        });
         let show_clear = clearable && value.has_value() && !disabled && (focused || hovered);
-        let theme = Theme::current(cx);
         let primary: Hsla = active_color.unwrap_or(theme.colors().brand);
         let icon_color = rgb(theme.disabled_text());
         let mut suffix_items = Vec::new();
@@ -1028,6 +1108,7 @@ impl RenderOnce for Select {
             .id(ElementId::NamedChild(Arc::new(id.clone()), "input".into()))
             .value(display)
             .placeholder(placeholder)
+            .when_some(tag_prefix, |input, tags| input.prefix(tags))
             .size(size)
             .radius_small()
             .disabled(disabled)
@@ -1742,6 +1823,69 @@ mod tests {
             prefer_character_input: false,
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    #[gpui::test]
+    fn multiple_selection_shows_removable_tags(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell;
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+            values: Rc<RefCell<Vec<SharedString>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mirror = self.values.clone();
+                let current = mirror.borrow().clone();
+                div().p(px(20.)).w(px(320.)).child(
+                    el_select()
+                        .id("tag-select")
+                        .state(self.state.clone())
+                        .multiple(true)
+                        .values(current)
+                        .options(vec![
+                            SelectOption::new("daily", "Daily"),
+                            SelectOption::new("interval", "Interval"),
+                            SelectOption::new("once", "Once"),
+                            SelectOption::new("extra", "Extra"),
+                        ])
+                        .onchange(move |value, _, _| {
+                            if let SelectValue::Multiple(values) = value {
+                                *mirror.borrow_mut() = values;
+                            }
+                        }),
+                )
+            }
+        }
+        let values = Rc::new(RefCell::new(vec![
+            SharedString::from("daily"),
+            SharedString::from("interval"),
+            SharedString::from("once"),
+            SharedString::from("extra"),
+        ]));
+        let (_, view) = cx.add_window_view({
+            let values = values.clone();
+            move |_, cx| Harness {
+                state: cx.new(|_| SelectState::default()),
+                values,
+            }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("select-tag-0").is_some());
+        assert!(view.debug_bounds("select-tag-2").is_some());
+        assert!(view.debug_bounds("select-tag-3").is_none());
+        let remove = view
+            .debug_bounds("select-tag-remove-0")
+            .expect("remove tag");
+        view.simulate_click(remove.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            *values.borrow(),
+            ["interval", "once", "extra"]
+                .into_iter()
+                .map(SharedString::from)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[gpui::test]

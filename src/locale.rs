@@ -102,6 +102,7 @@ struct SelectMessages {
     no_data: String,
     no_match: String,
     clear: String,
+    remove: String,
     placeholder: String,
     create: String,
 }
@@ -227,6 +228,7 @@ impl Messages {
                 no_data: "No data".into(),
                 no_match: "No matching data".into(),
                 clear: "Clear selection".into(),
+                remove: "Remove".into(),
                 placeholder: "Select".into(),
                 create: "Create \"{value}\"".into(),
             },
@@ -359,6 +361,10 @@ impl Locale {
     pub(crate) fn select_loading(self) -> &'static str {
         &self.messages().select.loading
     }
+    pub(crate) fn select_remove(self) -> &'static str {
+        &self.messages().select.remove
+    }
+
     pub(crate) fn select_no_data(self) -> &'static str {
         &self.messages().select.no_data
     }

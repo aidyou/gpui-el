@@ -34,6 +34,7 @@ select:
   no_data: 暂无数据
   no_match: 无匹配数据
   clear: 清空选择
+  remove: 移除
   placeholder: 请选择
   create: 创建“{value}”
 auto_complete:
