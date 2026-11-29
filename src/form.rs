@@ -5,15 +5,18 @@
 //! marks, validation messages, reset, validate, and submit.
 //!
 //! Native differences: this implementation uses a shared `FormState` handle
-//! and synchronous string rules; nested property paths, async validators,
-//! automatic field registration/trigger validation, scroll-to-error, and
-//! imperative focus/blur exposes are not mapped.
+//! and synchronous string rules; nested property paths, automatic field
+//! registration/trigger validation, scroll-to-error, and imperative focus/blur
+//! exposes are not mapped. Async validation is composed by the host: call
+//! `begin_async_validation`, await the check, then `finish_async_validation`
+//! with the generation (stale results are discarded). `submit` focuses the
+//! first errored field.
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 
 use crate::{Locale, Theme, el_button, el_icon};
@@ -172,6 +175,10 @@ pub struct FormState {
     errors: BTreeMap<SharedString, SharedString>,
     config: FormConfig,
     handlers: FormHandlers,
+    /// Field focus handles registered by FormItem, for first-error focus.
+    focus: BTreeMap<SharedString, FocusHandle>,
+    /// Incremented by begin_async_validation; stale results are discarded.
+    validation_generation: u64,
 }
 
 impl FormState {
@@ -308,14 +315,56 @@ impl FormState {
         self.errors.clear();
     }
 
+    /// Starts an async validation cycle and returns its generation. A newer
+    /// cycle invalidates any result still in flight.
+    pub fn begin_async_validation(&mut self) -> u64 {
+        self.validation_generation = self.validation_generation.wrapping_add(1);
+        self.validation_generation
+    }
+
+    /// Applies async results only when their generation is still current.
+    pub fn finish_async_validation(&mut self, generation: u64, errors: Vec<FormError>) -> bool {
+        if generation != self.validation_generation {
+            return false;
+        }
+        self.errors.clear();
+        for error in errors {
+            self.errors.insert(error.prop, error.message);
+        }
+        true
+    }
+
+    /// Focuses the first field with an error, in rule order. Returns false
+    /// when there is no error or no registered field handle.
+    pub fn focus_first_error(&self, window: &mut Window, cx: &mut App) -> bool {
+        let prop = self
+            .rules
+            .iter()
+            .find(|rule| self.errors.contains_key(&rule.prop))
+            .map(|rule| rule.prop.clone())
+            .or_else(|| self.errors.keys().next().cloned());
+        let Some(prop) = prop else {
+            return false;
+        };
+        let Some(focus) = self.focus.get(&prop) else {
+            return false;
+        };
+        focus.focus(window, cx);
+        true
+    }
+
     pub fn submit(&mut self, window: &mut Window, cx: &mut App) -> bool {
         let errors = self.validate(None, cx);
         let valid = errors.is_empty();
         if let Some(handler) = self.handlers.onvalidate.clone() {
             handler(&self.model, valid, &errors, window, cx);
         }
-        if valid && let Some(handler) = self.handlers.onsubmit.clone() {
-            handler(&self.model, window, cx);
+        if valid {
+            if let Some(handler) = self.handlers.onsubmit.clone() {
+                handler(&self.model, window, cx);
+            }
+        } else {
+            self.focus_first_error(window, cx);
         }
         valid
     }
@@ -650,7 +699,7 @@ impl FormItem {
 }
 
 impl RenderOnce for FormItem {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let FormItem {
             id,
             state,
@@ -665,6 +714,11 @@ impl RenderOnce for FormItem {
             inline_message,
             status_icon,
         } = self;
+        let focus = window
+            .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        state.borrow_mut().focus.insert(prop.clone(), focus.clone());
         let config = state.borrow().config.clone();
         let error = error.or_else(|| state.borrow().error(&prop).cloned());
         let required = required.unwrap_or_else(|| {
@@ -739,6 +793,7 @@ impl RenderOnce for FormItem {
         }
         let mut item = div()
             .id(id)
+            .track_focus(&focus)
             .w_full()
             // The field group carries the label and the current validation
             // message, so assistive technology can associate both with the
@@ -787,6 +842,33 @@ impl RenderOnce for FormItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_async_results_are_discarded() {
+        let form = FormState::new();
+        let first = form.borrow_mut().begin_async_validation();
+        let second = form.borrow_mut().begin_async_validation();
+        let error = FormError {
+            prop: "email".into(),
+            message: "invalid".into(),
+        };
+        assert!(
+            !form
+                .borrow_mut()
+                .finish_async_validation(first, vec![error.clone()])
+        );
+        assert!(form.borrow().error(&"email".into()).is_none());
+        assert!(
+            form.borrow_mut()
+                .finish_async_validation(second, vec![error])
+        );
+        assert_eq!(
+            form.borrow()
+                .error(&"email".into())
+                .map(|error| error.as_ref()),
+            Some("invalid")
+        );
+    }
 
     #[test]
     fn validation_reports_required_length_and_custom_errors() {

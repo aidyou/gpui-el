@@ -1979,6 +1979,12 @@ const FORM: &[Row] = &[
         "手动或按触发器执行同步必填/长度/自定义校验、清除错误或恢复初始值。",
     ),
     (
+        "begin_async_validation, finish_async_validation, focus_first_error",
+        "u64 / Vec<FormError> / &mut Window",
+        "Start an async cycle, apply results only for the current generation, and focus the first errored field.",
+        "开始异步校验、仅应用当前代次结果，并聚焦第一个出错字段。",
+    ),
+    (
         "layout, inline, vertical, label_position, label_width",
         "FormLayout / FormLabelPosition / f32",
         "Choose horizontal, vertical, or inline rows and label geometry.",
