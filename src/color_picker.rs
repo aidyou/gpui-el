@@ -2,7 +2,9 @@
 //!
 //! Follows `color-picker.vue`, `color-picker.ts`, `color-picker.scss`, and
 //! `color-picker-panel.scss`: a square swatch, saturation/value panel, hue and
-//! alpha sliders, predefined colors, and clear/confirm actions. The panel uses
+//! alpha sliders, predefined colors, and clear/confirm actions. Presets are
+//! host-supplied; use distinct hue families so each swatch opens a visibly
+//! different saturation/value panel (achromatic colors share hue 0). The panel uses
 //! HSV directly, which is appropriate for a simple screen color picker.
 //!
 //! Native differences: custom popper configuration and imperative exposes are

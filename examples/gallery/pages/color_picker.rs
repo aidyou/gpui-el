@@ -28,13 +28,36 @@ pub(crate) fn basic_value(state: &State) -> Option<&SharedString> {
     state.basic.as_ref()
 }
 
+/// Element Plus's predefined-color example palette: one swatch per hue
+/// family, so opening different swatches shows a visibly different
+/// saturation/value panel. Achromatic colors (white/black/gray) use hue 0
+/// internally, which is why mixing them into a hue row made the panel look
+/// identical to red.
 fn presets() -> Vec<SharedString> {
     [
-        "#409eff", "#67c23a", "#e6a23c", "#f56c6c", "#909399", "#303133", "#ffffff", "#000000",
+        "#ff4500", "#ff8c00", "#ffd700", "#90ee90", "#00ced1", "#1e90ff", "#c71585", "#8e44ad",
     ]
     .into_iter()
     .map(SharedString::from)
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preset_palette_covers_distinct_hues() {
+        let presets = presets();
+        assert_eq!(presets.len(), 8);
+        for (index, preset) in presets.iter().enumerate() {
+            assert!(!preset.is_empty());
+            assert!(
+                !presets[..index].contains(preset),
+                "duplicate preset {preset}"
+            );
+        }
+    }
 }
 
 impl Gallery {
