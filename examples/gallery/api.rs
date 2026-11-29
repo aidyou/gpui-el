@@ -347,6 +347,12 @@ const SPLITTER: &[Row] = &[
         "拖动时只移动分隔线，松开后才应用尺寸。",
     ),
     (
+        "line_color, active_color, arrow_color",
+        "Hsla · border / primary / secondary",
+        "Override the divider hairline, its hover color, and the collapse-arrow color.",
+        "覆盖分隔细线、悬停色与折叠箭头颜色。",
+    ),
+    (
         "onresize_start, onresize, onresize_end",
         "usize, SplitterSizes · —",
         "Divider drag lifecycle with the divider index and the sizes in logical pixels.",
@@ -447,6 +453,12 @@ const SCROLLBAR: &[Row] = &[
         "bool / bool / f32 · false / false / 20",
         "Keep the thumbs visible, drop them for a plain overflow container, and set the minimum thumb length.",
         "常显滑块、退化为无滑块容器，以及滑块的最小长度。",
+    ),
+    (
+        "thumb_color, thumb_hover_color",
+        "Hsla · secondary @30% / @50%",
+        "Override the resting and hovered/dragged thumb colors; explicit colors are used at full opacity.",
+        "覆盖静止与悬停/拖动时的滑块颜色；显式颜色按不透明使用。",
     ),
     (
         "handle",
@@ -2543,6 +2555,12 @@ const CHECK_TAG: &[Row] = &[
         "TagType · Primary",
         "Semantic color of the checked state.",
         "选中状态的语义颜色。",
+    ),
+    (
+        "checked_color, checked_background",
+        "Hsla · —",
+        "Override the checked text and background independently of the semantic type.",
+        "独立于语义类型覆盖选中文字与底色。",
     ),
 ];
 const BUTTON_EVENTS: &[Row] = &[(

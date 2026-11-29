@@ -201,6 +201,8 @@ pub struct Scrollbar {
     onscroll: Option<ScrollHandler>,
     onreached: Option<EndReachedHandler>,
     distance: f32,
+    thumb_color: Option<gpui::Hsla>,
+    thumb_hover_color: Option<gpui::Hsla>,
 }
 
 impl Scrollbar {
@@ -236,6 +238,19 @@ impl Scrollbar {
     /// Skips the custom thumbs and leaves the plain overflow container.
     pub fn native(mut self, native: bool) -> Self {
         self.native = native;
+        self
+    }
+
+    /// Overrides the resting thumb color; the theme secondary text color at
+    /// 30% opacity by default.
+    pub fn thumb_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.thumb_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the hovered/dragged thumb color.
+    pub fn thumb_hover_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.thumb_hover_color = Some(color.into());
         self
     }
 
@@ -310,7 +325,17 @@ impl RenderOnce for Scrollbar {
         let interactive = state.read(cx).hover || state.read(cx).drag.is_some();
         let show_thumbs = !self.native && (self.always || interactive);
         let theme = Theme::current(cx);
-        let thumb_color = rgb(theme.secondary_text());
+        let thumb_base: gpui::Hsla = self
+            .thumb_color
+            .unwrap_or_else(|| rgb(theme.secondary_text()).into());
+        let thumb_idle = if self.thumb_color.is_some() {
+            thumb_base
+        } else {
+            thumb_base.opacity(0.3)
+        };
+        let thumb_hover = self
+            .thumb_hover_color
+            .unwrap_or_else(|| thumb_base.opacity(0.5));
         let min_size = if self.min_size > 0. {
             self.min_size
         } else {
@@ -368,10 +393,10 @@ impl RenderOnce for Scrollbar {
                 div()
                     .id((id.clone(), if axis == Axis::Vertical { "v" } else { "h" }))
                     .absolute()
-                    .bg(thumb_color.opacity(0.3))
+                    .bg(thumb_idle)
                     .rounded(px(RADIUS))
                     .cursor_pointer()
-                    .hover(move |style| style.bg(thumb_color.opacity(0.5)))
+                    .hover(move |style| style.bg(thumb_hover))
                     .when(axis == Axis::Vertical, |el| {
                         el.top(px(geometry.position))
                             .right(px(INSET))
@@ -509,6 +534,17 @@ impl RenderOnce for Scrollbar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumb_colors_are_optional() {
+        let idle = rgb(0x909399);
+        let hover = rgb(0x606266);
+        let scrollbar = Scrollbar::new("colors")
+            .thumb_color(idle)
+            .thumb_hover_color(hover);
+        assert_eq!(scrollbar.thumb_color, Some(idle.into()));
+        assert_eq!(scrollbar.thumb_hover_color, Some(hover.into()));
+    }
     use std::cell::RefCell;
 
     #[test]

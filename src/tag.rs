@@ -5,8 +5,8 @@
 //! itself has no hover state upstream, only its close button does.
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString,
-    Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, RenderOnce,
+    SharedString, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use crate::{
@@ -212,6 +212,7 @@ impl Tag {
         self.kind = kind;
         self
     }
+
     pub fn primary(self) -> Self {
         self.kind(TagType::Primary)
     }
@@ -475,10 +476,24 @@ pub struct CheckTag {
     checked: bool,
     disabled: bool,
     kind: TagType,
+    checked_color: Option<Hsla>,
+    checked_background: Option<Hsla>,
     onchange: Option<ChangeHandler>,
 }
 
 impl CheckTag {
+    /// Overrides the checked text color independently of the type color.
+    pub fn checked_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.checked_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the checked background independently of the tint.
+    pub fn checked_background(mut self, color: impl Into<Hsla>) -> Self {
+        self.checked_background = Some(color.into());
+        self
+    }
+
     /// Creates a default check tag with a stable GPUI element ID.
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self::default().id(id)
@@ -576,20 +591,34 @@ impl RenderOnce for CheckTag {
         } else {
             0xc0c4cc
         };
-        let (bg, text) = if self.checked {
-            (tint(8), if self.disabled { disabled_text } else { base })
+        let (bg, text): (Hsla, Hsla) = if self.checked {
+            (
+                self.checked_background
+                    .unwrap_or_else(|| rgb(tint(8)).into()),
+                if self.disabled {
+                    rgb(disabled_text).into()
+                } else {
+                    self.checked_color.unwrap_or_else(|| rgb(base).into())
+                },
+            )
         } else {
             (
-                unchecked_bg,
-                if self.disabled { disabled_text } else { INFO },
+                rgb(unchecked_bg).into(),
+                if self.disabled {
+                    rgb(disabled_text).into()
+                } else {
+                    rgb(INFO).into()
+                },
             )
         };
-        let hover_bg = if self.disabled {
+        let hover_bg: Hsla = if self.disabled {
             bg
         } else if self.checked {
-            tint(7)
+            self.checked_background
+                .map(|color| color.opacity(0.85))
+                .unwrap_or_else(|| rgb(tint(7)).into())
         } else {
-            theme.tint(INFO, 7)
+            rgb(theme.tint(INFO, 7)).into()
         };
         let accessibility_label = self.accessibility_label.or_else(|| self.label.clone());
         let content = self
@@ -607,10 +636,10 @@ impl RenderOnce for CheckTag {
             .line_height(px(tokens::font_size::BASE))
             .font_weight(FontWeight::BOLD)
             .whitespace_nowrap()
-            .bg(rgb(bg))
-            .text_color(rgb(text))
+            .bg(bg)
+            .text_color(text)
             .when(!self.disabled, |el| {
-                el.hover(move |style| style.bg(rgb(hover_bg)))
+                el.hover(move |style| style.bg(hover_bg))
             })
             .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .children(content);
@@ -655,6 +684,18 @@ impl RenderOnce for CheckTag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_tag_colors_are_separate_from_the_type() {
+        let text = rgb(0xffffff);
+        let background = rgb(0x409eff);
+        let tag = el_check_tag()
+            .checked(true)
+            .checked_color(text)
+            .checked_background(background);
+        assert_eq!(tag.checked_color, Some(text.into()));
+        assert_eq!(tag.checked_background, Some(background.into()));
+    }
 
     #[test]
     fn light_effect_state_colors() {

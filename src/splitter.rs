@@ -332,6 +332,9 @@ pub struct Splitter {
     onresize: Option<ResizeHandler>,
     onresize_end: Option<ResizeHandler>,
     oncollapse: Option<CollapseHandler>,
+    line_color: Option<gpui::Hsla>,
+    active_color: Option<gpui::Hsla>,
+    arrow_color: Option<gpui::Hsla>,
 }
 
 impl Splitter {
@@ -408,6 +411,24 @@ impl Splitter {
         handler: impl Fn(&SplitterResizeEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.onresize_end = Some(Box::new(handler));
+        self
+    }
+
+    /// Overrides the 1 px divider line color.
+    pub fn line_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.line_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the divider line color while the splitter is hovered.
+    pub fn active_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.active_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the collapse-arrow color.
+    pub fn arrow_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.arrow_color = Some(color.into());
         self
     }
 
@@ -637,9 +658,15 @@ impl RenderOnce for Splitter {
         let state = window.use_keyed_state(id.clone(), cx, |_, _| SplitterState::default());
         let owner = window.current_view();
         let theme = Theme::current(cx);
-        let line_color: gpui::Hsla = rgb(theme.border(true)).into();
-        let active_color: gpui::Hsla = rgb(crate::theme::PRIMARY).into();
-        let arrow_color: gpui::Hsla = rgb(theme.secondary_text()).into();
+        let line_color: gpui::Hsla = self
+            .line_color
+            .unwrap_or_else(|| rgb(theme.border(true)).into());
+        let active_color: gpui::Hsla = self
+            .active_color
+            .unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
+        let arrow_color: gpui::Hsla = self
+            .arrow_color
+            .unwrap_or_else(|| rgb(theme.secondary_text()).into());
         let horizontal = self.layout == SplitterLayout::Horizontal;
         let count = self.panels.len();
         let limits: Vec<(f32, f32)> = self
@@ -805,6 +832,20 @@ impl RenderOnce for Splitter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn divider_colors_are_optional() {
+        let line = rgb(0xdcdfe6);
+        let active = rgb(0x409eff);
+        let arrow = rgb(0x606266);
+        let splitter = Splitter::new("colors")
+            .line_color(line)
+            .active_color(active)
+            .arrow_color(arrow);
+        assert_eq!(splitter.line_color, Some(line.into()));
+        assert_eq!(splitter.active_color, Some(active.into()));
+        assert_eq!(splitter.arrow_color, Some(arrow.into()));
+    }
     use std::cell::RefCell;
 
     #[test]
