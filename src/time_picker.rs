@@ -112,6 +112,8 @@ struct TimePickerState {
     props: TimePickerProps,
     handlers: TimePickerHandlers,
     last_value: Option<SharedString>,
+    scrolls: [gpui::ScrollHandle; 3],
+    open_scrolled: bool,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
@@ -135,6 +137,12 @@ impl Default for TimePickerState {
             },
             handlers: TimePickerHandlers::default(),
             last_value: None,
+            scrolls: [
+                gpui::ScrollHandle::new(),
+                gpui::ScrollHandle::new(),
+                gpui::ScrollHandle::new(),
+            ],
+            open_scrolled: false,
             layer: Default::default(),
         }
     }
@@ -158,6 +166,7 @@ impl TimePickerState {
         self.open = open;
         if open {
             self.draft = self.props.value.as_ref().map(|value| value.to_string());
+            self.open_scrolled = false;
         } else {
             self.draft = None;
         }
@@ -722,6 +731,22 @@ impl RenderOnce for TimePicker {
                 ("minute", 60, time.minute),
                 ("second", 60, time.second),
             ];
+            // Center the selected value once per open, so the columns do not
+            // start at 0 with the current time scrolled out of sight.
+            if !state.read(cx).open_scrolled {
+                let height = f32::from(list_h);
+                state.update(cx, |state, _| {
+                    state.open_scrolled = true;
+                    for (index, (_, count, selected)) in columns.iter().copied().enumerate() {
+                        let max = (count as f32 * 32. - height).max(0.);
+                        let centered = selected as f32 * 32. - (height - 32.) / 2.;
+                        let y = centered.clamp(0., max);
+                        if let Some(scroll) = state.scrolls.get(index) {
+                            scroll.set_offset(point(px(0.), px(-y)));
+                        }
+                    }
+                });
+            }
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "time-picker-panel".into())
@@ -738,6 +763,12 @@ impl RenderOnce for TimePicker {
                 if index == 2 && format == TimeFormat::HourMinute {
                     continue;
                 }
+                let scroll = state
+                    .read(cx)
+                    .scrolls
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_default();
                 let mut list = div()
                     .id(ElementId::NamedChild(
                         Arc::new(id.clone()),
@@ -746,6 +777,7 @@ impl RenderOnce for TimePicker {
                     .flex_1()
                     .h(list_h)
                     .overflow_y_scroll()
+                    .track_scroll(&scroll)
                     .on_scroll(|_, _, cx| cx.stop_propagation());
                 for value in 0..count {
                     let active = value == selected;
@@ -786,7 +818,8 @@ impl RenderOnce for TimePicker {
                                     window.refresh();
                                 }
                             })
-                        });
+                        })
+                        .child(value.to_string());
                     list = list.child(cell);
                 }
                 column_lists = column_lists.child(list);
@@ -923,7 +956,9 @@ mod tests {
             cx.read_entity(&state, |state, _| {
                 state
                     .popup_bounds
-                    .map(|bounds| gpui::point(bounds.left() + px(40.), bounds.top() + px(80.)))
+                    // The opened panel centers 09:30, so one row above the
+                    // center is hour 8.
+                    .map(|bounds| gpui::point(bounds.left() + px(40.), bounds.top() + px(48.)))
             })
         });
         let Some(point) = point else {
@@ -932,7 +967,7 @@ mod tests {
         view.simulate_click(point, gpui::Modifiers::default());
         assert_eq!(
             changes.borrow().as_slice(),
-            [Some(SharedString::from("02:30"))],
+            [Some(SharedString::from("08:30"))],
             "point={point:?}, popup={:?}, open={}",
             view.update(|_, cx| cx.read_entity(&state, |state, _| state.popup_bounds)),
             view.update(|_, cx| cx.read_entity(&state, |state, _| state.open)),
