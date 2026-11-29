@@ -1875,6 +1875,12 @@ const TREE_SELECT: &[Row] = &[
         "设置静态树；复用 CascaderOption 的节点值、标签、子节点与禁用标记。",
     ),
     (
+        "lazy, onload",
+        "bool / Fn(Vec<SharedString>, &mut Window, &mut App) · false",
+        "Load children on demand for non-leaf empty nodes and report the node path.",
+        "对非叶空节点按需加载子项，并上报节点路径。",
+    ),
+    (
         "multiple, check_strictly",
         "bool · false",
         "Enable multiple values and allow parent nodes to be selected directly.",

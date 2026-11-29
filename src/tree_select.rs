@@ -33,6 +33,7 @@ impl Default for TreeSelectValue {
 type ChangeHandler = Rc<dyn Fn(TreeSelectValue, &mut Window, &mut App)>;
 type VisibleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type LoadHandler = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 struct TreeSelectProps {
@@ -276,6 +277,7 @@ struct TreeRow {
     label: SharedString,
     disabled: bool,
     has_children: bool,
+    leaf: bool,
     depth: usize,
     path: Vec<SharedString>,
 }
@@ -295,6 +297,7 @@ fn flatten_visible(
             label: option.label().clone(),
             disabled: option.is_disabled(),
             has_children: !option.child_options().is_empty(),
+            leaf: option.is_leaf(),
             depth,
             path: path.clone(),
         });
@@ -318,6 +321,7 @@ fn flatten_all(
             label: option.label().clone(),
             disabled: option.is_disabled(),
             has_children: !option.child_options().is_empty(),
+            leaf: option.is_leaf(),
             depth,
             path: path.clone(),
         });
@@ -358,6 +362,8 @@ pub struct TreeSelect {
     size: InputSize,
     disabled: bool,
     clearable: bool,
+    lazy: bool,
+    onload: Option<LoadHandler>,
     placeholder: Option<SharedString>,
     accessibility_label: Option<SharedString>,
     onchange: Option<ChangeHandler>,
@@ -385,6 +391,8 @@ impl Default for TreeSelect {
             size: InputSize::Default,
             disabled: false,
             clearable: false,
+            lazy: false,
+            onload: None,
             placeholder: None,
             accessibility_label: None,
             onchange: None,
@@ -465,6 +473,21 @@ impl TreeSelect {
     }
 
     #[track_caller]
+    /// Enables lazy child loading for non-leaf nodes with no children.
+    pub fn lazy(mut self, lazy: bool) -> Self {
+        self.lazy = lazy;
+        self
+    }
+
+    /// Receives the node path when a lazy node is activated.
+    pub fn onload(
+        mut self,
+        handler: impl Fn(Vec<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.onload = Some(Rc::new(handler));
+        self
+    }
+
     pub fn onchange(
         mut self,
         handler: impl Fn(TreeSelectValue, &mut Window, &mut App) + 'static,
@@ -540,6 +563,8 @@ impl RenderOnce for TreeSelect {
             size,
             disabled,
             clearable,
+            lazy,
+            onload,
             placeholder,
             accessibility_label,
             onchange,
@@ -769,7 +794,7 @@ impl RenderOnce for TreeSelect {
                             .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                     })
                     .child(row.label.clone());
-                if row.has_children {
+                if row.has_children || (lazy && !row.leaf) {
                     node = node.child(
                         div()
                             .id(ElementId::NamedChild(
@@ -794,9 +819,23 @@ impl RenderOnce for TreeSelect {
                             .on_click({
                                 let state = state.clone();
                                 let value = row.value.clone();
+                                let path = row.path.clone();
+                                let load = onload.clone();
+                                let has_children = row.has_children;
+                                let leaf = row.leaf;
                                 move |_, window, cx| {
                                     cx.stop_propagation();
-                                    state.update(cx, |state, _| state.toggle_expand(value.clone()));
+                                    if lazy
+                                        && !has_children
+                                        && !leaf
+                                        && let Some(handler) = &load
+                                    {
+                                        handler(path.clone(), window, cx);
+                                    } else {
+                                        state.update(cx, |state, _| {
+                                            state.toggle_expand(value.clone())
+                                        });
+                                    }
                                     window.refresh();
                                 }
                             }),
@@ -813,9 +852,18 @@ impl RenderOnce for TreeSelect {
                 node = node.on_click({
                     let state = state.clone();
                     let row = (*row).clone();
+                    let load = onload.clone();
                     move |_, window, cx| {
                         cx.stop_propagation();
-                        state.update(cx, |state, cx| state.click_row(row.clone(), window, cx));
+                        if lazy
+                            && !row.has_children
+                            && !row.leaf
+                            && let Some(handler) = &load
+                        {
+                            handler(row.path.clone(), window, cx);
+                        } else {
+                            state.update(cx, |state, cx| state.click_row(row.clone(), window, cx));
+                        }
                         window.refresh();
                     }
                 });
@@ -852,6 +900,13 @@ impl RenderOnce for TreeSelect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lazy_loading_is_configurable() {
+        let tree = el_tree_select().lazy(true).onload(|_, _, _| {});
+        assert!(tree.lazy);
+        assert!(tree.onload.is_some());
+    }
 
     fn options() -> Vec<CascaderOption> {
         vec![CascaderOption::new("root", "Root").children([
