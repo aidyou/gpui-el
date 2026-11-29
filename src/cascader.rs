@@ -60,6 +60,10 @@ impl CascaderOption {
         &self.value
     }
 
+    pub(crate) fn is_leaf(&self) -> bool {
+        self.leaf
+    }
+
     pub(crate) fn label(&self) -> &SharedString {
         &self.label
     }
