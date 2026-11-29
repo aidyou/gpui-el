@@ -30,6 +30,24 @@ const INIT: &[Row] = &[
         "Optional embedded font files. Uses the family name stored in the font.",
         "可选的嵌入字体文件；使用字体文件内部的字族名。",
     ),
+    (
+        "Theme::colors",
+        "→ SemanticColors",
+        "Resolve brand, on_brand, focus, surface, text, disabled, border, and feedback roles. Components use these defaults before instance overrides.",
+        "解析品牌、品牌前景、焦点、表面、文字、禁用、边框与反馈角色；组件先使用这些默认值，再应用实例覆盖。",
+    ),
+    (
+        "Theme::high_contrast, brand_color, focus_color, surface_color, disabled_colors",
+        "bool / Hsla · off / Element Plus defaults",
+        "Enable the WCAG-oriented text/border/focus path, or override brand/focus/surface and disabled text/fill roles.",
+        "启用面向 WCAG 的文字/边框/焦点路径，或覆盖品牌、焦点、表面与禁用文字/填充角色。",
+    ),
+    (
+        "Component active_color",
+        "Hsla · theme brand/focus",
+        "Controls share .active_color() for the active/checked accent, with .inactive_color(), .mark_color(), .handle_color(), and .focus_color() for separate roles.",
+        "常用控件统一使用 .active_color() 设置激活/选中强调色，并用 .inactive_color()、.mark_color()、.handle_color()、.focus_color() 分离其余角色。",
+    ),
 ];
 const BUTTON: &[Row] = &[
     (

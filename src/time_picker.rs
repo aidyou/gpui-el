@@ -804,7 +804,7 @@ impl RenderOnce for TimePicker {
                         .text_color(if disabled {
                             rgb(theme.disabled_text()).into()
                         } else if active {
-                            active_color.unwrap_or_else(|| rgb(crate::theme::PRIMARY).into())
+                            active_color.unwrap_or(theme.colors().brand)
                         } else {
                             rgb(theme.regular_text()).into()
                         })

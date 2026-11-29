@@ -18,7 +18,7 @@ use gpui::{
 
 use crate::{
     Direction, Theme,
-    theme::{Fill, PRIMARY, WHITE},
+    theme::{Fill, WHITE},
     tokens,
 };
 
@@ -251,7 +251,7 @@ impl RenderOnce for Radio {
         // Upstream fills the input with the primary color and centers a 4 px
         // white dot when selected; the disabled states swap in neutral fills.
         let border = theme.border(false);
-        let active_color: Hsla = self.active_color.unwrap_or_else(|| rgb(PRIMARY).into());
+        let active_color: Hsla = self.active_color.unwrap_or(theme.colors().brand);
         let inactive_color: Hsla = self.inactive_color.unwrap_or_else(|| rgb(border).into());
         let mark_color: Hsla = self.mark_color.unwrap_or_else(|| rgb(WHITE).into());
         let (input_bg, input_border, dot): (Hsla, Hsla, Hsla) = if self.disabled {

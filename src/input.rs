@@ -400,6 +400,12 @@ impl Input {
         self
     }
 
+    /// Unified active/focus color; same role as [`Self::active_border_color`].
+    pub fn active_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.active_border_color = Some(color.into().to_rgb());
+        self
+    }
+
     /// Shows a 2 px focus ring outside the field; off by default, matching
     /// upstream's `outline: none`.
     pub fn outline(mut self, outline: bool) -> Self {
@@ -1512,7 +1518,7 @@ impl RenderOnce for Input {
         };
         let showing_placeholder = value.is_empty() && !placeholder.is_empty();
 
-        let active_border = active_border_color.unwrap_or(rgb(crate::theme::PRIMARY));
+        let active_border = active_border_color.unwrap_or_else(|| theme.colors().focus.to_rgb());
         let border = if disabled {
             rgb(theme.border(true))
         } else if focused {

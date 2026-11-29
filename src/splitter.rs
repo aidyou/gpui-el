@@ -661,9 +661,7 @@ impl RenderOnce for Splitter {
         let line_color: gpui::Hsla = self
             .line_color
             .unwrap_or_else(|| rgb(theme.border(true)).into());
-        let active_color: gpui::Hsla = self
-            .active_color
-            .unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
+        let active_color: gpui::Hsla = self.active_color.unwrap_or(theme.colors().brand);
         let arrow_color: gpui::Hsla = self
             .arrow_color
             .unwrap_or_else(|| rgb(theme.secondary_text()).into());

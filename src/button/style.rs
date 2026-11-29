@@ -1,7 +1,7 @@
 //! Button tokens from Theme Chalk `common/var.scss`, `button.scss`, and
 //! `mixins/_button.scss`. Keep state colors separate from input dispatch.
 
-use crate::theme::{DANGER, Fill, INFO, PRIMARY, SUCCESS, Theme, WARNING, WHITE};
+use crate::theme::{Fill, Theme, WHITE};
 
 /// Element Plus semantic button color.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -193,15 +193,16 @@ impl Palette {
 
     pub fn resolve(theme: &Theme, kind: ButtonType, variant: ButtonVariant) -> Self {
         use ButtonVariant::*;
+        let colors = theme.colors();
         let accent = match kind {
             ButtonType::Default => None,
-            ButtonType::Primary => Some(PRIMARY),
-            ButtonType::Success => Some(SUCCESS),
-            ButtonType::Warning => Some(WARNING),
-            ButtonType::Danger => Some(DANGER),
-            ButtonType::Info => Some(INFO),
+            ButtonType::Primary => Some(colors.brand_u32()),
+            ButtonType::Success => Some(colors.success_u32()),
+            ButtonType::Warning => Some(colors.warning_u32()),
+            ButtonType::Danger => Some(colors.danger_u32()),
+            ButtonType::Info => Some(colors.info_u32()),
         };
-        let base = accent.unwrap_or(PRIMARY);
+        let base = accent.unwrap_or(colors.brand_u32());
         let tint = |n| theme.tint(base, n);
         let shade = theme.shade(base);
         let regular = theme.regular_text();

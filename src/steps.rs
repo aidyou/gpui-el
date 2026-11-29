@@ -11,10 +11,7 @@ use gpui::{
     App, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{
-    Icon, Theme, el_icon,
-    theme::{DANGER, PRIMARY, SUCCESS},
-};
+use crate::{Icon, Theme, el_icon};
 
 /// Step completion state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,16 +24,6 @@ pub enum StepStatus {
 }
 
 impl StepStatus {
-    fn color(self, theme: &Theme) -> u32 {
-        match self {
-            Self::Wait => theme.disabled_text(),
-            Self::Process => theme.primary_text(),
-            Self::Finish => PRIMARY,
-            Self::Error => DANGER,
-            Self::Success => SUCCESS,
-        }
-    }
-
     fn fills_connector(self) -> bool {
         !matches!(self, Self::Wait | Self::Process)
     }
@@ -188,6 +175,31 @@ impl Steps {
         self
     }
 
+    /// Convenience for [`Self::status_color`] with [`StepStatus::Process`].
+    pub fn active_color(self, color: impl Into<Hsla>) -> Self {
+        self.status_color(StepStatus::Process, color)
+    }
+
+    /// Convenience for [`Self::status_color`] with [`StepStatus::Finish`].
+    pub fn finish_color(self, color: impl Into<Hsla>) -> Self {
+        self.status_color(StepStatus::Finish, color)
+    }
+
+    /// Convenience for [`Self::status_color`] with [`StepStatus::Wait`].
+    pub fn inactive_color(self, color: impl Into<Hsla>) -> Self {
+        self.status_color(StepStatus::Wait, color)
+    }
+
+    /// Convenience for [`Self::status_color`] with [`StepStatus::Error`].
+    pub fn error_color(self, color: impl Into<Hsla>) -> Self {
+        self.status_color(StepStatus::Error, color)
+    }
+
+    /// Convenience for [`Self::status_color`] with [`StepStatus::Success`].
+    pub fn success_color(self, color: impl Into<Hsla>) -> Self {
+        self.status_color(StepStatus::Success, color)
+    }
+
     pub fn onchange(mut self, handler: impl Fn(usize, usize, &mut App) + 'static) -> Self {
         self.onchange = Some(Rc::new(handler));
         self
@@ -276,7 +288,16 @@ impl RenderOnce for Steps {
                 .get(status_index(status))
                 .copied()
                 .flatten()
-                .unwrap_or_else(|| rgb(status.color(&theme)).into());
+                .unwrap_or_else(|| {
+                    let colors = theme.colors();
+                    match status {
+                        StepStatus::Wait => colors.text_disabled,
+                        StepStatus::Process => colors.text_primary,
+                        StepStatus::Finish => colors.brand,
+                        StepStatus::Error => colors.danger,
+                        StepStatus::Success => colors.success,
+                    }
+                });
             let last = index + 1 == self.items.len();
             if self.simple {
                 let mut step = div()

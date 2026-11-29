@@ -17,7 +17,6 @@ use crate::{
     Theme,
     loading::inline_spinner,
     motion::{self, MotionSpeed},
-    theme::PRIMARY,
     tokens,
 };
 
@@ -345,7 +344,7 @@ impl RenderOnce for Switch {
         let active_text = self.active_text.clone();
         let inactive_text = self.inactive_text.clone();
         let core_width = core_width(self.width, &metrics);
-        let on = self.active_color.unwrap_or_else(|| rgb(PRIMARY).into());
+        let on = self.active_color.unwrap_or(theme.colors().brand);
         let off = self
             .inactive_color
             .unwrap_or_else(|| rgb(theme.border(false)).into());

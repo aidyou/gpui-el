@@ -974,7 +974,7 @@ impl RenderOnce for Select {
         };
         let show_clear = clearable && value.has_value() && !disabled && (focused || hovered);
         let theme = Theme::current(cx);
-        let primary: Hsla = active_color.unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
+        let primary: Hsla = active_color.unwrap_or(theme.colors().brand);
         let icon_color = rgb(theme.disabled_text());
         let mut suffix_items = Vec::new();
         if let Some(suffix) = suffix {

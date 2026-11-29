@@ -254,6 +254,17 @@ impl Scrollbar {
         self
     }
 
+    /// Alias for [`Self::thumb_color`], matching the active/inactive naming
+    /// used by the other controls.
+    pub fn inactive_color(self, color: impl Into<gpui::Hsla>) -> Self {
+        self.thumb_color(color)
+    }
+
+    /// Alias for [`Self::thumb_hover_color`] (hovered/dragged thumb).
+    pub fn active_color(self, color: impl Into<gpui::Hsla>) -> Self {
+        self.thumb_hover_color(color)
+    }
+
     /// Sets the minimum thumb length in logical pixels, like `min-size`.
     pub fn min_size(mut self, min_size: f32) -> Self {
         self.min_size = min_size;

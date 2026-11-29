@@ -582,7 +582,7 @@ impl RenderOnce for Slider {
         let bar_color: Hsla = if disabled {
             rgb(theme.disabled_text()).into()
         } else {
-            active_color.unwrap_or_else(|| rgb(crate::theme::PRIMARY).into())
+            active_color.unwrap_or(theme.colors().brand)
         };
         let handle_border: Hsla = if disabled {
             bar_color

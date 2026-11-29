@@ -1,3 +1,11 @@
+//! Theme tokens and resolved semantic roles.
+//!
+//! Components resolve [`Theme::colors`] for brand, focus, surface, feedback,
+//! and disabled roles instead of scattering raw color constants. Hosts can
+//! switch light/dark, enable the higher-contrast text/border/focus path, or
+//! override individual roles; explicit component-level `active_color`-style
+//! overrides remain the last step.
+
 use gpui::{App, BoxShadow, Global, Hsla, SharedString, point, px, rgb};
 
 use crate::motion::MotionSpeed;
@@ -12,6 +20,92 @@ pub struct Theme {
     pub motion_speed: MotionSpeed,
     /// Overrides native font selection; missing glyphs still use system fallback.
     pub font_family: Option<SharedString>,
+    /// Strengthens text, borders, and focus for WCAG-oriented contrast.
+    pub high_contrast: bool,
+    /// Explicit semantic overrides; `None` keeps the Element Plus default.
+    pub brand_color: Option<Hsla>,
+    pub focus_color: Option<Hsla>,
+    pub surface_color: Option<Hsla>,
+    pub success_color: Option<Hsla>,
+    pub warning_color: Option<Hsla>,
+    pub danger_color: Option<Hsla>,
+    pub info_color: Option<Hsla>,
+    /// Disabled text, then disabled fill.
+    pub disabled_colors: Option<(Hsla, Hsla)>,
+}
+
+/// Resolved semantic colors. Components should prefer these roles over the
+/// raw `PRIMARY`/`SUCCESS`/... tokens so a host theme can restyle the whole
+/// library consistently.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SemanticColors {
+    pub brand: Hsla,
+    pub on_brand: Hsla,
+    pub focus: Hsla,
+    pub surface: Hsla,
+    pub surface_overlay: Hsla,
+    pub surface_muted: Hsla,
+    pub text_primary: Hsla,
+    pub text_regular: Hsla,
+    pub text_secondary: Hsla,
+    pub text_placeholder: Hsla,
+    pub text_disabled: Hsla,
+    pub disabled_fill: Hsla,
+    pub border: Hsla,
+    pub border_light: Hsla,
+    pub success: Hsla,
+    pub warning: Hsla,
+    pub danger: Hsla,
+    pub info: Hsla,
+    pub high_contrast: bool,
+    pub dark: bool,
+}
+
+impl SemanticColors {
+    /// Opaque sRGB form of a role, for components that blend channels.
+    pub fn to_u32(color: Hsla) -> u32 {
+        let rgb = color.to_rgb();
+        let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u32;
+        (channel(rgb.r) << 16) | (channel(rgb.g) << 8) | channel(rgb.b)
+    }
+
+    pub fn brand_u32(&self) -> u32 {
+        Self::to_u32(self.brand)
+    }
+
+    pub fn success_u32(&self) -> u32 {
+        Self::to_u32(self.success)
+    }
+
+    pub fn warning_u32(&self) -> u32 {
+        Self::to_u32(self.warning)
+    }
+
+    pub fn danger_u32(&self) -> u32 {
+        Self::to_u32(self.danger)
+    }
+
+    pub fn info_u32(&self) -> u32 {
+        Self::to_u32(self.info)
+    }
+
+    /// WCAG 2.x relative-contrast ratio between two opaque colors.
+    pub fn contrast_ratio(foreground: Hsla, background: Hsla) -> f32 {
+        fn channel(value: f32) -> f32 {
+            if value <= 0.03928 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        let luminance = |color: Hsla| {
+            let rgb = color.to_rgb();
+            0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
+        };
+        let (a, b) = (luminance(foreground), luminance(background));
+        let (high, low) = if a > b { (a, b) } else { (b, a) };
+        (high + 0.05) / (low + 0.05)
+    }
 }
 
 impl Global for Theme {}
@@ -29,6 +123,15 @@ impl Theme {
             reduced_motion: false,
             motion_speed: MotionSpeed::Normal,
             font_family: None,
+            high_contrast: false,
+            brand_color: None,
+            focus_color: None,
+            surface_color: None,
+            success_color: None,
+            warning_color: None,
+            danger_color: None,
+            info_color: None,
+            disabled_colors: None,
         }
     }
 
@@ -38,6 +141,15 @@ impl Theme {
             reduced_motion: false,
             motion_speed: MotionSpeed::Normal,
             font_family: None,
+            high_contrast: false,
+            brand_color: None,
+            focus_color: None,
+            surface_color: None,
+            success_color: None,
+            warning_color: None,
+            danger_color: None,
+            info_color: None,
+            disabled_colors: None,
         }
     }
 
@@ -75,6 +187,147 @@ impl Theme {
             .map(|family| SharedString::from(*family));
         cx.set_global(DefaultFont(family.clone()));
         family
+    }
+
+    /// Enables the higher-contrast text/border/focus path.
+    pub fn high_contrast(mut self, enabled: bool) -> Self {
+        self.high_contrast = enabled;
+        self
+    }
+
+    /// Overrides the brand/accent role used by active controls.
+    pub fn brand_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.brand_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the keyboard-focus ring/outline role.
+    pub fn focus_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.focus_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the default surface role.
+    pub fn surface_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.surface_color = Some(color.into());
+        self
+    }
+
+    pub fn success_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.success_color = Some(color.into());
+        self
+    }
+
+    pub fn warning_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.warning_color = Some(color.into());
+        self
+    }
+
+    pub fn danger_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.danger_color = Some(color.into());
+        self
+    }
+
+    pub fn info_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.info_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the disabled text and fill roles.
+    pub fn disabled_colors(mut self, text: impl Into<Hsla>, fill: impl Into<Hsla>) -> Self {
+        self.disabled_colors = Some((text.into(), fill.into()));
+        self
+    }
+
+    /// Resolves the library's semantic color roles from defaults, the
+    /// high-contrast path, and explicit theme overrides.
+    pub fn colors(&self) -> SemanticColors {
+        let brand = self.brand_color.unwrap_or_else(|| {
+            rgb(if self.high_contrast {
+                mix(PRIMARY, 0, 30)
+            } else {
+                PRIMARY
+            })
+            .into()
+        });
+        let text_primary = if self.high_contrast {
+            rgb(if self.dark { WHITE } else { 0 }).into()
+        } else {
+            rgb(self.primary_text()).into()
+        };
+        let text_regular = if self.high_contrast {
+            rgb(if self.dark { 0xf2f2f2 } else { 0x1a1a1a }).into()
+        } else {
+            rgb(self.regular_text()).into()
+        };
+        let text_secondary = if self.high_contrast {
+            rgb(if self.dark { 0xd9d9d9 } else { 0x3d3d3d }).into()
+        } else {
+            rgb(self.secondary_text()).into()
+        };
+        let text_placeholder = if self.high_contrast {
+            rgb(if self.dark { 0xa6a6a6 } else { 0x595959 }).into()
+        } else {
+            rgb(self.disabled_text()).into()
+        };
+        let border = if self.high_contrast {
+            rgb(if self.dark { 0xa6a6a6 } else { 0x595959 }).into()
+        } else {
+            rgb(self.border(false)).into()
+        };
+        let border_light = if self.high_contrast {
+            rgb(if self.dark { 0x8c8c8c } else { 0x767676 }).into()
+        } else {
+            rgb(self.border_lighter()).into()
+        };
+        let focus = self.focus_color.unwrap_or_else(|| {
+            rgb(if self.high_contrast {
+                0x0057b8
+            } else {
+                PRIMARY
+            })
+            .into()
+        });
+        let (disabled_text, disabled_fill) = self.disabled_colors.unwrap_or_else(|| {
+            (
+                rgb(self.disabled_text()).into(),
+                rgb(self.fill(Fill::Light)).into(),
+            )
+        });
+        let feedback = |override_color: Option<Hsla>, base: u32| {
+            override_color.unwrap_or_else(|| {
+                rgb(if self.high_contrast {
+                    mix(base, 0, 30)
+                } else {
+                    base
+                })
+                .into()
+            })
+        };
+        SemanticColors {
+            brand,
+            on_brand: rgb(WHITE).into(),
+            focus,
+            surface: self
+                .surface_color
+                .unwrap_or_else(|| rgb(self.background()).into()),
+            surface_overlay: rgb(self.overlay_background()).into(),
+            surface_muted: rgb(self.fill(Fill::Light)).into(),
+            text_primary,
+            text_regular,
+            text_secondary,
+            text_placeholder,
+            text_disabled: disabled_text,
+            disabled_fill,
+            border,
+            border_light,
+            success: feedback(self.success_color, SUCCESS),
+            warning: feedback(self.warning_color, WARNING),
+            danger: feedback(self.danger_color, DANGER),
+            info: feedback(self.info_color, INFO),
+            high_contrast: self.high_contrast,
+            dark: self.dark,
+        }
     }
 
     pub(crate) fn background(&self) -> u32 {
@@ -335,6 +588,49 @@ pub(crate) fn mix(base: u32, target: u32, weight: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn semantic_roles_cover_defaults_high_contrast_and_overrides() {
+        let light = Theme::light().colors();
+        assert_eq!(light.brand, rgb(PRIMARY).into());
+        assert_eq!(light.surface, rgb(WHITE).into());
+        assert!(!light.high_contrast);
+        // The upstream white-on-primary pair is below 3:1; that is the
+        // documented baseline deviation the high-contrast path must fix.
+        let baseline = SemanticColors::contrast_ratio(light.on_brand, light.brand);
+        assert!(baseline < 3.0, "baseline contrast {baseline}");
+
+        let high = Theme::light().high_contrast(true).colors();
+        assert!(high.high_contrast);
+        assert!(
+            SemanticColors::contrast_ratio(high.on_brand, high.brand) >= 4.5,
+            "brand contrast"
+        );
+        assert!(
+            SemanticColors::contrast_ratio(high.text_primary, high.surface) >= 7.0,
+            "text contrast"
+        );
+        assert!(high.border != high.surface);
+
+        let overridden = Theme::light()
+            .brand_color(rgb(0x123456))
+            .focus_color(rgb(0x654321))
+            .surface_color(rgb(0xfafafa))
+            .disabled_colors(rgb(0x888888), rgb(0xeeeeee))
+            .colors();
+        assert_eq!(overridden.brand, rgb(0x123456).into());
+        assert_eq!(overridden.focus, rgb(0x654321).into());
+        assert_eq!(overridden.surface, rgb(0xfafafa).into());
+        assert_eq!(overridden.text_disabled, rgb(0x888888).into());
+        assert_eq!(overridden.disabled_fill, rgb(0xeeeeee).into());
+
+        let dark = Theme::dark().high_contrast(true).colors();
+        assert!(dark.dark && dark.high_contrast);
+        assert!(
+            SemanticColors::contrast_ratio(dark.text_primary, dark.surface) >= 7.0,
+            "dark text contrast"
+        );
+    }
 
     #[test]
     fn shared_layer_styles_match_theme_chalk() {

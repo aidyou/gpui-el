@@ -20,7 +20,7 @@ use gpui::{
 use crate::{
     Direction, Theme,
     icon::Icon,
-    theme::{Fill, PRIMARY, WHITE},
+    theme::{Fill, WHITE},
     tokens,
 };
 
@@ -264,7 +264,7 @@ impl RenderOnce for Checkbox {
         // Upstream keeps the box white, the border neutral, and switches both
         // to the primary color for the checked and indeterminate states.
         let border = theme.border(false);
-        let active_color: Hsla = self.active_color.unwrap_or_else(|| rgb(PRIMARY).into());
+        let active_color: Hsla = self.active_color.unwrap_or(theme.colors().brand);
         let inactive_color: Hsla = self.inactive_color.unwrap_or_else(|| rgb(border).into());
         let mark_color: Hsla = self.mark_color.unwrap_or_else(|| rgb(WHITE).into());
         let (box_bg, box_border, icon) = if self.disabled {

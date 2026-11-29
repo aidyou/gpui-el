@@ -334,6 +334,7 @@ pub use table::{
 pub use tabs::{TabPane, TabValue, Tabs, TabsPosition, TabsType, el_tabs};
 pub use tag::{CheckTag, Tag, TagEffect, TagSize, TagType, el_check_tag, el_tag};
 pub use text::{Text, TextSize, TextType, el_text};
+pub use theme::SemanticColors;
 pub use theme::{Theme, tokens};
 pub use time_picker::{TimeFormat, TimePicker, el_time_picker};
 pub use tooltip::{Tooltip, TooltipEffect, TooltipTrigger, el_tooltip};

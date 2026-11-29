@@ -1425,13 +1425,11 @@ fn render_panel(
     cx: &mut App,
 ) -> Div {
     let locale = Locale::current(cx);
-    let accent: Hsla = props
-        .active_color
-        .unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
+    let accent: Hsla = props.active_color.unwrap_or(theme.colors().brand);
     let range_bg: Hsla = props
         .active_color
         .map(|color| color.opacity(0.12))
-        .unwrap_or_else(|| rgb(theme.tint(crate::theme::PRIMARY, 8)).into());
+        .unwrap_or_else(|| theme.colors().brand.opacity(0.12));
     let (date, view) = state.read(cx).panel(side);
     let today = Local::now().date_naive();
     let selected = state.read(cx).selected_date();
@@ -1818,13 +1816,11 @@ fn render_unit_grid(
             start_of_unit(today, unit) == cell_date,
             props.unit_disabled(cell_date, unit),
             false,
-            props
-                .active_color
-                .unwrap_or_else(|| rgb(crate::theme::PRIMARY).into()),
+            props.active_color.unwrap_or(theme.colors().brand),
             props
                 .active_color
                 .map(|color| color.opacity(0.12))
-                .unwrap_or_else(|| rgb(theme.tint(crate::theme::PRIMARY, 8)).into()),
+                .unwrap_or_else(|| theme.colors().brand.opacity(0.12)),
             theme.clone(),
             {
                 let state = state.clone();

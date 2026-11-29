@@ -12,7 +12,7 @@ use gpui::{
     ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Locale, Theme, el_icon, theme::PRIMARY};
+use crate::{Locale, Theme, el_icon};
 
 /// A tab name, matching Element Plus string/number pane names.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -315,7 +315,7 @@ impl RenderOnce for Tabs {
         });
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
-        let accent: Hsla = self.active_color.unwrap_or_else(|| rgb(PRIMARY).into());
+        let accent: Hsla = self.active_color.unwrap_or(theme.colors().brand);
         let panes: Vec<_> = self
             .panes
             .iter()

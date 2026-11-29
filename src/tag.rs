@@ -12,7 +12,7 @@ use gpui::{
 use crate::{
     Locale, Theme,
     icon::Icon,
-    theme::{DANGER, INFO, PRIMARY, SUCCESS, WARNING, WHITE},
+    theme::{INFO, PRIMARY, WHITE},
     tokens,
 };
 
@@ -107,18 +107,19 @@ struct Paint {
     close_hover_bg: u32,
 }
 
-fn accent(kind: TagType) -> u32 {
+fn accent(theme: &Theme, kind: TagType) -> u32 {
+    let colors = theme.colors();
     match kind {
-        TagType::Primary => PRIMARY,
-        TagType::Success => SUCCESS,
-        TagType::Info => INFO,
-        TagType::Warning => WARNING,
-        TagType::Danger => DANGER,
+        TagType::Primary => colors.brand_u32(),
+        TagType::Success => colors.success_u32(),
+        TagType::Info => colors.info_u32(),
+        TagType::Warning => colors.warning_u32(),
+        TagType::Danger => colors.danger_u32(),
     }
 }
 
 fn paint(theme: &Theme, kind: TagType, effect: TagEffect) -> Paint {
-    let base = accent(kind);
+    let base = accent(theme, kind);
     let tint = |n| theme.tint(base, n);
     match effect {
         TagEffect::Light => Paint {
@@ -316,7 +317,7 @@ impl RenderOnce for Tag {
         let metrics = self.size.metrics();
         let palette = paint(&theme, self.kind, self.effect);
         let border = if self.hit {
-            accent(self.kind)
+            accent(&theme, self.kind)
         } else {
             palette.border
         };
@@ -483,15 +484,25 @@ pub struct CheckTag {
 
 impl CheckTag {
     /// Overrides the checked text color independently of the type color.
-    pub fn checked_color(mut self, color: impl Into<Hsla>) -> Self {
+    pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
         self.checked_color = Some(color.into());
         self
     }
 
     /// Overrides the checked background independently of the tint.
-    pub fn checked_background(mut self, color: impl Into<Hsla>) -> Self {
+    pub fn active_background(mut self, color: impl Into<Hsla>) -> Self {
         self.checked_background = Some(color.into());
         self
+    }
+
+    /// Compatibility alias for [`Self::active_color`].
+    pub fn checked_color(self, color: impl Into<Hsla>) -> Self {
+        self.active_color(color)
+    }
+
+    /// Compatibility alias for [`Self::active_background`].
+    pub fn checked_background(self, color: impl Into<Hsla>) -> Self {
+        self.active_background(color)
     }
 
     /// Creates a default check tag with a stable GPUI element ID.
@@ -577,7 +588,7 @@ impl CheckTag {
 impl RenderOnce for CheckTag {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let base = accent(self.kind);
+        let base = accent(&theme, self.kind);
         let tint = |n| theme.tint(base, n);
         // Upstream keys every unchecked state off `info`, except that a
         // disabled unchecked non-primary check tag uses its own type fill.
@@ -684,6 +695,7 @@ impl RenderOnce for CheckTag {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{SUCCESS, WARNING};
 
     #[test]
     fn checked_tag_colors_are_separate_from_the_type() {
