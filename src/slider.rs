@@ -150,6 +150,8 @@ pub struct Slider {
     step_marks: bool,
     active_color: Option<Hsla>,
     inactive_color: Option<Hsla>,
+    handle_color: Option<Hsla>,
+    focus_color: Option<Hsla>,
     format_tooltip: Option<TooltipFormatter>,
     marks: Vec<SliderMark>,
     accessibility_label: Option<SharedString>,
@@ -184,6 +186,8 @@ impl Default for Slider {
             step_marks: false,
             active_color: None,
             inactive_color: None,
+            handle_color: None,
+            focus_color: None,
             format_tooltip: None,
             marks: Vec::new(),
             accessibility_label: None,
@@ -318,6 +322,19 @@ impl Slider {
     /// Disabled sliders keep their neutral disabled colors.
     pub fn inactive_color(mut self, color: impl Into<Hsla>) -> Self {
         self.inactive_color = Some(color.into());
+        self
+    }
+
+    /// Sets the handle outline independently of the filled bar; the active
+    /// color by default. Disabled sliders keep their neutral disabled colors.
+    pub fn handle_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.handle_color = Some(color.into());
+        self
+    }
+
+    /// Sets the keyboard-focus ring color; the active color by default.
+    pub fn focus_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.focus_color = Some(color.into());
         self
     }
 
@@ -541,6 +558,8 @@ impl RenderOnce for Slider {
             step_marks,
             active_color,
             inactive_color,
+            handle_color,
+            focus_color,
             format_tooltip,
             marks,
             accessibility_label,
@@ -564,6 +583,16 @@ impl RenderOnce for Slider {
             rgb(theme.disabled_text()).into()
         } else {
             active_color.unwrap_or_else(|| rgb(crate::theme::PRIMARY).into())
+        };
+        let handle_border: Hsla = if disabled {
+            bar_color
+        } else {
+            handle_color.unwrap_or(bar_color)
+        };
+        let focus_ring: Hsla = if disabled {
+            bar_color
+        } else {
+            focus_color.unwrap_or(bar_color)
         };
         let stop = rgb(theme.background());
         let info = rgb(theme.secondary_text());
@@ -772,7 +801,18 @@ impl RenderOnce for Slider {
                             }
                         })
                         .tab_stop(!disabled)
-                        .when(!disabled, |el| el.cursor(CursorStyle::OpenHand))
+                        .when(!disabled, |el| {
+                            el.cursor(CursorStyle::OpenHand)
+                                .focus_visible(move |style| {
+                                    style.shadow(vec![gpui::BoxShadow {
+                                        color: focus_ring,
+                                        offset: gpui::point(px(0.), px(0.)),
+                                        blur_radius: px(0.),
+                                        spread_radius: px(2.),
+                                        inset: false,
+                                    }])
+                                })
+                        })
                         .on_mouse_down(MouseButton::Left, {
                             let state = state.clone();
                             move |event, window, cx| {
@@ -838,7 +878,7 @@ impl RenderOnce for Slider {
                             div()
                                 .rounded(px(geometry::HANDLE / 2.))
                                 .border_2()
-                                .border_color(bar_color)
+                                .border_color(handle_border)
                                 .bg(stop)
                                 .w(px(geometry::HANDLE))
                                 .h(px(geometry::HANDLE))
@@ -1410,5 +1450,22 @@ mod tests {
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
         assert_eq!(value.get(), 30., "a step right advances by the step size");
+    }
+
+    #[test]
+    fn color_roles_are_independent() {
+        let bar = rgb(0x409eff);
+        let track = rgb(0xdcdfe6);
+        let handle = rgb(0x67c23a);
+        let focus = rgb(0xf56c6c);
+        let slider = el_slider()
+            .active_color(bar)
+            .inactive_color(track)
+            .handle_color(handle)
+            .focus_color(focus);
+        assert_eq!(slider.active_color, Some(bar.into()));
+        assert_eq!(slider.inactive_color, Some(track.into()));
+        assert_eq!(slider.handle_color, Some(handle.into()));
+        assert_eq!(slider.focus_color, Some(focus.into()));
     }
 }

@@ -1991,10 +1991,10 @@ const SLIDER: &[Row] = &[
         "在手柄上以提示显示值，并可格式化；默认为原始数字。",
     ),
     (
-        "active_color, inactive_color",
-        "Hsla · primary / border",
-        "Native color overrides for the active bar and handle outline, and the inactive runway. Disabled sliders keep their neutral disabled colors.",
-        "原生颜色覆盖：进度条与手柄轮廓使用 active_color，未填充滑轨使用 inactive_color。禁用态保持中性禁用色。",
+        "active_color, inactive_color, handle_color, focus_color",
+        "Hsla · primary / border / active / active",
+        "Native color overrides for the filled bar, the inactive runway, the handle outline, and the keyboard focus ring. Disabled sliders keep their neutral disabled colors.",
+        "原生颜色覆盖：填充进度条、未填充滑轨、手柄轮廓与键盘焦点环。禁用态保持中性禁用色。",
     ),
     (
         "marks",
@@ -2073,10 +2073,10 @@ const CHECKBOX: &[Row] = &[
         "禁止触发并显示禁止光标。",
     ),
     (
-        "active_color, inactive_color",
-        "Hsla · primary / border",
-        "Native color overrides for the checked and indeterminate accent, and the unchecked outline. Disabled checkboxes keep their neutral disabled colors.",
-        "原生颜色覆盖：选中与半选强调色使用 active_color，未选中轮廓使用 inactive_color。禁用态保持中性禁用色。",
+        "active_color, inactive_color, mark_color",
+        "Hsla · primary / border / white",
+        "Native color overrides for the checked/indeterminate accent, the unchecked outline, and the check mark or dash separately. Disabled checkboxes keep their neutral disabled colors.",
+        "原生颜色覆盖：选中与半选强调色、未选中轮廓，以及独立的勾号/半选横线颜色。禁用态保持中性禁用色。",
     ),
     (
         "accessibility_label",

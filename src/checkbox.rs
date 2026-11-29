@@ -125,6 +125,8 @@ pub struct Checkbox {
     explicit_border: bool,
     active_color: Option<Hsla>,
     inactive_color: Option<Hsla>,
+    /// The check/dash color, separate from the filled box; white by default.
+    mark_color: Option<Hsla>,
     onchange: Option<ChangeHandler>,
 }
 
@@ -225,6 +227,14 @@ impl Checkbox {
         self
     }
 
+    /// Sets the check mark and indeterminate dash color independently of the
+    /// filled box; white by default. Disabled checkboxes keep their neutral
+    /// disabled mark.
+    pub fn mark_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.mark_color = Some(color.into());
+        self
+    }
+
     /// Reports the next checked state on native pointer or keyboard
     /// activation. Not emitted while disabled.
     #[track_caller]
@@ -256,24 +266,25 @@ impl RenderOnce for Checkbox {
         let border = theme.border(false);
         let active_color: Hsla = self.active_color.unwrap_or_else(|| rgb(PRIMARY).into());
         let inactive_color: Hsla = self.inactive_color.unwrap_or_else(|| rgb(border).into());
+        let mark_color: Hsla = self.mark_color.unwrap_or_else(|| rgb(WHITE).into());
         let (box_bg, box_border, icon) = if self.disabled {
             if self.checked || self.indeterminate {
                 (
                     rgb(theme.fill(Fill::ExtraLight)).into(),
                     rgb(border).into(),
-                    theme.disabled_text(),
+                    rgb(theme.disabled_text()).into(),
                 )
             } else {
                 (
                     rgb(theme.fill(Fill::Light)).into(),
                     rgb(border).into(),
-                    theme.disabled_text(),
+                    rgb(theme.disabled_text()).into(),
                 )
             }
         } else if self.checked || self.indeterminate {
-            (active_color, active_color, WHITE)
+            (active_color, active_color, mark_color)
         } else {
-            (rgb(theme.background()).into(), inactive_color, WHITE)
+            (rgb(theme.background()).into(), inactive_color, mark_color)
         };
         let label_color: Hsla = if self.disabled {
             rgb(theme.disabled_text()).into()
@@ -288,12 +299,12 @@ impl RenderOnce for Checkbox {
                 .w(px(box_size * 0.5))
                 .h(px(2.))
                 .rounded(px(tokens::radius::SMALL / 2.))
-                .bg(rgb(icon))
+                .bg(icon)
                 .into_any_element()
         } else if self.checked {
             Icon::from_pack(crate::IconPack::ElementPlus, "Check")
                 .size(box_size - 4.)
-                .color(rgb(icon))
+                .color(icon)
                 .into_any_element()
         } else {
             div().into_any_element()
@@ -949,6 +960,15 @@ mod tests {
         // The disabled checkbox sits below the group (30 px gaps).
         view.simulate_click(gpui::point(px(8.), px(142.)), gpui::Modifiers::default());
         assert_eq!(toggles.get(), 2);
+    }
+
+    #[test]
+    fn the_mark_color_is_separate_from_the_fill() {
+        let active = rgb(0x409eff);
+        let mark = rgb(0xffffff);
+        let checkbox = el_checkbox().active_color(active).mark_color(mark);
+        assert_eq!(checkbox.active_color, Some(active.into()));
+        assert_eq!(checkbox.mark_color, Some(mark.into()));
     }
 
     fn press_enter(view: &mut gpui::VisualTestContext) {
