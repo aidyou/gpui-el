@@ -574,7 +574,9 @@ impl RenderOnce for Transfer {
                 ))
                 .h(px(246.))
                 .py(px(6.))
-                .overflow_y_scroll();
+                .overflow_y_scroll()
+                // Each panel list owns the wheel, including at its edges.
+                .on_scroll(|_, _, cx| cx.stop_propagation());
             if items.is_empty() {
                 let empty = if right {
                     right_empty.take()
