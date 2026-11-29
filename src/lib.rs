@@ -242,6 +242,7 @@ mod notification;
 mod popconfirm;
 mod popover;
 mod popup;
+mod progress;
 mod radio;
 mod rate;
 mod scrollbar;
@@ -309,6 +310,7 @@ pub use notification::{
 pub use popconfirm::{Popconfirm, el_popconfirm};
 pub use popover::{Popover, el_popover};
 pub use popup::PopupPlacement;
+pub use progress::{Progress, ProgressStatus, ProgressType, el_progress};
 pub use radio::{
     Radio, RadioGroup, RadioOption, RadioSize, el_radio, el_radio_button, el_radio_group,
 };

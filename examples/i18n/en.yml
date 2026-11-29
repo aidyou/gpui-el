@@ -313,6 +313,12 @@ radio_colors: Custom colors
 radio_prepare: Prepare
 radio_ship: Ship
 radio_pickup: Pickup
+progress_intro: Show determinate line or circular progress with status colors.
+progress_page: Progress
+progress_line: Line
+progress_circle: Circle
+progress_status: Status
+progress_custom: Custom text
 rate_intro: Score with stars, with halves, sizes, colors, icons, and a read-only mode.
 rate_page: Rate
 rate_basic: Basic usage

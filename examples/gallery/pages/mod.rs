@@ -24,6 +24,7 @@ pub(super) mod message;
 pub(super) mod notification;
 pub(super) mod popconfirm;
 pub(super) mod popover;
+pub(super) mod progress;
 pub(super) mod radio;
 pub(super) mod rate;
 pub(super) mod scrollbar;

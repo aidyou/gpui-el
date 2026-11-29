@@ -3010,6 +3010,38 @@ const POPCONFIRM: &[Row] = &[
         "配置受控显隐、禁用、关闭延迟与辅助技术名称。",
     ),
 ];
+const PROGRESS: &[Row] = &[
+    (
+        "el_progress(percentage), Progress::new, id",
+        "f32 / ElementId · call site",
+        "Create a determinate progress bar; percentages outside 0-100 are clamped.",
+        "创建可确定进度条；超出 0-100 的百分比会被钳制。",
+    ),
+    (
+        "percentage, progress_type, circle",
+        "f32 / ProgressType / f32 · 0 / Line / 100",
+        "Set the controlled value and choose a line bar or a circular ring with an outer diameter.",
+        "设置受控值与线形条或指定外径的环形。",
+    ),
+    (
+        "stroke_width, show_text, text, format",
+        "f32 / bool / SharedString / Fn(f32) -> SharedString",
+        "Set the bar/ring thickness, hide the label, or replace/format the percentage text.",
+        "设置条/环厚度、隐藏标签，或替换/格式化百分比文本。",
+    ),
+    (
+        "status, color",
+        "ProgressStatus / Hsla · Default / primary",
+        "Apply success, warning, exception, or an explicit color; status wins over color.",
+        "应用成功、警告、异常或显式颜色；状态色优先于自定义色。",
+    ),
+];
+const PROGRESS_EVENTS: &[Row] = &[(
+    "none",
+    "-",
+    "Progress is fully controlled; there are no events.",
+    "进度条完全受控，没有事件。",
+)];
 const POPCONFIRM_EVENTS: &[Row] = &[(
     "onconfirm, oncancel",
     "&mut Window, &mut App",
@@ -3046,6 +3078,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::Tooltip => (TOOLTIP, TOOLTIP_EVENTS),
         Page::Popover => (POPOVER, POPOVER_EVENTS),
         Page::Popconfirm => (POPCONFIRM, POPCONFIRM_EVENTS),
+        Page::Progress => (PROGRESS, PROGRESS_EVENTS),
         Page::Switch => (SWITCH, SWITCH_EVENTS),
         Page::Checkbox => (CHECKBOX, CHECKBOX_EVENTS),
         Page::Radio => (RADIO, RADIO_EVENTS),

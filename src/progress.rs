@@ -1,0 +1,317 @@
+//! Element Plus Progress.
+//!
+//! Follows `progress.md` and Theme Chalk `progress.scss`: a determinate line
+//! bar or circular ring, 0–100 percentage, configurable stroke width, optional
+//! status color, and optional custom text. Indeterminate and striped animation
+//! are not reproduced; the value is always host-controlled.
+
+use std::sync::Arc;
+
+use gpui::{
+    App, ElementId, Hsla, IntoElement, PathBuilder, RenderOnce, SharedString, Window, canvas, div,
+    prelude::*, px, relative, rgb,
+};
+
+use crate::{Theme, tokens};
+
+/// Progress presentation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProgressType {
+    #[default]
+    Line,
+    Circle,
+}
+
+/// Semantic status color; the default uses the theme primary color.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProgressStatus {
+    #[default]
+    Default,
+    Success,
+    Warning,
+    Exception,
+}
+
+impl ProgressStatus {
+    fn color(self) -> Option<u32> {
+        match self {
+            ProgressStatus::Default => None,
+            ProgressStatus::Success => Some(0x67c23a),
+            ProgressStatus::Warning => Some(0xe6a23c),
+            ProgressStatus::Exception => Some(0xf56c6c),
+        }
+    }
+}
+
+type TextFormatter = Arc<dyn Fn(f32) -> SharedString>;
+
+/// An Element Plus progress bar.
+#[derive(IntoElement)]
+#[must_use]
+pub struct Progress {
+    id: ElementId,
+    percentage: f32,
+    kind: ProgressType,
+    stroke_width: f32,
+    diameter: f32,
+    show_text: bool,
+    status: ProgressStatus,
+    text: Option<SharedString>,
+    format: Option<TextFormatter>,
+    color: Option<Hsla>,
+}
+
+/// Creates a determinate progress bar at `percentage` (clamped to 0–100).
+#[track_caller]
+pub fn el_progress(percentage: f32) -> Progress {
+    Progress::new(percentage)
+}
+
+impl Progress {
+    #[track_caller]
+    pub fn new(percentage: f32) -> Self {
+        Self {
+            id: ElementId::CodeLocation(*std::panic::Location::caller()),
+            percentage: percentage.clamp(0., 100.),
+            kind: ProgressType::Line,
+            stroke_width: 6.,
+            diameter: 100.,
+            show_text: true,
+            status: ProgressStatus::Default,
+            text: None,
+            format: None,
+            color: None,
+        }
+    }
+
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    /// Sets the controlled percentage; values outside 0–100 are clamped.
+    pub fn percentage(mut self, percentage: f32) -> Self {
+        self.percentage = percentage.clamp(0., 100.);
+        self
+    }
+
+    pub fn progress_type(mut self, kind: ProgressType) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// A circular ring with the given outer diameter (line progress ignores it).
+    pub fn circle(mut self, diameter: f32) -> Self {
+        self.kind = ProgressType::Circle;
+        self.diameter = diameter.max(16.);
+        self
+    }
+
+    pub fn stroke_width(mut self, width: f32) -> Self {
+        self.stroke_width = width.max(1.);
+        self
+    }
+
+    pub fn show_text(mut self, show: bool) -> Self {
+        self.show_text = show;
+        self
+    }
+
+    pub fn status(mut self, status: ProgressStatus) -> Self {
+        self.status = status;
+        self
+    }
+
+    /// Replaces the percentage text; [`Self::format`] wins when both are set.
+    pub fn text(mut self, text: impl Into<SharedString>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    /// Formats the displayed percentage text.
+    pub fn format(mut self, format: impl Fn(f32) -> SharedString + 'static) -> Self {
+        self.format = Some(Arc::new(format));
+        self
+    }
+
+    /// Overrides the bar/ring color; status colors take precedence when set.
+    pub fn color(mut self, color: impl Into<Hsla>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    fn label(&self) -> SharedString {
+        if let Some(format) = &self.format {
+            return format(self.percentage);
+        }
+        if let Some(text) = &self.text {
+            return text.clone();
+        }
+        SharedString::from(format!("{}%", self.percentage.round() as i32))
+    }
+}
+
+impl RenderOnce for Progress {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let color: Hsla = self
+            .color
+            .or_else(|| self.status.color().map(|color| rgb(color).into()))
+            .unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
+        let track: Hsla = rgb(theme.fill(crate::theme::Fill::Dark)).into();
+        let text_color: Hsla = if self.status == ProgressStatus::Default {
+            rgb(theme.regular_text()).into()
+        } else {
+            color
+        };
+        let label = self.show_text.then(|| self.label());
+        let font_size = if self.kind == ProgressType::Circle {
+            16.
+        } else {
+            tokens::font_size::BASE
+        };
+        let root = div()
+            .id(self.id)
+            .role(gpui::Role::ProgressIndicator)
+            .aria_numeric_value(f64::from(self.percentage))
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(100.);
+        match self.kind {
+            ProgressType::Line => {
+                let stroke = self.stroke_width;
+                root.flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(stroke))
+                            .rounded(px(stroke / 2.))
+                            .bg(track)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(self.percentage / 100.))
+                                    .rounded(px(stroke / 2.))
+                                    .bg(color),
+                            ),
+                    )
+                    .when_some(label, |el, label| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(font_size))
+                                .text_color(text_color)
+                                .child(label),
+                        )
+                    })
+                    .into_any_element()
+            }
+            ProgressType::Circle => {
+                let diameter = self.diameter;
+                let stroke = self.stroke_width.min(diameter / 2.);
+                let radius = (diameter - stroke) / 2.;
+                let center = diameter / 2.;
+                let progress = self.percentage / 100.;
+                root.relative()
+                    .flex_none()
+                    .w(px(diameter))
+                    .h(px(diameter))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        canvas(
+                            move |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                let origin = bounds.origin;
+                                // Track ring.
+                                let mut ring = PathBuilder::stroke(px(stroke));
+                                ring.move_to(origin + gpui::point(px(center), px(center - radius)));
+                                for step in 0..=64 {
+                                    let angle = std::f32::consts::TAU * step as f32 / 64.;
+                                    ring.line_to(
+                                        origin
+                                            + gpui::point(
+                                                px(center + radius * angle.sin()),
+                                                px(center - radius * angle.cos()),
+                                            ),
+                                    );
+                                }
+                                ring.close();
+                                if let Ok(path) = ring.build() {
+                                    window.paint_path(path, track);
+                                }
+                                if progress <= 0. {
+                                    return;
+                                }
+                                let sweep = std::f32::consts::TAU * progress;
+                                let mut arc = PathBuilder::stroke(px(stroke));
+                                arc.move_to(origin + gpui::point(px(center), px(center - radius)));
+                                let steps = (64. * progress).ceil().max(2.) as usize;
+                                for step in 0..=steps {
+                                    let angle = sweep * step as f32 / steps as f32;
+                                    arc.line_to(
+                                        origin
+                                            + gpui::point(
+                                                px(center + radius * angle.sin()),
+                                                px(center - radius * angle.cos()),
+                                            ),
+                                    );
+                                }
+                                if let Ok(path) = arc.build() {
+                                    window.paint_path(path, color);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .when_some(label, |el, label| {
+                        el.child(
+                            div()
+                                .text_size(px(font_size))
+                                .text_color(text_color)
+                                .child(label),
+                        )
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percentage_and_stroke_are_clamped() {
+        let progress = el_progress(140.).stroke_width(0.);
+        assert_eq!(progress.percentage, 100.);
+        assert_eq!(progress.stroke_width, 1.);
+        let progress = el_progress(-20.).circle(4.);
+        assert_eq!(progress.percentage, 0.);
+        assert_eq!(progress.diameter, 16.);
+        assert_eq!(progress.kind, ProgressType::Circle);
+    }
+
+    #[test]
+    fn label_prefers_format_then_text_then_percentage() {
+        let progress = el_progress(42.5);
+        assert_eq!(progress.label().as_ref(), "43%");
+        let progress = progress.text("Loading");
+        assert_eq!(progress.label().as_ref(), "Loading");
+        let progress = progress.format(|value| SharedString::from(format!("{value:.1}")));
+        assert_eq!(progress.label().as_ref(), "42.5");
+    }
+
+    #[test]
+    fn status_colors_follow_theme_chalk() {
+        assert_eq!(ProgressStatus::Success.color(), Some(0x67c23a));
+        assert_eq!(ProgressStatus::Warning.color(), Some(0xe6a23c));
+        assert_eq!(ProgressStatus::Exception.color(), Some(0xf56c6c));
+        assert_eq!(ProgressStatus::Default.color(), None);
+    }
+}

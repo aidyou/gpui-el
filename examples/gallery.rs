@@ -132,6 +132,7 @@ enum Page {
     Tooltip,
     Popover,
     Popconfirm,
+    Progress,
     Switch,
     Checkbox,
     Radio,
@@ -152,7 +153,7 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 43] = [
+    const ALL: [Self; 44] = [
         Self::Init,
         Self::Button,
         Self::Icon,
@@ -179,6 +180,7 @@ impl Page {
         Self::Tooltip,
         Self::Popover,
         Self::Popconfirm,
+        Self::Progress,
         Self::Switch,
         Self::Checkbox,
         Self::Radio,
@@ -226,6 +228,7 @@ impl Page {
             Self::Tooltip => &s.tooltip_intro,
             Self::Popover => &s.popover_intro,
             Self::Popconfirm => &s.popconfirm_intro,
+            Self::Progress => &s.progress_intro,
             Self::Switch => &s.switch_intro,
             Self::Checkbox => &s.checkbox_intro,
             Self::Radio => &s.radio_intro,
@@ -274,6 +277,7 @@ impl Page {
             Self::Tooltip => "tooltip",
             Self::Popover => "popover",
             Self::Popconfirm => "popconfirm",
+            Self::Progress => "progress",
             Self::Switch => "switch",
             Self::Checkbox => "checkbox",
             Self::Radio => "radio",
@@ -322,6 +326,7 @@ impl Page {
             Self::Tooltip => &s.tooltip_page,
             Self::Popover => &s.popover_page,
             Self::Popconfirm => &s.popconfirm_page,
+            Self::Progress => &s.progress_page,
             Self::Switch => &s.switch_page,
             Self::Checkbox => &s.checkbox_page,
             Self::Radio => &s.radio_page,
@@ -381,6 +386,7 @@ impl Page {
             Self::Tooltip => &["el-tooltip"],
             Self::Popover => &["el-popover"],
             Self::Popconfirm => &["el-popconfirm"],
+            Self::Progress => &["el-progress"],
             Self::Switch => &["el-switch"],
             Self::Checkbox => &["el-checkbox", "el-checkbox-group"],
             Self::Radio => &["el-radio", "el-radio-group"],
@@ -518,7 +524,8 @@ impl Render for Gallery {
                                         .entry(item(Page::Notification))
                                         .entry(item(Page::Tooltip))
                                         .entry(item(Page::Popover))
-                                        .entry(item(Page::Popconfirm)),
+                                        .entry(item(Page::Popconfirm))
+                                        .entry(item(Page::Progress)),
                                 )
                                 .entry(
                                     el_sub_menu("form", s.form.as_str())
@@ -572,6 +579,7 @@ impl Render for Gallery {
             Page::Tooltip => self.tooltips(s, cx),
             Page::Popover => self.popovers(s, cx),
             Page::Popconfirm => self.popconfirms(s, cx),
+            Page::Progress => self.progresses(s, cx),
             Page::Switch => self.switches(s, cx),
             Page::Checkbox => self.checkboxes(s, cx),
             Page::Radio => self.radios(s, cx),

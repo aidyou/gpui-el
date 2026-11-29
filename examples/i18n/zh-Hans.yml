@@ -313,6 +313,12 @@ radio_colors: 自定义颜色
 radio_prepare: 备货
 radio_ship: 发货
 radio_pickup: 自提
+progress_intro: 展示可确定的线性或环形进度，并支持状态色。
+progress_page: 进度条
+progress_line: 线形
+progress_circle: 环形
+progress_status: 状态
+progress_custom: 自定义文本
 rate_intro: 用星形打分，支持半星、尺寸、颜色、图标与只读模式。
 rate_page: Rate 评分
 rate_basic: 基础用法
