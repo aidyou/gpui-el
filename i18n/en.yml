@@ -3,6 +3,8 @@ navigation:
   dropdown_toggle: Toggle dropdown
   tabs_add: Add tab
   tabs_close: Close tab
+empty:
+  description: No data
 button:
   loading: Loading
 menu:

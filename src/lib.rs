@@ -223,6 +223,7 @@ mod date_picker;
 mod dialog;
 mod drawer;
 mod dropdown;
+mod empty;
 mod error;
 mod feedback;
 mod form;
@@ -280,6 +281,7 @@ pub use date_picker::{DatePicker, DatePickerType, el_date_picker};
 pub use dialog::{Dialog, el_dialog};
 pub use drawer::{Drawer, DrawerDirection, DrawerSize, el_drawer};
 pub use dropdown::{Dropdown, DropdownItem, DropdownTrigger, el_dropdown};
+pub use empty::{Empty, el_empty};
 pub use error::{Error, Result};
 pub use feedback::{FeedbackEffect, FeedbackType};
 pub use form::{

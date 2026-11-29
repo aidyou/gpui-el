@@ -33,6 +33,7 @@ struct Messages {
     transfer: TransferMessages,
     popconfirm: PopconfirmMessages,
     form: FormMessages,
+    empty: EmptyMessages,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +49,12 @@ struct NavigationMessages {
     dropdown_toggle: String,
     tabs_add: String,
     tabs_close: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyMessages {
+    description: String,
 }
 
 #[derive(Deserialize)]
@@ -290,6 +297,9 @@ impl Messages {
                 min: "{label} must be at least {min} characters".into(),
                 max: "{label} must be at most {max} characters".into(),
             },
+            empty: EmptyMessages {
+                description: "No data".into(),
+            },
         }
     }
 }
@@ -327,6 +337,10 @@ impl Locale {
     pub(crate) fn tag_close(self) -> &'static str {
         &self.messages().tag.close
     }
+    pub(crate) fn empty_description(self) -> &'static str {
+        &self.messages().empty.description
+    }
+
     pub(crate) fn table_messages(self) -> &'static TableMessages {
         &self.messages().table
     }
@@ -552,6 +566,8 @@ mod tests {
             Locale::SimplifiedChinese.form_min(),
             "{label}至少需要 {min} 个字符"
         );
+        assert_eq!(Locale::default().empty_description(), "No data");
+        assert_eq!(Locale::SimplifiedChinese.empty_description(), "暂无数据");
     }
 
     #[test]

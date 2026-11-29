@@ -313,6 +313,10 @@ radio_colors: 自定义颜色
 radio_prepare: 备货
 radio_ship: 发货
 radio_pickup: 自提
+empty_intro: 可组合的空状态，支持可选图片、描述与操作。
+empty_page: 空状态
+empty_default: 默认
+empty_custom: 自定义描述与操作
 progress_intro: 展示可确定的线性或环形进度，并支持状态色。
 progress_page: 进度条
 progress_line: 线形

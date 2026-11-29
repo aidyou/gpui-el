@@ -3,6 +3,8 @@ navigation:
   dropdown_toggle: 切换下拉菜单
   tabs_add: 添加标签页
   tabs_close: 关闭标签页
+empty:
+  description: 暂无数据
 button:
   loading: 加载中
 menu:

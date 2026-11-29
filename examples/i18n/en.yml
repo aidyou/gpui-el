@@ -313,6 +313,10 @@ radio_colors: Custom colors
 radio_prepare: Prepare
 radio_ship: Ship
 radio_pickup: Pickup
+empty_intro: A composable empty state with an optional image, description, and action.
+empty_page: Empty
+empty_default: Default
+empty_custom: Custom description and action
 progress_intro: Show determinate line or circular progress with status colors.
 progress_page: Progress
 progress_line: Line

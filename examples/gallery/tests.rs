@@ -136,14 +136,15 @@ fn gallery_time_picker_panel_is_visible_and_selects_hours(cx: &mut gpui::TestApp
         panel.top() >= target.bottom() && panel.top() < target.bottom() + px(20.),
         "panel={panel:?}, target={target:?}"
     );
+    // The opened panel centers 09:30; two rows below the center is hour 10.
     view.simulate_click(
-        gpui::point(panel.left() + px(40.), panel.top() + px(80.)),
+        gpui::point(panel.left() + px(40.), panel.top() + px(128.)),
         gpui::Modifiers::default(),
     );
     gallery.update(cx, |gallery, _| {
         assert_eq!(
             pages::time_picker::basic_value(&gallery.time_picker).map(|value| value.as_ref()),
-            Some("02:30")
+            Some("10:30")
         );
     });
 }

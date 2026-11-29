@@ -110,6 +110,7 @@ enum Page {
     Icon,
     Init,
     Container,
+    Empty,
     Layout,
     Link,
     Text,
@@ -153,11 +154,12 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 44] = [
+    const ALL: [Self; 45] = [
         Self::Init,
         Self::Button,
         Self::Icon,
         Self::Container,
+        Self::Empty,
         Self::Layout,
         Self::Link,
         Self::Text,
@@ -206,6 +208,7 @@ impl Page {
             Self::Icon => &s.icon_intro,
             Self::Init => &s.init_intro,
             Self::Container => &s.container_intro,
+            Self::Empty => &s.empty_intro,
             Self::Layout => &s.layout_intro,
             Self::Link => &s.link_intro,
             Self::Text => &s.text_intro,
@@ -255,6 +258,7 @@ impl Page {
             Self::Icon => "icon",
             Self::Init => "init",
             Self::Container => "container",
+            Self::Empty => "empty",
             Self::Layout => "layout",
             Self::Link => "link",
             Self::Text => "text",
@@ -304,6 +308,7 @@ impl Page {
             Self::Icon => &s.icon_page,
             Self::Init => &s.init_title,
             Self::Container => &s.container_page,
+            Self::Empty => &s.empty_page,
             Self::Layout => &s.layout_page,
             Self::Link => &s.link_page,
             Self::Text => &s.text_page,
@@ -359,6 +364,7 @@ impl Page {
                 "el-main",
                 "el-footer",
             ],
+            Self::Empty => &["el-empty"],
             Self::Layout => &["el-row", "el-col"],
             Self::Link => &["el-link"],
             Self::Text => &["el-text"],
@@ -557,6 +563,7 @@ impl Render for Gallery {
             Page::Icon => self.icons(window, s, cx),
             Page::Init => self.initialization(s, cx),
             Page::Container => self.containers(s, cx),
+            Page::Empty => self.empties(s, cx),
             Page::Layout => self.grids(s, cx),
             Page::Link => self.links(s, cx),
             Page::Text => self.texts(s, cx),

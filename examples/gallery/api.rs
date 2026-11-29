@@ -155,6 +155,20 @@ const ICON: &[Row] = &[
         "启动时注册自定义字体文件。",
     ),
 ];
+const EMPTY: &[Row] = &[
+    (
+        "el_empty(), Empty::new, id",
+        "ElementId · call site",
+        "Create a composable empty state.",
+        "创建可组合的空状态。",
+    ),
+    (
+        "description, image, image_size, action",
+        "SharedString / IntoElement / f32 / IntoElement",
+        "Replace the locale description, add an illustration, size the image slot, and add an action row.",
+        "替换本地化描述、添加插图、设置图片尺寸并添加操作行。",
+    ),
+];
 const CONTAINER: &[Row] = &[
     (
         "el_container(), Container::new",
@@ -3056,6 +3070,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::Button => (BUTTON, BUTTON_EVENTS),
         Page::Icon => (ICON, &[]),
         Page::Container => (CONTAINER, &[]),
+        Page::Empty => (EMPTY, &[]),
         Page::Layout => (LAYOUT, &[]),
         Page::Link => (LINK, LINK_EVENTS),
         Page::Text => (TEXT, &[]),
