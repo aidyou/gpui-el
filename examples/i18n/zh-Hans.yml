@@ -81,6 +81,7 @@ steps_profile: 资料
 steps_profile_desc: 填写资料
 steps_done: 完成
 steps_done_desc: 检查并完成
+tabs_overflow: 溢出标签页
 tabs_basic: 基本标签页
 tabs_card: 卡片标签页
 tabs_border_card: 边框卡片标签页

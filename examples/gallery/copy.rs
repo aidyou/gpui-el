@@ -132,6 +132,7 @@ copy_fields!(
     steps_done,
     steps_done_desc,
     tabs_basic,
+    tabs_overflow,
     tabs_card,
     tabs_border_card,
     tabs_position,

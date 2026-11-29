@@ -81,6 +81,7 @@ steps_profile: Profile
 steps_profile_desc: Fill in profile details
 steps_done: Done
 steps_done_desc: Review and finish
+tabs_overflow: Overflowing tabs
 tabs_basic: Basic tabs
 tabs_card: Card tabs
 tabs_border_card: Border card tabs

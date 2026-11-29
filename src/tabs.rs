@@ -3,7 +3,8 @@
 //! Follows `tabs.md`, `tabs.tsx`, `tab-pane.ts`, and Theme Chalk `tabs.scss`:
 //! line/card/border-card styles, four positions, stretch, controlled or
 //! default selection, synchronous before-leave, keyboard navigation,
-//! closable/addable/editable tabs, and lazy panes.
+//! closable/addable/editable tabs, horizontal overflow navigation, and lazy
+//! panes.
 
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
@@ -13,6 +14,69 @@ use gpui::{
 };
 
 use crate::{Locale, Theme, el_icon};
+
+struct TabScrollButton {
+    id: ElementId,
+    debug: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    enabled: bool,
+    forward: bool,
+    scroll: ScrollHandle,
+    text: Hsla,
+    hover_background: Hsla,
+}
+
+fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
+    let TabScrollButton {
+        id,
+        debug,
+        icon,
+        label,
+        enabled,
+        forward,
+        scroll,
+        text,
+        hover_background,
+    } = button;
+    let mut element = div()
+        .id(id)
+        .debug_selector(move || debug.into())
+        .flex_shrink_0()
+        .w(px(24.))
+        .h(px(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .text_color(text)
+        .role(gpui::Role::Button)
+        .aria_label(label);
+    if enabled {
+        element = element
+            .cursor_pointer()
+            .focusable()
+            .tab_stop(true)
+            .hover(move |style| style.bg(hover_background))
+            .on_click(move |_, window, cx| {
+                let viewport = scroll.bounds().size.width;
+                let offset = scroll.offset();
+                let max = scroll.max_offset().x;
+                let page = (viewport * 0.8).max(px(40.));
+                let x = if forward {
+                    (offset.x - page).max(-max)
+                } else {
+                    (offset.x + page).min(px(0.))
+                };
+                scroll.set_offset(point(x, offset.y));
+                window.refresh();
+                cx.stop_propagation();
+            });
+    } else {
+        element = element.opacity(0.35);
+    }
+    element.child(el_icon(icon).size(16.))
+}
 
 /// A tab name, matching Element Plus string/number pane names.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -281,6 +345,12 @@ struct TabsState {
     /// Last measured tab bounds, for keeping the active tab visible.
     bounds: std::collections::HashMap<TabValue, Bounds<Pixels>>,
     scroll: ScrollHandle,
+    /// Whether the horizontal tab strip needs scroll buttons.
+    overflow: bool,
+    /// Last measured viewport width of the horizontal tab strip.
+    viewport: Pixels,
+    /// Active tab already revealed, so manual scrolling is not undone.
+    scrolled_active: Option<TabValue>,
 }
 
 impl RenderOnce for Tabs {
@@ -575,18 +645,17 @@ impl RenderOnce for Tabs {
                     .child(el_icon("plus").size(12.)),
             );
         }
-        if !vertical && !self.stretch {
-            // A scrolling flex row has no intrinsic width in Taffy, so give
-            // the strip the measured sum of its tabs. The first frame falls
-            // back to auto sizing and the second frame scrolls.
-            let measured = state
-                .read(cx)
-                .bounds
-                .values()
-                .fold(px(0.), |total, bounds| total + bounds.size.width);
-            if measured > px(0.) {
-                nav = nav.w(measured + if addable { px(30.) } else { px(0.) });
-            }
+        // A scrolling flex row has no intrinsic width in Taffy, so give the
+        // strip the measured sum of its tabs. The first frame falls back to
+        // auto sizing and the second frame scrolls.
+        let measured_nav = state
+            .read(cx)
+            .bounds
+            .values()
+            .fold(px(0.), |total, bounds| total + bounds.size.width)
+            + if addable { px(30.) } else { px(0.) };
+        if !vertical && !self.stretch && measured_nav > px(0.) {
+            nav = nav.w(measured_nav);
         }
         let mut header = div()
             .id(ElementId::NamedChild(
@@ -604,6 +673,50 @@ impl RenderOnce for Tabs {
             header = header.child(nav);
         } else {
             let scroll = state.read(cx).scroll.clone();
+            let overflow = state.read(cx).overflow && !self.stretch;
+            let overflow_state = state.clone();
+            let overflow_scroll = scroll.clone();
+            window.defer(cx, move |window, cx| {
+                let viewport = overflow_scroll.bounds().size.width;
+                if viewport <= px(0.) {
+                    return;
+                }
+                let arrows = if overflow_state.read(cx).overflow {
+                    px(48.)
+                } else {
+                    px(0.)
+                };
+                let overflow = !self.stretch && measured_nav > viewport + arrows + px(1.);
+                let changed = {
+                    let state = overflow_state.read(cx);
+                    state.overflow != overflow || (state.viewport - viewport).abs() > px(0.5)
+                };
+                if changed {
+                    overflow_state.update(cx, |state, _| {
+                        state.overflow = overflow;
+                        if (state.viewport - viewport).abs() > px(0.5) {
+                            state.scrolled_active = None;
+                        }
+                        state.viewport = viewport;
+                    });
+                    window.refresh();
+                }
+            });
+            let offset = scroll.offset();
+            let max = scroll.max_offset().x;
+            if overflow {
+                header = header.child(tab_scroll_button(TabScrollButton {
+                    id: ElementId::NamedChild(Arc::new(self.id.clone()), "scroll-prev".into()),
+                    debug: "tabs-scroll-prev",
+                    icon: "arrow-left",
+                    label: locale.tabs_scroll_left(),
+                    enabled: offset.x < px(-0.5),
+                    forward: false,
+                    scroll: scroll.clone(),
+                    text: theme.colors().text_secondary,
+                    hover_background: theme.colors().surface_muted,
+                }));
+            }
             header = header.child(
                 div()
                     .id(ElementId::NamedChild(
@@ -615,21 +728,41 @@ impl RenderOnce for Tabs {
                     .min_w_0()
                     .overflow_x_scroll()
                     .track_scroll(&scroll)
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                    .on_scroll(|_, window, cx| {
+                        window.refresh();
+                        cx.stop_propagation();
+                    })
                     .child(nav),
             );
+            if overflow {
+                header = header.child(tab_scroll_button(TabScrollButton {
+                    id: ElementId::NamedChild(Arc::new(self.id.clone()), "scroll-next".into()),
+                    debug: "tabs-scroll-next",
+                    icon: "arrow-right",
+                    label: locale.tabs_scroll_right(),
+                    enabled: offset.x > -max + px(0.5),
+                    forward: true,
+                    scroll: scroll.clone(),
+                    text: theme.colors().text_secondary,
+                    hover_background: theme.colors().surface_muted,
+                }));
+            }
             // Keep the active tab reachable when the strip is narrower than
             // its tabs: scroll it into the visible range after layout.
             let scroll_state = state.clone();
             let active_name = current.clone();
             window.defer(cx, move |window, cx| {
-                let (bounds, scroll) = {
+                let (bounds, scroll, scrolled) = {
                     let state = scroll_state.read(cx);
                     (
                         state.bounds.get(&active_name).copied(),
                         state.scroll.clone(),
+                        state.scrolled_active.as_ref() == Some(&active_name),
                     )
                 };
+                if scrolled {
+                    return;
+                }
                 let Some(bounds) = bounds else {
                     return;
                 };
@@ -651,6 +784,9 @@ impl RenderOnce for Tabs {
                     scroll.set_offset(point(x, offset.y));
                     window.refresh();
                 }
+                scroll_state.update(cx, |state, _| {
+                    state.scrolled_active = Some(active_name);
+                });
             });
         }
         if self.kind == TabsType::BorderCard {
@@ -744,6 +880,7 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("pane-active-0").is_some());
         assert!(view.debug_bounds("pane-active-1").is_none());
+        assert!(view.debug_bounds("tabs-scroll-next").is_none());
         let second = view.debug_bounds("tab-1").expect("second tab");
         view.simulate_click(second.center(), gpui::Modifiers::default());
         view.update(|window, cx| window.draw(cx).clear(cx));
@@ -753,6 +890,44 @@ mod tests {
         view.simulate_click(disabled.center(), gpui::Modifiers::default());
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("pane-active-1").is_some());
+    }
+
+    #[gpui::test]
+    fn overflowing_tabs_use_prev_next_scroll_buttons(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mut tabs = el_tabs().id("overflow-tabs");
+                for index in 0..16 {
+                    tabs = tabs.pane(
+                        TabPane::new(index, format!("Tab {index}"))
+                            .content(format!("Pane {index}")),
+                    );
+                }
+                div().w(px(420.)).h(px(300.)).child(tabs)
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(420.), px(300.)));
+        for _ in 0..4 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(view.debug_bounds("tabs-scroll-prev").is_some());
+        let next = view
+            .debug_bounds("tabs-scroll-next")
+            .expect("next scroll button");
+        let before = view.debug_bounds("tab-15").expect("last tab").left();
+        view.simulate_click(next.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let after = view.debug_bounds("tab-15").expect("last tab").left();
+        assert!(after < before, "before={before:?}, after={after:?}");
+        let prev = view
+            .debug_bounds("tabs-scroll-prev")
+            .expect("previous scroll button");
+        view.simulate_click(prev.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let restored = view.debug_bounds("tab-15").expect("last tab").left();
+        assert!(restored > after);
     }
 
     #[gpui::test]

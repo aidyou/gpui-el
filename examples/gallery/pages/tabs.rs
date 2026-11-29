@@ -22,6 +22,22 @@ impl Gallery {
             ))
             .child(self.section(
                 cx,
+                "tabs-overflow",
+                &s.tabs_overflow,
+                || "el_tabs() // overflow scrolls with prev/next buttons".into(),
+                {
+                    let mut tabs = el_tabs().id("tabs-overflow-demo");
+                    for index in 0..10 {
+                        tabs = tabs.pane(
+                            TabPane::new(index, format!("Tab {index}"))
+                                .content(format!("Pane {index}")),
+                        );
+                    }
+                    div().w(px(360.)).child(tabs)
+                },
+            ))
+            .child(self.section(
+                cx,
                 "tabs-card",
                 &s.tabs_card,
                 || "el_tabs().kind(TabsType::Card).stretch(true);".into(),

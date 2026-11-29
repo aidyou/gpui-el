@@ -49,6 +49,8 @@ struct NavigationMessages {
     dropdown_toggle: String,
     tabs_add: String,
     tabs_close: String,
+    tabs_scroll_left: String,
+    tabs_scroll_right: String,
 }
 
 #[derive(Deserialize)]
@@ -197,6 +199,8 @@ impl Messages {
                 dropdown_toggle: "Toggle dropdown".into(),
                 tabs_add: "Add tab".into(),
                 tabs_close: "Close tab".into(),
+                tabs_scroll_left: "Scroll tabs left".into(),
+                tabs_scroll_right: "Scroll tabs right".into(),
             },
             button: ButtonMessages {
                 loading: "Loading".into(),
@@ -343,6 +347,12 @@ impl Locale {
     }
     pub(crate) fn tabs_close(self) -> &'static str {
         &self.messages().navigation.tabs_close
+    }
+    pub(crate) fn tabs_scroll_left(self) -> &'static str {
+        &self.messages().navigation.tabs_scroll_left
+    }
+    pub(crate) fn tabs_scroll_right(self) -> &'static str {
+        &self.messages().navigation.tabs_scroll_right
     }
     pub(crate) fn tag_close(self) -> &'static str {
         &self.messages().tag.close
@@ -591,6 +601,11 @@ mod tests {
         assert_eq!(Locale::SimplifiedChinese.tabs_add(), "添加标签页");
         assert_eq!(Locale::default().tabs_close(), "Close tab");
         assert_eq!(Locale::SimplifiedChinese.tabs_close(), "关闭标签页");
+        assert_eq!(Locale::default().tabs_scroll_left(), "Scroll tabs left");
+        assert_eq!(
+            Locale::SimplifiedChinese.tabs_scroll_right(),
+            "向右滚动标签页"
+        );
         assert_eq!(Locale::default().popconfirm_confirm(), "Confirm");
         assert_eq!(Locale::SimplifiedChinese.popconfirm_confirm(), "确定");
         assert_eq!(Locale::default().popconfirm_cancel(), "Cancel");

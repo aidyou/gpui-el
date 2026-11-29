@@ -2,6 +2,8 @@ navigation:
   breadcrumb: Breadcrumb
   dropdown_toggle: Toggle dropdown
   tabs_add: Add tab
+  tabs_scroll_left: Scroll tabs left
+  tabs_scroll_right: Scroll tabs right
   tabs_close: Close tab
 empty:
   description: No data
