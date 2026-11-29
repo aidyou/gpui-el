@@ -9,8 +9,10 @@
 //! Native differences: multiple selections are summarized as comma-separated
 //! labels instead of removable Tag chips; `Backspace` removes the last
 //! enabled selection and `onremove` reports it. Remote search is caller-driven
-//! through `filter_method`; debounce, custom option rendering, collapse-tag
-//! tooltips, and imperative focus/blur exposes are not mapped.
+//! through `filter_method`; `debounce` delays those calls and cancels stale
+//! ones, and `option_render` supplies custom option content. Removable Tag
+//! chips, collapse-tag tooltips, and imperative focus/blur exposes are not
+//! mapped.
 
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
@@ -90,6 +92,7 @@ type VisibleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type ValueHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type FilterMethod = Arc<dyn Fn(&str, &mut Window, &mut App)>;
+type OptionRender = Rc<dyn Fn(&SelectOption) -> AnyElement>;
 
 #[derive(Clone)]
 struct SelectProps {
@@ -103,6 +106,7 @@ struct SelectProps {
     reserve_keyword: bool,
     value_on_clear: Option<SharedString>,
     filter_method: Option<FilterMethod>,
+    debounce: std::time::Duration,
     allow_create: bool,
     default_first_option: bool,
 }
@@ -120,6 +124,7 @@ impl Default for SelectProps {
             reserve_keyword: true,
             value_on_clear: None,
             filter_method: None,
+            debounce: std::time::Duration::ZERO,
             allow_create: false,
             default_first_option: false,
         }
@@ -152,6 +157,7 @@ struct SelectState {
     last_value: SelectValue,
     scroll: gpui::ScrollHandle,
     last_active: Option<usize>,
+    filter_task: Option<gpui::Task<()>>,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
@@ -201,7 +207,19 @@ impl SelectState {
             None
         };
         if let Some(handler) = self.props.filter_method.clone() {
-            handler(&self.query, window, cx);
+            if self.props.debounce.is_zero() {
+                handler(&self.query, window, cx);
+            } else {
+                // A newer query replaces the pending task and cancels the
+                // stale call.
+                let query = self.query.clone();
+                let delay = self.props.debounce;
+                let task = window.spawn(cx, async move |cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = cx.update(|window, cx| handler(&query, window, cx));
+                });
+                self.filter_task = Some(task);
+            }
         }
     }
 
@@ -523,6 +541,8 @@ pub struct Select {
     no_data_text: Option<SharedString>,
     no_match_text: Option<SharedString>,
     filter_method: Option<FilterMethod>,
+    debounce: std::time::Duration,
+    option_render: Option<OptionRender>,
     onchange: Option<ChangeHandler>,
     onvisiblechange: Option<VisibleHandler>,
     onremove: Option<ValueHandler>,
@@ -568,6 +588,8 @@ impl Default for Select {
             no_data_text: None,
             no_match_text: None,
             filter_method: None,
+            debounce: std::time::Duration::ZERO,
+            option_render: None,
             onchange: None,
             onvisiblechange: None,
             onremove: None,
@@ -741,6 +763,19 @@ impl Select {
         self
     }
 
+    /// Delays `filter_method` calls, so remote searches only fire after the
+    /// user pauses. Zero (the default) calls it on every edit.
+    pub fn debounce(mut self, debounce: std::time::Duration) -> Self {
+        self.debounce = debounce;
+        self
+    }
+
+    /// Replaces each option's label with custom content.
+    pub fn option_render(mut self, render: impl Fn(&SelectOption) -> AnyElement + 'static) -> Self {
+        self.option_render = Some(Rc::new(render));
+        self
+    }
+
     #[track_caller]
     pub fn onchange(
         mut self,
@@ -837,6 +872,8 @@ impl RenderOnce for Select {
             no_data_text,
             no_match_text,
             filter_method,
+            debounce,
+            option_render,
             onchange,
             onvisiblechange,
             onremove,
@@ -868,6 +905,7 @@ impl RenderOnce for Select {
             reserve_keyword,
             value_on_clear,
             filter_method,
+            debounce,
             allow_create,
             default_first_option,
         };
@@ -1258,7 +1296,10 @@ impl RenderOnce for Select {
                         })
                         .aria_selected(selected)
                         .aria_label(option.label.clone())
-                        .child(option.label.clone());
+                        .child(match option_render.as_ref() {
+                            Some(render) => render(option),
+                            None => option.label.clone().into_any_element(),
+                        });
                     if multiple && selected {
                         row = row.child(
                             div()
@@ -1427,6 +1468,15 @@ mod tests {
             SelectOption::new("interval", "Interval"),
             SelectOption::new("once", "Once").disabled(true),
         ]
+    }
+
+    #[test]
+    fn debounce_and_custom_option_content_are_configurable() {
+        let select = el_select()
+            .debounce(std::time::Duration::from_millis(250))
+            .option_render(|option| option.label.clone().into_any_element());
+        assert_eq!(select.debounce, std::time::Duration::from_millis(250));
+        assert!(select.option_render.is_some());
     }
 
     #[test]

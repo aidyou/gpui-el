@@ -16,7 +16,9 @@
 //! does this. Editing keys follow the platform: Command on macOS and Control
 //! elsewhere for select all, cut, copy, paste, and undo/redo, with Option
 //! (macOS) or Control word motion; consecutive typing or deleting forms one
-//! undo group. The caret does not blink, since GPUI has no CSS animation and a
+//! undo group. Textareas grow and shrink with their content through
+//! `autosize`/`autosize_rows`, so no CSS resize handle is needed. The caret
+//! does not blink, since GPUI has no CSS animation and a
 //! per-field timer is not worth the cost. Drag selection tracks the pointer,
 //! and dragging past a textarea edge scrolls it while keeping the selection
 //! growing. The clear button reveals on field focus or by hovering the button
@@ -262,6 +264,8 @@ pub struct Input {
     text_color: Option<gpui::Rgba>,
     textarea: bool,
     rows: usize,
+    /// `(min, max)` textarea rows; `max == 0` means no upper bound.
+    autosize: Option<(usize, usize)>,
     disabled: bool,
     readonly: bool,
     clearable: bool,
@@ -306,6 +310,7 @@ impl Default for Input {
             text_color: None,
             textarea: false,
             rows: 2,
+            autosize: None,
             disabled: false,
             readonly: false,
             clearable: false,
@@ -419,6 +424,19 @@ impl Input {
     /// ignore it.
     pub fn rows(mut self, rows: usize) -> Self {
         self.rows = rows;
+        self
+    }
+
+    /// Grows and shrinks a textarea with its content, starting at one row.
+    pub fn autosize(mut self) -> Self {
+        self.autosize = Some((1, 0));
+        self
+    }
+
+    /// Grows and shrinks a textarea between `min` and `max` rows. `max == 0`
+    /// removes the upper bound.
+    pub fn autosize_rows(mut self, min: usize, max: usize) -> Self {
+        self.autosize = Some((min.max(1), max));
         self
     }
 
@@ -1406,6 +1424,7 @@ impl RenderOnce for Input {
             text_color: configured_text_color,
             textarea,
             rows,
+            autosize,
             disabled,
             readonly,
             clearable,
@@ -1528,6 +1547,11 @@ impl RenderOnce for Input {
         let placeholder_color = rgb(theme.disabled_text());
         let icon_color = rgb(theme.disabled_text());
         let line_height = size.font_size() * 1.5;
+        let rows = autosize.map_or(rows, |(min, max)| {
+            let lines = value.lines().count().max(1);
+            let max = if max == 0 { lines } else { max.max(min) };
+            lines.clamp(min, max)
+        });
         let root_height = if textarea {
             rows.max(1) as f32 * line_height + 10. + tokens::BORDER_WIDTH * 2.
         } else {
@@ -2401,6 +2425,17 @@ mod tests {
             state.read(cx).clear_ime_bounds();
             assert!(state.read(cx).update_ime_bounds(moved));
         });
+    }
+
+    #[test]
+    fn autosize_limits_are_explicit() {
+        assert_eq!(el_input().autosize().autosize, Some((1, 0)));
+        assert_eq!(
+            el_input().textarea(true).autosize_rows(2, 5).autosize,
+            Some((2, 5))
+        );
+        // A zero minimum still means one visible row.
+        assert_eq!(el_input().autosize_rows(0, 0).autosize, Some((1, 0)));
     }
 
     #[test]

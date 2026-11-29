@@ -949,10 +949,10 @@ const INPUT: &[Row] = &[
         "前缀与后缀插槽，尺寸与颜色与字段图标一致。",
     ),
     (
-        "textarea, rows",
-        "bool / usize · false / 2",
-        "Switch to a multi-line textarea with a visible row count, soft wrapping, internal scrolling, and caret auto-scroll. Enter inserts a newline; arrows and Home/End move by visual line.",
-        "切换为多行文本域，可设置可见行数，支持软换行、内部滚动与插入符号自动滚动。Enter 插入换行，方向键与 Home/End 按视觉行移动。",
+        "textarea, rows, autosize, autosize_rows",
+        "bool / usize / () / (usize, usize) · false / 2 / off",
+        "Switch to a multi-line textarea with a visible row count, soft wrapping, internal scrolling, and caret auto-scroll. autosize grows/shrinks with the content; autosize_rows(min, max) clamps it (max 0 = unbounded).",
+        "切换为多行文本域，可设置可见行数，支持软换行、内部滚动与插入符号自动滚动。autosize 随内容增减高度；autosize_rows(min, max) 限制行数（max 为 0 表示不限）。",
     ),
 ];
 const INPUT_EVENTS: &[Row] = &[
@@ -1193,10 +1193,16 @@ const SELECT: &[Row] = &[
         "使用 Input 字段的 40/32/24 px 外高与 14/14/12 px 字号。",
     ),
     (
-        "filterable, filter_method, remote",
-        "bool / Fn / bool · false / none / false",
-        "Enable native text filtering, caller-driven filtering, or remote option updates.",
-        "启用原生文本过滤、调用方驱动过滤或远程选项更新。",
+        "filterable, filter_method, remote, debounce",
+        "bool / Fn / bool / Duration · false / none / false / 0",
+        "Enable native text filtering, caller-driven filtering, or remote option updates; debounce delays filter_method so stale requests are cancelled.",
+        "启用原生文本过滤、调用方驱动过滤或远程选项更新；debounce 延迟 filter_method 并取消过期请求。",
+    ),
+    (
+        "option_render",
+        "Fn(&SelectOption) → AnyElement",
+        "Replace the option label with custom content while keeping the option's semantics.",
+        "用自定义内容替换选项标签，同时保留选项语义。",
     ),
     (
         "clearable, value_on_clear",
