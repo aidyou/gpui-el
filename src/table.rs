@@ -3274,6 +3274,49 @@ mod tests {
         );
     }
 
+    /// Release-only probe for the backlog's large-table budget. It measures
+    /// the CPU-side draw of a fixed virtualized viewport; it is not a desktop
+    /// frame-percentile or memory measurement. Run with:
+    /// `cargo test --release --offline --lib large_table_draw_probe -- --ignored --nocapture`
+    #[gpui::test]
+    #[ignore = "release performance probe"]
+    fn large_table_draw_probe(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let rows: Rc<Vec<usize>> = Rc::new((0..100_000).collect());
+                let mut table = Table::from_shared_rows(rows)
+                    .id("probe-table")
+                    .virtualized(true)
+                    .height(600.);
+                for column in 0..10 {
+                    table = table.column(
+                        Column::new(format!("Column {column}"))
+                            .text(move |row: &usize, _| format!("{row}").into()),
+                    );
+                }
+                table
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(1440.), px(900.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let mut samples = Vec::with_capacity(30);
+        for _ in 0..30 {
+            let start = std::time::Instant::now();
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            samples.push(start.elapsed().as_secs_f64() * 1000.);
+        }
+        samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let at = |percent: f64| samples[(samples.len() as f64 * percent) as usize];
+        println!(
+            "table 100k x 10 draw: p50={:.3}ms p95={:.3}ms p99={:.3}ms",
+            at(0.50),
+            at(0.95),
+            at(0.99)
+        );
+    }
+
     #[gpui::test]
     fn row_selection_skips_disabled_and_select_all_uses_enabled_rows(
         cx: &mut gpui::TestAppContext,
