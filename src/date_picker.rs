@@ -2,13 +2,14 @@
 //!
 //! Follows `date-picker.md`, `date-picker.tsx`, the date-picker-panel tables,
 //! and Theme Chalk `date-picker.scss`/`date-table.scss`: an Input trigger,
-//! linked calendar panels, date/month/year/quarter selection, range selection,
-//! keyboard movement, disabled dates, and clearable values.
+//! linked calendar panels, date/month/year/quarter/date-time selection, range
+//! selection, keyboard movement, disabled dates, and clearable values.
 //!
 //! Native differences: values are strings rather than JavaScript `Date`
 //! objects. Popper options, DOM slots, Vue exposes, and web-only formatting
-//! extensions are not mapped. Date-time panels are not provided yet; use the
-//! standalone [`crate::TimePicker`] when time input is needed.
+//! extensions are not mapped. `DatePickerType::DateTime` adds a bottom-left
+//! [`crate::TimePicker`] and a bottom-right Now/Confirm bar; the date panel
+//! stays open until Confirm. Datetime ranges are not provided yet.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -18,7 +19,10 @@ use gpui::{
     Stateful, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Icon, InputSize, Locale, Theme, el_button, el_icon, el_input, layers};
+use crate::{
+    Icon, InputSize, Locale, Theme, TimeFormat, el_button, el_icon, el_input, el_time_picker,
+    layers,
+};
 
 type ChangeHandler = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
 type RangeChangeHandler =
@@ -34,6 +38,7 @@ type DisabledDate = Rc<dyn Fn(NaiveDate) -> bool>;
 pub enum DatePickerType {
     #[default]
     Date,
+    DateTime,
     DateRange,
     Month,
     MonthRange,
@@ -87,6 +92,7 @@ impl DatePickerType {
             Self::Year | Self::YearRange | Self::Years => "%Y",
             Self::Quarter | Self::QuarterRange | Self::Quarters => "%Y-Q%q",
             Self::Week => "%Y-W%V",
+            Self::DateTime => "%Y-%m-%d %H:%M:%S",
             _ => "%Y-%m-%d",
         }
     }
@@ -242,6 +248,11 @@ struct DatePickerState {
     right_date: NaiveDate,
     left_view: PanelView,
     right_view: PanelView,
+    /// Time part for `DatePickerType::DateTime`.
+    time: chrono::NaiveTime,
+    /// Whether the nested time-picker popup is open; its layer sits outside
+    /// this popup's bounds, so outside clicks must not dismiss the date panel.
+    time_popup_open: bool,
     range_start: Option<NaiveDate>,
     range_end: Option<NaiveDate>,
     range_hover: Option<NaiveDate>,
@@ -264,6 +275,8 @@ impl Default for DatePickerState {
             right_date: shift_month(today, 1),
             left_view: PanelView::Date,
             right_view: PanelView::Date,
+            time: chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap_or(chrono::NaiveTime::MIN),
+            time_popup_open: false,
             range_start: None,
             range_end: None,
             range_hover: None,
@@ -332,6 +345,18 @@ impl DatePickerState {
                 .unwrap_or_else(|| Local::now().date_naive());
             self.left_date = initial;
             self.right_date = shift_by_unit(initial, 1, self.props.picker_type.unit());
+            if self.props.picker_type == DatePickerType::DateTime {
+                self.time = match self.props.bound_value() {
+                    BoundValue::Single(value) => value
+                        .as_deref()
+                        .and_then(|value| parse_bound_time_with(&self.props, value))
+                        .unwrap_or_else(|| {
+                            chrono::NaiveTime::from_hms_opt(0, 0, 0)
+                                .unwrap_or(chrono::NaiveTime::MIN)
+                        }),
+                    _ => chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap_or(chrono::NaiveTime::MIN),
+                };
+            }
             self.left_view = self.props.picker_type.initial_view();
             self.right_view = self.left_view;
             self.sync_range_from_props();
@@ -340,6 +365,7 @@ impl DatePickerState {
             self.draft = None;
             self.range_hover = None;
             self.selecting_end = false;
+            self.time_popup_open = false;
         }
         if let Some(handler) = self.handlers.onvisiblechange.clone() {
             handler(open, window, cx);
@@ -401,27 +427,56 @@ impl DatePickerState {
     }
 
     fn format_display(&self, date: NaiveDate, locale: Locale) -> SharedString {
-        format_date_pattern(
+        let pattern = self
+            .props
+            .format
+            .as_deref()
+            .unwrap_or(self.props.picker_type.default_format());
+        let date = format_date_pattern(
             date,
-            self.props
-                .format
-                .as_deref()
-                .unwrap_or(self.props.picker_type.default_format()),
+            if self.props.picker_type == DatePickerType::DateTime {
+                "%Y-%m-%d"
+            } else {
+                pattern
+            },
             locale,
-        )
-        .into()
+        );
+        if self.props.picker_type == DatePickerType::DateTime {
+            return format!("{date} {}", self.time.format("%H:%M:%S")).into();
+        }
+        date.into()
     }
 
     fn format_bound(&self, date: NaiveDate) -> SharedString {
-        format_date_pattern(
+        let pattern = self
+            .props
+            .value_format
+            .as_deref()
+            .unwrap_or(self.props.picker_type.default_format());
+        let date = format_date_pattern(
             date,
-            self.props
-                .value_format
-                .as_deref()
-                .unwrap_or(self.props.picker_type.default_format()),
+            if self.props.picker_type == DatePickerType::DateTime {
+                "%Y-%m-%d"
+            } else {
+                pattern
+            },
             Locale::English,
-        )
-        .into()
+        );
+        if self.props.picker_type == DatePickerType::DateTime {
+            return format!("{date} {}", self.time.format("%H:%M:%S")).into();
+        }
+        date.into()
+    }
+
+    /// Updates the datetime time part without committing; the confirm action
+    /// emits the combined value.
+    fn set_time(&mut self, time: chrono::NaiveTime, _window: &mut Window, _cx: &mut App) {
+        if self.props.disabled || self.props.readonly {
+            return;
+        }
+        self.time = time;
+        let date = self.selected_date().unwrap_or(self.left_date);
+        self.draft = Some(self.format_bound(date).to_string());
     }
 
     fn accept_input(&mut self, value: SharedString) {
@@ -453,6 +508,11 @@ impl DatePickerState {
         } else if value.is_empty() {
             self.emit_single(None, window, cx);
         } else if let Some(date) = parse_bound_date_with(&self.props, &value) {
+            if self.props.picker_type == DatePickerType::DateTime
+                && let Some(time) = parse_bound_time_with(&self.props, &value)
+            {
+                self.time = time;
+            }
             self.emit_single(Some(self.format_bound(date)), window, cx);
         }
         self.draft = None;
@@ -549,6 +609,9 @@ impl DatePickerState {
                 values.push(value);
             }
             self.emit_multiple(values, window, cx);
+        } else if self.props.picker_type == DatePickerType::DateTime {
+            self.left_date = date;
+            self.draft = Some(self.format_bound(date).to_string());
         } else {
             self.emit_single(Some(self.format_bound(date)), window, cx);
             self.set_open(false, window, cx);
@@ -698,6 +761,10 @@ impl DatePickerState {
             }
         } else if self.props.picker_type.is_multiple() {
             self.emit_multiple(self.props.multiple.clone(), window, cx);
+            self.set_open(false, window, cx);
+        } else if self.props.picker_type == DatePickerType::DateTime {
+            let date = self.selected_date().unwrap_or(self.left_date);
+            self.emit_single(Some(self.format_bound(date)), window, cx);
             self.set_open(false, window, cx);
         } else if let Some(date) = self.selected_date() {
             self.select_date(date, window, cx);
@@ -1299,7 +1366,7 @@ impl RenderOnce for DatePicker {
                             .read(cx)
                             .bounds
                             .is_some_and(|bounds| bounds.contains(&event.position));
-                    if !inside_popup {
+                    if !inside_popup && !state.read(cx).time_popup_open {
                         state.update(cx, |state, cx| state.set_open(false, window, cx));
                         window.refresh();
                     }
@@ -1311,6 +1378,7 @@ impl RenderOnce for DatePicker {
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "date-picker-panel".into())
                 .flex()
+                .flex_col()
                 .max_h((viewport.height - px(8.)).max(px(120.)))
                 .overflow_x_scroll()
                 .overflow_y_scroll()
@@ -1320,17 +1388,17 @@ impl RenderOnce for DatePicker {
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
-                .occlude()
-                .child(render_panel(
-                    state.clone(),
-                    PanelSide::Left,
-                    id.clone(),
-                    props.clone(),
-                    theme.clone(),
-                    cx,
-                ));
+                .occlude();
+            let mut dates = div().flex().child(render_panel(
+                state.clone(),
+                PanelSide::Left,
+                id.clone(),
+                props.clone(),
+                theme.clone(),
+                cx,
+            ));
             if props.picker_type.is_range() && !props.single_panel {
-                panel = panel.child(
+                dates = dates.child(
                     render_panel(
                         state.clone(),
                         PanelSide::Right,
@@ -1343,60 +1411,100 @@ impl RenderOnce for DatePicker {
                     .border_color(rgb(theme.border_lighter())),
                 );
             }
-            if props.show_now && !props.picker_type.is_range() && !props.picker_type.is_multiple() {
-                panel = panel.child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .px(px(12.))
-                        .py(px(4.))
-                        .border_t_1()
-                        .border_color(rgb(theme.border_lighter()))
-                        .child(
-                            el_button()
-                                .id(ElementId::NamedChild(Arc::new(id.clone()), "now".into()))
-                                .small()
-                                .text()
-                                .label(locale.date_picker_now())
-                                .onclick({
-                                    let state = state.clone();
-                                    move |_, window, cx| {
-                                        state.update(cx, |state, cx| {
-                                            state.select_date(Local::now().date_naive(), window, cx)
-                                        });
-                                        window.refresh();
-                                    }
-                                }),
-                        ),
-                );
-            }
-            if props.show_confirm {
-                panel = panel.child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .px(px(12.))
-                        .py(px(4.))
-                        .border_t_1()
-                        .border_color(rgb(theme.border_lighter()))
-                        .child(
-                            el_button()
-                                .id(ElementId::NamedChild(
-                                    Arc::new(id.clone()),
-                                    "confirm".into(),
-                                ))
-                                .small()
-                                .primary()
-                                .label(locale.date_picker_confirm())
-                                .onclick({
-                                    let state = state.clone();
-                                    move |_, window, cx| {
-                                        state.update(cx, |state, cx| state.confirm(window, cx));
-                                        window.refresh();
-                                    }
-                                }),
-                        ),
-                );
+            panel = panel.child(dates);
+            let is_datetime = props.picker_type == DatePickerType::DateTime;
+            let show_now =
+                props.show_now && !props.picker_type.is_range() && !props.picker_type.is_multiple();
+            let show_confirm = props.show_confirm || is_datetime;
+            if show_now || show_confirm {
+                let mut footer = div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .border_t_1()
+                    .border_color(rgb(theme.border_lighter()));
+                if is_datetime {
+                    let time_state = state.clone();
+                    let visible_state = state.clone();
+                    let time_text = state.read(cx).time.format("%H:%M:%S").to_string();
+                    footer = footer.child(
+                        el_time_picker()
+                            .id(ElementId::NamedChild(Arc::new(id.clone()), "time".into()))
+                            .size(InputSize::Small)
+                            .format(TimeFormat::HourMinuteSecond)
+                            .value(Some(SharedString::from(time_text)))
+                            .onvisiblechange(move |open, window, cx| {
+                                visible_state.update(cx, |state, cx| {
+                                    state.time_popup_open = open;
+                                    cx.notify();
+                                });
+                                window.refresh();
+                            })
+                            .onchange(move |value, window, cx| {
+                                let Some(value) = value else {
+                                    return;
+                                };
+                                let parsed = chrono::NaiveTime::parse_from_str(&value, "%H:%M:%S")
+                                    .or_else(|_| {
+                                        chrono::NaiveTime::parse_from_str(&value, "%H:%M")
+                                    });
+                                if let Ok(time) = parsed {
+                                    time_state.update(cx, |state, cx| {
+                                        state.set_time(time, window, cx);
+                                        cx.notify();
+                                    });
+                                    window.refresh();
+                                }
+                            }),
+                    );
+                } else {
+                    footer = footer.child(div());
+                }
+                let mut actions = div().flex().items_center().gap(px(4.));
+                if show_now {
+                    actions = actions.child(
+                        el_button()
+                            .id(ElementId::NamedChild(Arc::new(id.clone()), "now".into()))
+                            .small()
+                            .text()
+                            .label(locale.date_picker_now())
+                            .onclick({
+                                let state = state.clone();
+                                move |_, window, cx| {
+                                    state.update(cx, |state, cx| {
+                                        if state.props.picker_type == DatePickerType::DateTime {
+                                            state.time = Local::now().time();
+                                        }
+                                        state.select_date(Local::now().date_naive(), window, cx);
+                                    });
+                                    window.refresh();
+                                }
+                            }),
+                    );
+                }
+                if show_confirm {
+                    actions = actions.child(
+                        el_button()
+                            .id(ElementId::NamedChild(
+                                Arc::new(id.clone()),
+                                "confirm".into(),
+                            ))
+                            .small()
+                            .primary()
+                            .label(locale.date_picker_confirm())
+                            .onclick({
+                                let state = state.clone();
+                                move |_, window, cx| {
+                                    state.update(cx, |state, cx| state.confirm(window, cx));
+                                    window.refresh();
+                                }
+                            }),
+                    );
+                }
+                footer = footer.child(actions);
+                panel = panel.child(footer);
             }
             panel = panel.child(measure(state.clone(), true, None));
             root = root.child(
@@ -1993,6 +2101,10 @@ fn parse_bound_date_with(props: &DatePickerProps, value: &str) -> Option<NaiveDa
         return NaiveDate::parse_from_str(value, &chrono_pattern(pattern)).ok();
     }
     match props.picker_type {
+        DatePickerType::DateTime => {
+            let date = value.split_once(' ').map(|(date, _)| date).unwrap_or(value);
+            NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
+        }
         DatePickerType::Quarter | DatePickerType::QuarterRange | DatePickerType::Quarters => {
             let (year, quarter) = value.split_once("-Q")?;
             let quarter = quarter.parse::<u32>().ok()?;
@@ -2004,6 +2116,20 @@ fn parse_bound_date_with(props: &DatePickerProps, value: &str) -> Option<NaiveDa
         }
         _ => NaiveDate::parse_from_str(value, props.picker_type.default_format()).ok(),
     }
+}
+
+fn parse_bound_time_with(props: &DatePickerProps, value: &str) -> Option<chrono::NaiveTime> {
+    if props.value_format.is_some() {
+        return None;
+    }
+    let value = value.trim();
+    let time = value
+        .split_once(' ')
+        .map(|(_, time)| time)
+        .or_else(|| value.split_once('T').map(|(_, time)| time))?;
+    chrono::NaiveTime::parse_from_str(time, "%H:%M:%S")
+        .or_else(|_| chrono::NaiveTime::parse_from_str(time, "%H:%M"))
+        .ok()
 }
 
 fn chrono_pattern(pattern: &str) -> String {
@@ -2157,6 +2283,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn datetime_parses_and_formats_date_and_time() {
+        let props = DatePickerProps {
+            picker_type: DatePickerType::DateTime,
+            ..DatePickerProps::default()
+        };
+        let value = "2026-11-28 09:30:15";
+        assert_eq!(
+            parse_bound_date_with(&props, value),
+            NaiveDate::from_ymd_opt(2026, 11, 28)
+        );
+        assert_eq!(
+            parse_bound_time_with(&props, value),
+            chrono::NaiveTime::from_hms_opt(9, 30, 15)
+        );
+        let state = DatePickerState {
+            props,
+            time: chrono::NaiveTime::from_hms_opt(9, 30, 15).unwrap(),
+            ..DatePickerState::default()
+        };
+        assert_eq!(
+            state
+                .format_bound(NaiveDate::from_ymd_opt(2026, 11, 28).unwrap())
+                .as_ref(),
+            "2026-11-28 09:30:15"
+        );
+    }
+
+    #[test]
     fn active_color_role_is_optional() {
         let accent = rgb(0x67c23a);
         let picker = el_date_picker().active_color(accent);
@@ -2253,6 +2407,55 @@ mod tests {
             assert!(!state.read(cx).open);
         });
         assert_eq!(*changes.borrow(), [Some(SharedString::from("2026-11-28"))]);
+    }
+
+    #[gpui::test]
+    fn datetime_confirms_date_and_time_together(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::DateTime;
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            state.update(cx, |state, cx| {
+                state.select_date(NaiveDate::from_ymd_opt(2026, 11, 28).unwrap(), window, cx);
+            });
+            assert!(state.read(cx).open);
+            assert!(changes.borrow().is_empty());
+            state.update(cx, |state, cx| {
+                state.set_time(
+                    chrono::NaiveTime::from_hms_opt(9, 30, 15).unwrap(),
+                    window,
+                    cx,
+                );
+            });
+            state.update(cx, |state, cx| state.confirm(window, cx));
+            assert!(!state.read(cx).open);
+        });
+        assert_eq!(
+            *changes.borrow(),
+            [Some(SharedString::from("2026-11-28 09:30:15"))]
+        );
     }
 
     #[gpui::test]

@@ -5,6 +5,7 @@ use crate::{Gallery, copy::Copy, demo::row};
 
 pub(crate) struct State {
     basic: Option<SharedString>,
+    datetime: Option<SharedString>,
     range: (Option<SharedString>, Option<SharedString>),
     month: Option<SharedString>,
     year: Option<SharedString>,
@@ -19,6 +20,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             basic: Some("2026-11-28".into()),
+            datetime: Some("2026-11-28 09:30:00".into()),
             range: (Some("2026-11-03".into()), Some("2026-11-28".into())),
             month: Some("2026-11".into()),
             year: Some("2026".into()),
@@ -66,6 +68,23 @@ impl Gallery {
                     "date-picker-basic".into(),
                     self.date_picker.basic.clone(),
                 )),
+        );
+        let datetime = row().child(
+            div().w(px(280.)).child(
+                el_date_picker()
+                    .id("date-picker-datetime")
+                    .picker_type(DatePickerType::DateTime)
+                    .value(self.date_picker.datetime.clone())
+                    .onchange({
+                        let view = view.clone();
+                        move |value, _, cx| {
+                            view.update(cx, |this, cx| {
+                                this.date_picker.datetime = value;
+                                cx.notify();
+                            });
+                        }
+                    }),
+            ),
         );
         let range = row().child(
             div()
@@ -218,6 +237,13 @@ impl Gallery {
                 &s.date_picker_basic,
                 || "el_date_picker().value(Some(\"2026-11-28\".into()));".into(),
                 basic.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "date-picker-datetime",
+                &s.date_picker_datetime,
+                || "el_date_picker()\n    .picker_type(DatePickerType::DateTime)\n    .value(Some(\"2026-11-28 09:30:00\".into()));".into(),
+                datetime.into_any_element(),
             ))
             .child(self.section(
                 cx,

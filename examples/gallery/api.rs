@@ -1641,8 +1641,14 @@ const DATE_PICKER: &[Row] = &[
     (
         "picker_type",
         "DatePickerType · Date",
-        "Choose date, date range, month, month range, year, year range, quarter, quarter range, week, or multiple dates/months/years/quarters.",
-        "选择日期、日期范围、月、月范围、年、年范围、季度、季度范围、周，或多选日期/月/年/季度。",
+        "Choose date, date-time, date range, month, month range, year, year range, quarter, quarter range, week, or multiple dates/months/years/quarters.",
+        "选择日期、日期时间、日期范围、月、月范围、年、年范围、季度、季度范围、周，或多选日期/月/年/季度。",
+    ),
+    (
+        "DatePickerType::DateTime",
+        "bottom-bar time picker",
+        "Date panel plus a time picker at the bottom-left (HH:mm:ss); confirm emits `YYYY-MM-DD HH:mm:ss`. Now sets both date and current time.",
+        "日期面板左下带时间选择器（HH:mm:ss）；确认后输出 `YYYY-MM-DD HH:mm:ss`，Now 同时设置日期与当前时间。",
     ),
     (
         "active_color",

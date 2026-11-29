@@ -381,6 +381,7 @@ copy_fields!(
     time_picker_states,
     time_picker_custom,
     date_picker_basic,
+    date_picker_datetime,
     date_picker_range,
     date_picker_measurements,
     date_picker_multiple,

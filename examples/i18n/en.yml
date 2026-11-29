@@ -447,6 +447,7 @@ time_picker_states: Read-only and disabled
 time_picker_custom: Custom icon and non-editable input
 date_picker_intro: Pick dates, ranges, months, years, or quarters with linked panels, keyboard movement, disabled dates, and native validation.
 date_picker_page: DatePicker
+date_picker_datetime: Date and time
 date_picker_basic: Basic usage
 date_picker_range: Date range
 date_picker_measurements: Month, year, and quarter
