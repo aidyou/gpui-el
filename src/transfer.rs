@@ -98,6 +98,7 @@ struct TransferState {
     props: TransferProps,
     handlers: TransferHandlers,
     last_value: Vec<SharedString>,
+    scroll: [gpui::ScrollHandle; 2],
 }
 
 impl Default for TransferState {
@@ -117,6 +118,7 @@ impl Default for TransferState {
             },
             handlers: TransferHandlers::default(),
             last_value: Vec::new(),
+            scroll: [gpui::ScrollHandle::new(), gpui::ScrollHandle::new()],
         }
     }
 }
@@ -567,6 +569,12 @@ impl RenderOnce for Transfer {
                     ),
                 );
             }
+            let scroll = state
+                .read(cx)
+                .scroll
+                .get(usize::from(right))
+                .cloned()
+                .unwrap_or_default();
             let mut list = div()
                 .id(ElementId::NamedChild(
                     Arc::new(id.clone()),
@@ -575,6 +583,7 @@ impl RenderOnce for Transfer {
                 .h(px(246.))
                 .py(px(6.))
                 .overflow_y_scroll()
+                .track_scroll(&scroll)
                 // Each panel list owns the wheel, including at its edges.
                 .on_scroll(|_, _, cx| cx.stop_propagation());
             if items.is_empty() {
@@ -596,13 +605,35 @@ impl RenderOnce for Transfer {
                         .when(!has_empty, |el| el.child(locale.transfer_no_data())),
                 );
             }
-            for (index, item) in items.into_iter().enumerate() {
+            // Long panels build only the rows in the scroll window.
+            let row_height: f32 = 30.;
+            let virtualize = items.len() > 40;
+            let (first, last) = if virtualize {
+                let viewport: f32 = 246.;
+                let offset = -f32::from(scroll.offset().y);
+                let visible = (viewport / row_height).ceil() as usize + 2;
+                let first = (offset / row_height).floor().max(0.) as usize;
+                let first = first.saturating_sub(2);
+                (first, (first + visible + 2).min(items.len()))
+            } else {
+                (0, items.len())
+            };
+            if virtualize && first > 0 {
+                list = list.child(div().flex_none().h(px(first as f32 * row_height)));
+            }
+            for (index, item) in items
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(last.saturating_sub(first))
+            {
                 list = list.child(
                     div()
                         .id(ElementId::NamedChild(
                             Arc::new(id.clone()),
                             format!("{side}-item-{index}").into(),
                         ))
+                        .flex_none()
                         .h(px(30.))
                         .flex()
                         .items_center()
@@ -627,6 +658,13 @@ impl RenderOnce for Transfer {
                                     }
                                 }),
                         ),
+                );
+            }
+            if virtualize && last < items.len() {
+                list = list.child(
+                    div()
+                        .flex_none()
+                        .h(px((items.len() - last) as f32 * row_height)),
                 );
             }
             root = root.child(list);

@@ -111,6 +111,8 @@ struct CascaderState {
     props: CascaderProps,
     handlers: CascaderHandlers,
     last_selection: CascaderSelection,
+    scrolls: Vec<gpui::ScrollHandle>,
+    last_active: Option<(usize, usize)>,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
@@ -134,6 +136,8 @@ impl Default for CascaderState {
             },
             handlers: CascaderHandlers::default(),
             last_selection: CascaderSelection::default(),
+            scrolls: Vec::new(),
+            last_active: None,
             layer: Default::default(),
         }
     }
@@ -874,8 +878,34 @@ impl RenderOnce for Cascader {
             }
             if query.is_empty() {
                 let column_count = state.read(cx).expanded.len() + 1;
+                state.update(cx, |state, _| {
+                    while state.scrolls.len() < column_count {
+                        state.scrolls.push(gpui::ScrollHandle::new());
+                    }
+                });
+                let active = state.read(cx).active;
+                if state.read(cx).last_active != Some(active) {
+                    state.update(cx, |state, _| state.last_active = Some(active));
+                    if let Some(scroll) = state.read(cx).scrolls.get(active.0).cloned() {
+                        let top = active.1 as f32 * 34.;
+                        let offset = scroll.offset().y;
+                        let top_px = -f32::from(offset);
+                        let viewport = f32::from(column_h);
+                        if top < top_px {
+                            scroll.set_offset(point(px(0.), px(-top)));
+                        } else if top + 34. > top_px + viewport {
+                            scroll.set_offset(point(px(0.), px(-(top + 34. - viewport))));
+                        }
+                    }
+                }
                 for column in 0..column_count {
                     let nodes = column_nodes(&options, &state.read(cx).expanded, column);
+                    let scroll = state
+                        .read(cx)
+                        .scrolls
+                        .get(column)
+                        .cloned()
+                        .unwrap_or_default();
                     let mut list = div()
                         .id(ElementId::NamedChild(
                             Arc::new(id.clone()),
@@ -885,8 +915,30 @@ impl RenderOnce for Cascader {
                         .max_h(column_h)
                         .py(px(6.))
                         .overflow_y_scroll()
+                        .track_scroll(&scroll)
                         .on_scroll(|_, _, cx| cx.stop_propagation());
-                    for (index, (path, node)) in nodes.into_iter().enumerate() {
+                    let row_height = 34.;
+                    let virtualize = nodes.len() > 40;
+                    let (first, last) = if virtualize {
+                        let viewport = f32::from(column_h);
+                        let offset = -f32::from(scroll.offset().y);
+                        let visible = (viewport / row_height).ceil() as usize + 2;
+                        let first = (offset / row_height).floor().max(0.) as usize;
+                        let first = first.saturating_sub(2);
+                        (first, (first + visible + 2).min(nodes.len()))
+                    } else {
+                        (0, nodes.len())
+                    };
+                    if virtualize && first > 0 {
+                        list = list.child(div().flex_none().h(px(first as f32 * row_height)));
+                    }
+                    for (index, (path, node)) in nodes
+                        .iter()
+                        .cloned()
+                        .enumerate()
+                        .skip(first)
+                        .take(last.saturating_sub(first))
+                    {
                         let selected = selection_paths(&selection).iter().any(|selected| {
                             *selected == &path
                                 || selected.starts_with(&path) && !node.children.is_empty()
@@ -897,6 +949,7 @@ impl RenderOnce for Cascader {
                                 Arc::new(id.clone()),
                                 format!("node-{column}-{index}").into(),
                             ))
+                            .flex_none()
                             .h(px(34.))
                             .flex()
                             .items_center()
@@ -949,6 +1002,13 @@ impl RenderOnce for Cascader {
                             }
                         });
                         list = list.child(row);
+                    }
+                    if virtualize && last < nodes.len() {
+                        list = list.child(
+                            div()
+                                .flex_none()
+                                .h(px((nodes.len() - last) as f32 * row_height)),
+                        );
                     }
                     panel = panel.child(list);
                 }
@@ -1020,7 +1080,12 @@ impl RenderOnce for Cascader {
                 .with_priority(popup_layer),
             );
         } else {
-            state.update(cx, |state, _| state.popup_bounds = None);
+            state.update(cx, |state, _| {
+                state.popup_bounds = None;
+                for scroll in &state.scrolls {
+                    scroll.set_offset(point(px(0.), px(0.)));
+                }
+            });
         }
         root.into_any_element()
     }

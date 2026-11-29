@@ -88,6 +88,8 @@ struct AutoCompleteState {
     option_bounds: BTreeMap<SharedString, Bounds<Pixels>>,
     props: AutoCompleteProps,
     handlers: AutoCompleteHandlers,
+    scroll: gpui::ScrollHandle,
+    last_active: Option<usize>,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
@@ -97,6 +99,9 @@ impl AutoCompleteState {
             return;
         }
         self.open = open;
+        if open {
+            self.last_active = None;
+        }
         if let Some(handler) = self.handlers.onvisiblechange.clone() {
             handler(open, window, cx);
         }
@@ -761,8 +766,10 @@ impl RenderOnce for AutoComplete {
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .overflow_y_scroll()
+                .track_scroll(&state.read(cx).scroll)
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation());
+            let virtualize = header.is_none() && !loading && !filtered.is_empty();
             if let Some(header) = header {
                 popup = popup.child(
                     div()
@@ -792,7 +799,42 @@ impl RenderOnce for AutoComplete {
                         ),
                 );
             } else {
-                for (index, option_index) in filtered.iter().copied().enumerate() {
+                let row_height = 34.;
+                let (first, last) = if virtualize {
+                    let viewport = f32::from(max_h);
+                    if state.read(cx).last_active != state.read(cx).active
+                        && let Some(active) = state.read(cx).active
+                    {
+                        state.update(cx, |state, _| state.last_active = Some(active));
+                        let scroll = state.read(cx).scroll.clone();
+                        let top = active as f32 * row_height;
+                        let offset = scroll.offset().y;
+                        let top_px = -f32::from(offset);
+                        if top < top_px {
+                            scroll.set_offset(point(px(0.), px(-top)));
+                        } else if top + row_height > top_px + viewport {
+                            scroll.set_offset(point(px(0.), px(-(top + row_height - viewport))));
+                        }
+                    }
+                    let scroll = state.read(cx).scroll.clone();
+                    let offset = -f32::from(scroll.offset().y);
+                    let visible = (viewport / row_height).ceil() as usize + 2;
+                    let first = (offset / row_height).floor().max(0.) as usize;
+                    let first = first.saturating_sub(2);
+                    (first, (first + visible + 2).min(filtered.len()))
+                } else {
+                    (0, filtered.len())
+                };
+                if virtualize && first > 0 {
+                    popup = popup.child(div().flex_none().h(px(first as f32 * row_height)));
+                }
+                for (index, option_index) in filtered
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .skip(first)
+                    .take(last.saturating_sub(first))
+                {
                     let Some(option) = options.get(option_index) else {
                         continue;
                     };
@@ -803,6 +845,7 @@ impl RenderOnce for AutoComplete {
                             format!("option-{option_index}").into(),
                         ))
                         .relative()
+                        .flex_none()
                         .h(px(34.))
                         .flex()
                         .items_center()
@@ -890,7 +933,10 @@ impl RenderOnce for AutoComplete {
                 .with_priority(popup_layer),
             );
         } else {
-            state.update(cx, |state, _| state.popup_bounds = None);
+            state.update(cx, |state, _| {
+                state.popup_bounds = None;
+                state.scroll.set_offset(point(px(0.), px(0.)));
+            });
         }
         root.into_any_element()
     }

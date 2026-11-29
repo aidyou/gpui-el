@@ -63,6 +63,8 @@ struct TreeSelectState {
     props: TreeSelectProps,
     handlers: TreeSelectHandlers,
     last_value: TreeSelectValue,
+    scroll: gpui::ScrollHandle,
+    last_active: Option<usize>,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
@@ -85,6 +87,8 @@ impl Default for TreeSelectState {
             },
             handlers: TreeSelectHandlers::default(),
             last_value: TreeSelectValue::default(),
+            scroll: gpui::ScrollHandle::new(),
+            last_active: None,
             layer: Default::default(),
         }
     }
@@ -694,9 +698,44 @@ impl RenderOnce for TreeSelect {
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .overflow_y_scroll()
+                .track_scroll(&state.read(cx).scroll)
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation());
-            for (index, row) in rows.into_iter().enumerate() {
+            let row_height = 28.;
+            let virtualize = rows.len() > 40;
+            let (first, last) = if virtualize {
+                let viewport = f32::from(max_h);
+                let active = state.read(cx).active;
+                if state.read(cx).last_active != Some(active) {
+                    state.update(cx, |state, _| state.last_active = Some(active));
+                    let scroll = state.read(cx).scroll.clone();
+                    let top = active as f32 * row_height;
+                    let offset = scroll.offset().y;
+                    let top_px = -f32::from(offset);
+                    if top < top_px {
+                        scroll.set_offset(point(px(0.), px(-top)));
+                    } else if top + row_height > top_px + viewport {
+                        scroll.set_offset(point(px(0.), px(-(top + row_height - viewport))));
+                    }
+                }
+                let scroll = state.read(cx).scroll.clone();
+                let offset = -f32::from(scroll.offset().y);
+                let visible = (viewport / row_height).ceil() as usize + 2;
+                let first = (offset / row_height).floor().max(0.) as usize;
+                let first = first.saturating_sub(2);
+                (first, (first + visible + 2).min(rows.len()))
+            } else {
+                (0, rows.len())
+            };
+            if virtualize && first > 0 {
+                panel = panel.child(div().flex_none().h(px(first as f32 * row_height)));
+            }
+            for (index, row) in rows
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(last.saturating_sub(first))
+            {
                 let selected = selected_values(&value).contains(&&row.value);
                 let active = state.read(cx).active == index;
                 let expanded = state.read(cx).expanded.contains(&row.value);
@@ -705,6 +744,7 @@ impl RenderOnce for TreeSelect {
                         Arc::new(id.clone()),
                         format!("node-{index}").into(),
                     ))
+                    .flex_none()
                     .h(px(28.))
                     .flex()
                     .items_center()
@@ -772,7 +812,7 @@ impl RenderOnce for TreeSelect {
                 }
                 node = node.on_click({
                     let state = state.clone();
-                    let row = row.clone();
+                    let row = (*row).clone();
                     move |_, window, cx| {
                         cx.stop_propagation();
                         state.update(cx, |state, cx| state.click_row(row.clone(), window, cx));
@@ -780,6 +820,13 @@ impl RenderOnce for TreeSelect {
                     }
                 });
                 panel = panel.child(node);
+            }
+            if virtualize && last < rows.len() {
+                panel = panel.child(
+                    div()
+                        .flex_none()
+                        .h(px((rows.len() - last) as f32 * row_height)),
+                );
             }
             panel = panel.child(measure(state.clone(), true, None));
             root = root.child(
@@ -793,7 +840,10 @@ impl RenderOnce for TreeSelect {
                 .with_priority(popup_layer),
             );
         } else {
-            state.update(cx, |state, _| state.popup_bounds = None);
+            state.update(cx, |state, _| {
+                state.popup_bounds = None;
+                state.scroll.set_offset(point(px(0.), px(0.)));
+            });
         }
         root.into_any_element()
     }

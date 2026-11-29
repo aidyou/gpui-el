@@ -150,6 +150,8 @@ struct SelectState {
     props: SelectProps,
     handlers: SelectHandlers,
     last_value: SelectValue,
+    scroll: gpui::ScrollHandle,
+    last_active: Option<usize>,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
@@ -166,6 +168,9 @@ impl SelectState {
             return;
         }
         self.open = open;
+        if open {
+            self.last_active = None;
+        }
         if let Some(handler) = self.handlers.onvisiblechange.clone() {
             handler(open, window, cx);
         }
@@ -1115,12 +1120,22 @@ impl RenderOnce for Select {
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .overflow_y_scroll()
+                .track_scroll(&state.read(cx).scroll)
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation());
+            // Flat, ungrouped lists render only the rows in the scroll
+            // window; grouped, create, header/footer and empty states keep
+            // the simple path.
+            let virtualize = header.is_none()
+                && footer.is_none()
+                && !loading
+                && group_labels.is_empty()
+                && !filtered.is_empty();
             if let Some(header) = header {
                 popup = popup.child(div().px(px(10.)).py(px(8.)).child(header));
             }
             let create = created_option(&props, &query);
+            let virtualize = virtualize && create.is_none();
             if loading {
                 popup = popup.child(
                     div()
@@ -1155,8 +1170,44 @@ impl RenderOnce for Select {
                         .child(text),
                 );
             } else {
+                let row_height = 34.;
+                let (first, last) = if virtualize {
+                    let viewport = f32::from(max_h);
+                    if state.read(cx).last_active != state.read(cx).active
+                        && let Some(active) = state.read(cx).active
+                    {
+                        state.update(cx, |state, _| state.last_active = Some(active));
+                        let scroll = state.read(cx).scroll.clone();
+                        let top = active as f32 * row_height;
+                        let offset = scroll.offset().y;
+                        let top_px = -f32::from(offset);
+                        if top < top_px {
+                            scroll.set_offset(point(px(0.), px(-top)));
+                        } else if top + row_height > top_px + viewport {
+                            scroll.set_offset(point(px(0.), px(-(top + row_height - viewport))));
+                        }
+                    }
+                    let scroll = state.read(cx).scroll.clone();
+                    let offset = -f32::from(scroll.offset().y);
+                    let visible = (viewport / row_height).ceil() as usize + 2;
+                    let first = (offset / row_height).floor().max(0.) as usize;
+                    let first = first.saturating_sub(2);
+                    let last = (first + visible + 2).min(filtered.len());
+                    (first, last)
+                } else {
+                    (0, filtered.len())
+                };
+                if virtualize && first > 0 {
+                    popup = popup.child(div().flex_none().h(px(first as f32 * row_height)));
+                }
                 let mut last_group = None;
-                for (active_index, option_index) in filtered.iter().copied().enumerate() {
+                for (active_index, option_index) in filtered
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .skip(first)
+                    .take(last.saturating_sub(first))
+                {
                     let Some(option) = options.get(option_index) else {
                         continue;
                     };
@@ -1185,6 +1236,7 @@ impl RenderOnce for Select {
                     let mut row = div()
                         .id(option_id)
                         .relative()
+                        .flex_none()
                         .h(px(34.))
                         .flex()
                         .items_center()
@@ -1321,6 +1373,13 @@ impl RenderOnce for Select {
                     );
                     popup = popup.child(row);
                 }
+                if virtualize && last < filtered.len() {
+                    popup = popup.child(
+                        div()
+                            .flex_none()
+                            .h(px((filtered.len() - last) as f32 * row_height)),
+                    );
+                }
             }
             if let Some(footer) = footer {
                 popup = popup.child(div().px(px(10.)).py(px(8.)).child(footer));
@@ -1349,7 +1408,10 @@ impl RenderOnce for Select {
                 .with_priority(popup_layer),
             );
         } else {
-            state.update(cx, |state, _| state.popup_bounds = None);
+            state.update(cx, |state, _| {
+                state.popup_bounds = None;
+                state.scroll.set_offset(point(px(0.), px(0.)));
+            });
         }
         root.into_any_element()
     }
@@ -1608,5 +1670,73 @@ mod tests {
             prefer_character_input: false,
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    #[gpui::test]
+    fn large_option_sets_build_only_the_visible_window(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let options: Vec<SelectOption> = (0..10_000)
+                    .map(|index| {
+                        SelectOption::new(
+                            SharedString::from(format!("v{index}")),
+                            SharedString::from(format!("Value {index}")),
+                        )
+                    })
+                    .collect();
+                div().p(px(20.)).w(px(240.)).child(
+                    el_select()
+                        .id("virtual-select")
+                        .state(self.state.clone())
+                        .options(options),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| SelectState::default()),
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        let rendered =
+            view.update(|_, cx| cx.read_entity(&state, |state, _| state.option_bounds.len()));
+        assert!(rendered > 0, "the popup must build visible options");
+        assert!(
+            rendered < 100,
+            "only a window of 10,000 options should be built, got {rendered}"
+        );
+
+        // Wheel the popup down; a far-away row is built while the first is not.
+        view.simulate_mouse_move(
+            gpui::point(px(100.), px(220.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(100.), px(220.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-340_000.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let has_far = view.update(|_, cx| {
+            cx.read_entity(&state, |state, _| {
+                state
+                    .option_bounds
+                    .keys()
+                    .any(|label| label.starts_with("v9"))
+            })
+        });
+        assert!(has_far, "scrolling must build the far end of the list");
     }
 }
