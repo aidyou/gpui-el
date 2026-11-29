@@ -141,6 +141,18 @@ impl Gallery {
             ))
             .child(self.section(
                 cx,
+                "tabs-pill",
+                &s.tabs_pill,
+                || "el_tabs().kind(TabsType::Pill).stretch(true);".into(),
+                el_tabs()
+                    .id("tabs-pill-demo")
+                    .kind(TabsType::Pill)
+                    .stretch(true)
+                    .pane(TabPane::new("first", s.tabs_first.as_str()).content(s.tabs_first_content.as_str()))
+                    .pane(TabPane::new("second", s.tabs_second.as_str()).content(s.tabs_second_content.as_str())),
+            ))
+            .child(self.section(
+                cx,
                 "tabs-position",
                 &s.tabs_position,
                 || "el_tabs().position(TabsPosition::Left);".into(),

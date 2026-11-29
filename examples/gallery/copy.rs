@@ -135,6 +135,7 @@ copy_fields!(
     tabs_overflow,
     tabs_card,
     tabs_border_card,
+    tabs_pill,
     tabs_position,
     tabs_editable,
     tabs_first,

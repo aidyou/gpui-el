@@ -17,7 +17,7 @@ menu_intro: 试用嵌套菜单、可折叠侧栏和横向菜单。
 breadcrumb_intro: 用分隔符、图标分隔符与链接项显示当前页面位置。
 dropdown_intro: 用悬停/点击/右键切换命令菜单，支持尺寸、分裂按钮与键盘导航。
 steps_intro: 用水平/垂直步骤、状态、描述、图标与连接线进度引导流程。
-tabs_intro: 用线条/卡片/边框卡片样式、四向定位、键盘导航与可编辑标签页切换相关内容。
+tabs_intro: 用线条/卡片/边框卡片/胶囊样式、四向定位、键盘导航与可编辑标签页切换相关内容。
 loading_intro: 在指定区域显示加载提示，不影响窗口内其他区域的操作。
 alert_intro: 用语义类型、可选图标、描述与关闭操作显示重要的行内反馈。
 dialog_intro: 用标题、内容、页脚、遮罩、Esc 关闭与可选拖动呈现聚焦的模态内容。
@@ -85,6 +85,7 @@ tabs_overflow: 溢出标签页
 tabs_basic: 基本标签页
 tabs_card: 卡片标签页
 tabs_border_card: 边框卡片标签页
+tabs_pill: 胶囊标签页
 tabs_position: 左侧、右侧与底部
 tabs_editable: 可编辑与懒加载标签页
 tabs_first: 第一项

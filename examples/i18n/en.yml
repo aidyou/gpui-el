@@ -17,7 +17,7 @@ menu_intro: Navigate with nested entries, collapsible sidebars, and horizontal m
 breadcrumb_intro: Show the current page location with separators, icon separators, and link items.
 dropdown_intro: Toggle a menu of commands with hover/click/contextmenu, sizes, split buttons, and keyboard navigation.
 steps_intro: Guide a process with horizontal/vertical steps, statuses, descriptions, icons, and connector progress.
-tabs_intro: Switch related content with line/card/border-card styles, four positions, keyboard navigation, and editable panes.
+tabs_intro: Switch related content with line/card/border-card/pill styles, four positions, keyboard navigation, and editable panes.
 loading_intro: Show progress over a specific region without blocking the rest of the window.
 alert_intro: Display important inline feedback with semantic types, optional icons, descriptions, and dismiss actions.
 dialog_intro: Present focused modal content with a title, body, footer, backdrop, Escape closing, and optional dragging.
@@ -85,6 +85,7 @@ tabs_overflow: Overflowing tabs
 tabs_basic: Basic tabs
 tabs_card: Card tabs
 tabs_border_card: Border card tabs
+tabs_pill: Pill tabs
 tabs_position: Left, right, and bottom
 tabs_editable: Editable and lazy tabs
 tabs_first: First

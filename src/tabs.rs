@@ -1,7 +1,7 @@
 //! Element Plus Tabs.
 //!
 //! Follows `tabs.md`, `tabs.tsx`, `tab-pane.ts`, and Theme Chalk `tabs.scss`:
-//! line/card/border-card styles, four positions, stretch, controlled or
+//! line/card/border-card/pill styles, four positions, stretch, controlled or
 //! default selection, synchronous before-leave, keyboard navigation,
 //! closable/addable/editable tabs, an animated active bar over a full-width
 //! track, animated horizontal overflow navigation, and lazy panes.
@@ -14,6 +14,14 @@ use gpui::{
 };
 
 use crate::{Locale, Theme, el_icon};
+
+/// Desktop tab metrics, aligned with the 32 px default control height used by
+/// buttons and inputs. Web tabs at 40 px read as oversized on desktop.
+const TAB_HEIGHT: f32 = 32.;
+const TAB_PILL_HEIGHT: f32 = 28.;
+const TAB_PADDING_X: f32 = 16.;
+const TAB_HEADER_GAP: f32 = 12.;
+const TAB_BORDER_CARD_PADDING: f32 = 12.;
 
 struct TabScrollButton {
     id: ElementId,
@@ -46,7 +54,7 @@ fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
         .debug_selector(move || debug.into())
         .flex_shrink_0()
         .w(px(24.))
-        .h(px(40.))
+        .h(px(TAB_HEIGHT))
         .flex()
         .items_center()
         .justify_center()
@@ -126,10 +134,15 @@ impl From<usize> for TabValue {
 /// Tabs visual treatment.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TabsType {
+    /// Underlined tabs over a full-width rule.
     #[default]
     Default,
+    /// A rounded card fill behind the selected tab.
     Card,
+    /// A bordered surface whose selected tab fuses with the pane below it.
     BorderCard,
+    /// A compact capsule selection inside a muted rounded track.
+    Pill,
 }
 
 /// Tabs header position.
@@ -588,6 +601,11 @@ impl RenderOnce for Tabs {
             .flex()
             .flex_shrink_0()
             .relative()
+            .when(self.kind == TabsType::Pill, |el| {
+                el.bg(theme.colors().surface_muted)
+                    .rounded(px(16.))
+                    .p(px(2.))
+            })
             .when(vertical, |el| el.flex_col())
             .when(self.stretch, |el| el.w_full())
             .on_key_down({
@@ -642,16 +660,23 @@ impl RenderOnce for Tabs {
             let close_name = pane_name.clone();
             let focus = state.read(cx).focus.get(&pane_name).cloned();
             let close_hover = theme.colors().text_placeholder;
-            let outer_horizontal = !vertical && self.kind == TabsType::Default;
+            let kind = self.kind;
+            let tab_position = self.position;
+            let item_height = if kind == TabsType::Pill {
+                TAB_PILL_HEIGHT
+            } else {
+                TAB_HEIGHT
+            };
+            let outer_horizontal = !vertical && kind == TabsType::Default;
             let pad_left = if outer_horizontal && index == 0 {
                 px(0.)
             } else {
-                px(20.)
+                px(TAB_PADDING_X)
             };
             let pad_right = if outer_horizontal && index == last_index {
                 px(0.)
             } else {
-                px(20.)
+                px(TAB_PADDING_X)
             };
             let mut item = div()
                 .id(ElementId::NamedChild(
@@ -659,7 +684,7 @@ impl RenderOnce for Tabs {
                     format!("tab-{index}").into(),
                 ))
                 .debug_selector(move || format!("tab-{index}"))
-                .h(px(40.))
+                .h(px(item_height))
                 .pl(pad_left)
                 .pr(pad_right)
                 .flex()
@@ -690,22 +715,67 @@ impl RenderOnce for Tabs {
                     el.justify_start()
                 })
                 .when(disabled, |el| el.cursor_not_allowed())
-                .when(self.kind == TabsType::Card, |el| {
-                    let border = theme.colors().border_light;
-                    el.border_r_1()
-                        .border_color(border)
-                        .when(index == 0, |el| el.border_l_1())
-                        .when(active, |el| el.bg(rgb(theme.overlay_background())))
+                .when(kind == TabsType::Card, |el| {
+                    // Apple-style desktop cards fill the whole selected tab
+                    // instead of drawing separators around the strip.
+                    let el = el.rounded(px(6.));
+                    if active {
+                        el.bg(theme.colors().surface_muted)
+                    } else {
+                        el
+                    }
                 })
-                .when(self.kind == TabsType::BorderCard, |el| {
-                    el.border_1()
-                        .border_color(gpui::transparent_black())
-                        .when(active, |el| {
-                            el.bg(rgb(theme.overlay_background()))
-                                .border_l_1()
-                                .border_r_1()
-                                .border_color(rgb(theme.border(false)))
-                        })
+                .when(kind == TabsType::BorderCard, |el| {
+                    // The active card shares the overlay background with the
+                    // pane and omits its divider, so the two surfaces read as
+                    // one continuous card.
+                    let colors = theme.colors();
+                    let el = el.rounded(px(0.));
+                    if active {
+                        // Round only the outer corner(s) where the selected
+                        // surface meets the bordered container.
+                        let el = match tab_position {
+                            TabsPosition::Top => el
+                                .when(index == 0, |el| el.rounded_tl(px(5.)))
+                                .when(index == last_index, |el| el.rounded_tr(px(5.))),
+                            TabsPosition::Bottom => el
+                                .when(index == 0, |el| el.rounded_bl(px(5.)))
+                                .when(index == last_index, |el| el.rounded_br(px(5.))),
+                            TabsPosition::Left => el
+                                .when(index == 0, |el| el.rounded_tl(px(5.)))
+                                .when(index == last_index, |el| el.rounded_bl(px(5.))),
+                            TabsPosition::Right => el
+                                .when(index == 0, |el| el.rounded_tr(px(5.)))
+                                .when(index == last_index, |el| el.rounded_br(px(5.))),
+                        };
+                        let el = el.bg(colors.surface_overlay).border_color(colors.border);
+                        match tab_position {
+                            TabsPosition::Top | TabsPosition::Bottom => {
+                                el.border_l_1().border_r_1()
+                            }
+                            TabsPosition::Left | TabsPosition::Right => {
+                                el.border_t_1().border_b_1()
+                            }
+                        }
+                    } else {
+                        let el = el.border_color(colors.border_light);
+                        match tab_position {
+                            TabsPosition::Top => el.border_b_1(),
+                            TabsPosition::Bottom => el.border_t_1(),
+                            TabsPosition::Left | TabsPosition::Right => el.border_b_1(),
+                        }
+                    }
+                })
+                .when(kind == TabsType::Pill, |el| {
+                    let el = el.rounded(px(14.));
+                    if active {
+                        let colors = theme.colors();
+                        el.bg(colors.surface_overlay)
+                            .border_1()
+                            .border_color(colors.border_light)
+                    } else {
+                        el
+                    }
                 })
                 .when(!disabled, |el| {
                     el.cursor_pointer()
@@ -888,11 +958,20 @@ impl RenderOnce for Tabs {
             .when(vertical, |el| el.flex_col().h_full())
             .when(
                 self.position == TabsPosition::Top && self.kind != TabsType::BorderCard,
-                |el| el.mb(px(15.)),
+                |el| el.mb(px(TAB_HEADER_GAP)),
             )
-            .when(self.position == TabsPosition::Bottom, |el| el.mt(px(10.)))
-            .when(self.position == TabsPosition::Left, |el| el.mr(px(10.)))
-            .when(self.position == TabsPosition::Right, |el| el.ml(px(10.)));
+            .when(
+                self.position == TabsPosition::Bottom && self.kind != TabsType::BorderCard,
+                |el| el.mt(px(10.)),
+            )
+            .when(
+                self.position == TabsPosition::Left && self.kind != TabsType::BorderCard,
+                |el| el.mr(px(10.)),
+            )
+            .when(
+                self.position == TabsPosition::Right && self.kind != TabsType::BorderCard,
+                |el| el.ml(px(10.)),
+            );
         if self.kind == TabsType::Default {
             let mut track = div()
                 .debug_selector(|| "tabs-track".into())
@@ -1080,8 +1159,8 @@ impl RenderOnce for Tabs {
             };
             let (origin, size) = match bar_position {
                 TabsPosition::Top | TabsPosition::Bottom => {
-                    let left = if bar_first { px(0.) } else { px(20.) };
-                    let right = if bar_last { px(0.) } else { px(20.) };
+                    let left = if bar_first { px(0.) } else { px(TAB_PADDING_X) };
+                    let right = if bar_last { px(0.) } else { px(TAB_PADDING_X) };
                     (
                         active_bounds.left() + left - nav_bounds.left(),
                         (active_bounds.size.width - left - right).max(px(0.)),
@@ -1119,16 +1198,16 @@ impl RenderOnce for Tabs {
             window.refresh();
         });
         if self.kind == TabsType::BorderCard {
-            header = header
-                .bg(rgb(theme.fill(crate::theme::Fill::Light)))
-                .border_b_1()
-                .border_color(theme.colors().border_light);
-        } else if self.kind == TabsType::Card && !vertical {
-            header = header
-                .border_1()
-                .border_color(theme.colors().border_light)
-                .rounded_tl(px(4.))
-                .rounded_tr(px(4.));
+            // Match the container's inner radius so the muted header does not
+            // paint square corners over the bordered surface.
+            let radius = px(5.);
+            header = match self.position {
+                TabsPosition::Top => header.rounded_tl(radius).rounded_tr(radius),
+                TabsPosition::Bottom => header.rounded_bl(radius).rounded_br(radius),
+                TabsPosition::Left => header.rounded_tl(radius).rounded_bl(radius),
+                TabsPosition::Right => header.rounded_tr(radius).rounded_br(radius),
+            }
+            .bg(theme.colors().surface_muted);
         }
         let mut content = div()
             .id(ElementId::NamedChild(
@@ -1137,7 +1216,9 @@ impl RenderOnce for Tabs {
             ))
             .debug_selector(|| "tabs-content".into())
             .flex_1()
-            .when(self.kind == TabsType::BorderCard, |el| el.p(px(15.)));
+            .when(self.kind == TabsType::BorderCard, |el| {
+                el.p(px(TAB_BORDER_CARD_PADDING))
+            });
         for (index, pane) in self.panes.into_iter().enumerate() {
             let active = pane.name == current;
             if pane.lazy && !state.read(cx).visited.contains(&pane.name) {
@@ -1167,10 +1248,10 @@ impl RenderOnce for Tabs {
             .when(vertical, |el| el.flex_row())
             .when(!vertical, |el| el.flex_col())
             .when(self.kind == TabsType::BorderCard, |el| {
-                el.rounded(px(4.))
+                el.rounded(px(6.))
                     .border_1()
-                    .border_color(rgb(theme.border(false)))
-                    .bg(rgb(theme.overlay_background()))
+                    .border_color(theme.colors().border)
+                    .bg(theme.colors().surface_overlay)
             });
         if matches!(self.position, TabsPosition::Bottom | TabsPosition::Right) {
             root = root.child(content).child(header);
@@ -1335,7 +1416,7 @@ mod tests {
             .debug_bounds("tabs-active-bar")
             .expect("active indicator");
         assert!(third_bar.left() > first_bar.left());
-        assert!((third_bar.left() - (third.left() + px(20.))).abs() < px(1.));
+        assert!((third_bar.left() - (third.left() + px(TAB_PADDING_X))).abs() < px(1.));
         assert!((third_bar.right() - third.right()).abs() < px(1.));
     }
 
@@ -1361,6 +1442,81 @@ mod tests {
         view.simulate_click(third.center(), gpui::Modifiers::default());
         view.update(|window, cx| window.draw(cx).clear(cx));
         view.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn card_tabs_use_the_desktop_control_height(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(520.)).child(
+                    el_tabs()
+                        .id("card-tabs")
+                        .kind(TabsType::Card)
+                        .pane(TabPane::new("first", "First").content("First pane"))
+                        .pane(TabPane::new("second", "Second").content("Second pane")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(520.), px(300.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let first = view.debug_bounds("tab-0").expect("first card tab");
+        let second = view.debug_bounds("tab-1").expect("second card tab");
+        assert!((first.size.height - px(TAB_HEIGHT)).abs() < px(0.5));
+        assert!((second.size.height - px(TAB_HEIGHT)).abs() < px(0.5));
+    }
+
+    #[gpui::test]
+    fn border_card_active_tab_joins_the_content_surface(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(520.)).child(
+                    el_tabs()
+                        .id("border-card-tabs")
+                        .kind(TabsType::BorderCard)
+                        .pane(TabPane::new("first", "First").content("First pane"))
+                        .pane(TabPane::new("second", "Second").content("Second pane")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(520.), px(300.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let active = view.debug_bounds("tab-0").expect("active border card tab");
+        let content = view
+            .debug_bounds("tabs-content")
+            .expect("border card content");
+        assert!((active.size.height - px(TAB_HEIGHT)).abs() < px(0.5));
+        assert!(
+            (active.bottom() - content.top()).abs() < px(0.5),
+            "active tab {active:?} should fuse with content {content:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn pill_tabs_use_a_compact_capsule_track(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(420.)).child(
+                    el_tabs()
+                        .id("pill-tabs")
+                        .kind(TabsType::Pill)
+                        .stretch(true)
+                        .pane(TabPane::new("first", "First").content("First pane"))
+                        .pane(TabPane::new("second", "Second").content("Second pane")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(420.), px(300.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let nav = view.debug_bounds("tabs-nav").expect("pill track");
+        let item = view.debug_bounds("tab-0").expect("pill item");
+        assert!((nav.size.height - px(TAB_HEIGHT)).abs() < px(0.5));
+        assert!((item.size.height - px(TAB_PILL_HEIGHT)).abs() < px(0.5));
     }
 
     #[gpui::test]
