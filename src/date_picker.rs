@@ -14,7 +14,7 @@ use std::{rc::Rc, sync::Arc};
 
 use chrono::{Datelike, Local, NaiveDate, Weekday};
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, IntoElement, Pixels, RenderOnce, SharedString,
+    AnyElement, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
     Stateful, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
@@ -151,6 +151,7 @@ struct DatePickerProps {
     show_now: bool,
     show_confirm: bool,
     show_week_number: bool,
+    active_color: Option<Hsla>,
 }
 
 impl Default for DatePickerProps {
@@ -175,6 +176,7 @@ impl Default for DatePickerProps {
             show_now: true,
             show_confirm: false,
             show_week_number: false,
+            active_color: None,
         }
     }
 }
@@ -821,6 +823,7 @@ pub struct DatePicker {
     show_now: bool,
     show_confirm: bool,
     show_week_number: bool,
+    active_color: Option<Hsla>,
     onchange: Option<ChangeHandler>,
     onrangechange: Option<RangeChangeHandler>,
     onmultiplechange: Option<MultipleChangeHandler>,
@@ -864,6 +867,7 @@ impl Default for DatePicker {
             show_now: true,
             show_confirm: false,
             show_week_number: false,
+            active_color: None,
             onchange: None,
             onrangechange: None,
             onmultiplechange: None,
@@ -1022,6 +1026,12 @@ impl DatePicker {
     }
 
     #[track_caller]
+    /// Overrides the selected day, today marker, and header hover accent.
+    pub fn active_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.active_color = Some(color.into());
+        self
+    }
+
     pub fn onchange(
         mut self,
         handler: impl Fn(Option<SharedString>, &mut Window, &mut App) + 'static,
@@ -1131,6 +1141,7 @@ impl RenderOnce for DatePicker {
             show_now,
             show_confirm,
             show_week_number,
+            active_color,
             onchange,
             onrangechange,
             onmultiplechange,
@@ -1159,6 +1170,7 @@ impl RenderOnce for DatePicker {
             show_now,
             show_confirm,
             show_week_number,
+            active_color,
         };
         let handlers = DatePickerHandlers {
             onchange,
@@ -1413,6 +1425,13 @@ fn render_panel(
     cx: &mut App,
 ) -> Div {
     let locale = Locale::current(cx);
+    let accent: Hsla = props
+        .active_color
+        .unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
+    let range_bg: Hsla = props
+        .active_color
+        .map(|color| color.opacity(0.12))
+        .unwrap_or_else(|| rgb(theme.tint(crate::theme::PRIMARY, 8)).into());
     let (date, view) = state.read(cx).panel(side);
     let today = Local::now().date_naive();
     let selected = state.read(cx).selected_date();
@@ -1480,7 +1499,7 @@ fn render_panel(
             .text_size(px(16.))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(theme.regular_text()))
-            .hover(|style| style.text_color(rgb(crate::theme::PRIMARY)))
+            .hover(move |style| style.text_color(accent))
             .child(year_text)
             .on_click({
                 let state = state.clone();
@@ -1502,7 +1521,7 @@ fn render_panel(
                 .text_size(px(16.))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(theme.regular_text()))
-                .hover(|style| style.text_color(rgb(crate::theme::PRIMARY)))
+                .hover(move |style| style.text_color(accent))
                 .child(
                     locale
                         .date_picker_months()
@@ -1640,6 +1659,8 @@ fn render_panel(
                         cell_date == today,
                         disabled,
                         !in_month,
+                        accent,
+                        range_bg,
                         theme.clone(),
                         {
                             let state = state.clone();
@@ -1797,6 +1818,13 @@ fn render_unit_grid(
             start_of_unit(today, unit) == cell_date,
             props.unit_disabled(cell_date, unit),
             false,
+            props
+                .active_color
+                .unwrap_or_else(|| rgb(crate::theme::PRIMARY).into()),
+            props
+                .active_color
+                .map(|color| color.opacity(0.12))
+                .unwrap_or_else(|| rgb(theme.tint(crate::theme::PRIMARY, 8)).into()),
             theme.clone(),
             {
                 let state = state.clone();
@@ -1857,6 +1885,8 @@ fn picker_cell(
     today: bool,
     disabled: bool,
     muted: bool,
+    accent: Hsla,
+    range_bg: Hsla,
     theme: Theme,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -1868,9 +1898,7 @@ fn picker_cell(
         .flex()
         .items_center()
         .justify_center()
-        .when(in_range, |el| {
-            el.bg(rgb(theme.tint(crate::theme::PRIMARY, 8)))
-        })
+        .when(in_range, |el| el.bg(range_bg))
         .when(start, |el| el.rounded_tl(px(18.)).rounded_bl(px(18.)))
         .when(end, |el| el.rounded_tr(px(18.)).rounded_br(px(18.)))
         .when(disabled, |el| el.cursor_not_allowed())
@@ -1886,25 +1914,25 @@ fn picker_cell(
                 .rounded(px(text_size / 2.))
                 .text_size(px(12.))
                 .text_color(if disabled {
-                    rgb(theme.disabled_text())
+                    rgb(theme.disabled_text()).into()
                 } else if selected {
-                    rgb(0xffffff)
+                    rgb(0xffffff).into()
                 } else if muted {
-                    rgb(theme.disabled_text())
+                    rgb(theme.disabled_text()).into()
                 } else if today {
-                    rgb(crate::theme::PRIMARY)
+                    accent
                 } else {
-                    rgb(theme.regular_text())
+                    rgb(theme.regular_text()).into()
                 })
                 .when(today && !selected, |el| {
                     el.font_weight(gpui::FontWeight::BOLD)
                 })
-                .when(selected, |el| el.bg(rgb(crate::theme::PRIMARY)))
+                .when(selected, |el| el.bg(accent))
                 .when(disabled, |el| {
                     el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                 })
                 .when(!disabled && !selected, |el| {
-                    el.hover(|style| style.text_color(rgb(crate::theme::PRIMARY)))
+                    el.hover(move |style| style.text_color(accent))
                 })
                 .child(label),
         );
@@ -2131,6 +2159,13 @@ fn calendar_cells(view: NaiveDate) -> Vec<NaiveDate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_color_role_is_optional() {
+        let accent = rgb(0x67c23a);
+        let picker = el_date_picker().active_color(accent);
+        assert_eq!(picker.active_color, Some(accent.into()));
+    }
 
     #[test]
     fn parses_and_formats_iso_dates() {

@@ -1621,6 +1621,12 @@ const DATE_PICKER: &[Row] = &[
         "选择日期、日期范围、月、月范围、年、年范围、季度、季度范围、周，或多选日期/月/年/季度。",
     ),
     (
+        "active_color",
+        "Hsla · primary",
+        "Override the selected day/period, today marker, header hover, and range fill accent.",
+        "覆盖选中日期/周期、今天标记、头部悬停与范围填充强调色。",
+    ),
+    (
         "value, value_range, values",
         "Option<SharedString> / tuple / Vec · empty",
         "Control a single value, a two-ended range, or multiple values. Strings use YYYY-MM-DD unless value_format is set.",
