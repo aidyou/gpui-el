@@ -74,6 +74,7 @@ struct Gallery {
     input: pages::input::State,
     input_number: pages::input_number::State,
     pagination: pages::pagination::State,
+    tabs: pages::tabs::State,
 }
 
 impl Gallery {

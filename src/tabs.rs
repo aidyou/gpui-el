@@ -3,13 +3,13 @@
 //! Follows `tabs.md`, `tabs.tsx`, `tab-pane.ts`, and Theme Chalk `tabs.scss`:
 //! line/card/border-card styles, four positions, stretch, controlled or
 //! default selection, synchronous before-leave, keyboard navigation,
-//! closable/addable/editable tabs, horizontal overflow navigation, and lazy
-//! panes.
+//! closable/addable/editable tabs, an animated active bar over a full-width
+//! track, animated horizontal overflow navigation, and lazy panes.
 
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, Hsla, IntoElement, Pixels, RenderOnce,
+    AnyElement, App, Bounds, ElementId, Entity, FocusHandle, Hsla, IntoElement, Pixels, RenderOnce,
     ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px, rgb,
 };
 
@@ -23,6 +23,7 @@ struct TabScrollButton {
     enabled: bool,
     forward: bool,
     scroll: ScrollHandle,
+    state: Entity<TabsState>,
     text: Hsla,
     hover_background: Hsla,
 }
@@ -36,6 +37,7 @@ fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
         enabled,
         forward,
         scroll,
+        state,
         text,
         hover_background,
     } = button;
@@ -63,13 +65,13 @@ fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
                 let offset = scroll.offset();
                 let max = scroll.max_offset().x;
                 let page = (viewport * 0.8).max(px(40.));
+                let current = state.read(cx).scroll_anim.map_or(offset.x, |anim| anim.to);
                 let x = if forward {
-                    (offset.x - page).max(-max)
+                    (current - page).max(-max)
                 } else {
-                    (offset.x + page).min(px(0.))
+                    (current + page).min(px(0.))
                 };
-                scroll.set_offset(point(x, offset.y));
-                window.refresh();
+                start_scroll_animation(&state, &scroll, x, window, cx);
                 cx.stop_propagation();
             });
     } else {
@@ -335,6 +337,40 @@ impl Tabs {
     }
 }
 
+/// Element Plus' 0.3 s active-indicator transition.
+const ACTIVE_BAR_SECS: f64 = 0.3;
+/// Desktop tab-strip scroll transition.
+const TAB_SCROLL_SECS: f64 = 0.25;
+
+/// A sampled active-indicator transition. The indicator interpolates its
+/// offset and length, so switching from a tab on the left to one on the right
+/// sweeps the underline across the strip instead of jumping.
+#[derive(Clone)]
+struct ActiveBar {
+    from_origin: Pixels,
+    from_size: Pixels,
+    to_origin: Pixels,
+    to_size: Pixels,
+    started: f64,
+    target: TabValue,
+}
+
+impl ActiveBar {
+    fn sample(&self, now: f64, reduced: bool) -> (Pixels, Pixels, bool) {
+        let progress = if reduced {
+            1.
+        } else {
+            ((now - self.started) / ACTIVE_BAR_SECS).clamp(0., 1.) as f32
+        };
+        let eased = crate::motion::ease_in_out(progress);
+        (
+            self.from_origin + (self.to_origin - self.from_origin) * eased,
+            self.from_size + (self.to_size - self.from_size) * eased,
+            progress >= 1.,
+        )
+    }
+}
+
 #[derive(Default)]
 struct TabsState {
     active: Option<TabValue>,
@@ -349,8 +385,91 @@ struct TabsState {
     overflow: bool,
     /// Last measured viewport width of the horizontal tab strip.
     viewport: Pixels,
+    /// Last measured content width of the horizontal tab strip.
+    nav_width: Pixels,
     /// Active tab already revealed, so manual scrolling is not undone.
     scrolled_active: Option<TabValue>,
+    /// Measured position of the scrollable tab strip, used to place the active
+    /// indicator in strip coordinates.
+    nav_bounds: Option<Bounds<Pixels>>,
+    /// Current active-indicator transition.
+    active_bar: Option<ActiveBar>,
+    /// Tab selected before the current one, used to reveal the next tab in the
+    /// direction of travel.
+    previous_active: Option<TabValue>,
+    /// In-flight horizontal strip scroll.
+    scroll_anim: Option<ScrollAnimation>,
+}
+
+#[derive(Clone, Copy)]
+struct ScrollAnimation {
+    from: Pixels,
+    to: Pixels,
+    started: f64,
+}
+
+impl ScrollAnimation {
+    fn sample(&self, now: f64, reduced: bool) -> (Pixels, bool) {
+        let progress = if reduced {
+            1.
+        } else {
+            ((now - self.started) / TAB_SCROLL_SECS).clamp(0., 1.) as f32
+        };
+        let eased = crate::motion::ease_in_out(progress);
+        (self.from + (self.to - self.from) * eased, progress >= 1.)
+    }
+}
+
+fn start_scroll_animation(
+    state: &Entity<TabsState>,
+    scroll: &ScrollHandle,
+    target: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let offset = scroll.offset();
+    let max = scroll.max_offset().x;
+    let target = target.clamp(-max, px(0.));
+    if (target - offset.x).abs() < px(0.5) {
+        state.update(cx, |state, _| state.scroll_anim = None);
+        return;
+    }
+    if Theme::motion_reduced(cx) {
+        scroll.set_offset(point(target, offset.y));
+        state.update(cx, |state, _| state.scroll_anim = None);
+        window.refresh();
+        return;
+    }
+    state.update(cx, |state, _| {
+        state.scroll_anim = Some(ScrollAnimation {
+            from: offset.x,
+            to: target,
+            started: crate::motion::elapsed(),
+        });
+    });
+    window.request_animation_frame();
+    window.refresh();
+}
+
+fn step_scroll_animation(
+    state: &Entity<TabsState>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(animation) = state.read(cx).scroll_anim else {
+        return;
+    };
+    let (x, finished) = animation.sample(crate::motion::elapsed(), Theme::motion_reduced(cx));
+    let offset = scroll.offset();
+    let x = x.clamp(-scroll.max_offset().x, px(0.));
+    scroll.set_offset(point(x, offset.y));
+    if finished {
+        state.update(cx, |state, _| state.scroll_anim = None);
+        window.refresh();
+    } else {
+        window.request_animation_frame();
+    }
 }
 
 impl RenderOnce for Tabs {
@@ -368,7 +487,10 @@ impl RenderOnce for Tabs {
         if let Some(active) = self.active.clone()
             && state.read(cx).active.as_ref() != Some(&active)
         {
-            state.update(cx, |state, _| state.active = Some(active));
+            state.update(cx, |state, _| {
+                state.previous_active = state.active.clone();
+                state.active = Some(active);
+            });
         }
         let current = state
             .read(cx)
@@ -391,6 +513,25 @@ impl RenderOnce for Tabs {
             .iter()
             .map(|pane| (pane.name.clone(), pane.disabled))
             .collect();
+        let active_index = panes
+            .iter()
+            .position(|(name, _)| *name == current)
+            .unwrap_or(0);
+        let last_index = panes.len().saturating_sub(1);
+        let previous_index = state
+            .read(cx)
+            .previous_active
+            .as_ref()
+            .and_then(|previous| panes.iter().position(|(name, _)| name == previous));
+        let reveal_name = match previous_index {
+            Some(previous) if previous < active_index => {
+                panes.get(active_index + 1).map(|(name, _)| name.clone())
+            }
+            Some(previous) if previous > active_index && active_index > 0 => {
+                panes.get(active_index - 1).map(|(name, _)| name.clone())
+            }
+            _ => None,
+        };
         state.update(cx, |state, cx| {
             for pane in &self.panes {
                 state
@@ -422,6 +563,7 @@ impl RenderOnce for Tabs {
             }
             if old != *name {
                 activate_state.update(cx, |state, _| {
+                    state.previous_active = Some(old.clone());
                     state.active = Some(name.clone());
                     state.visited.insert(name.clone());
                 });
@@ -446,6 +588,7 @@ impl RenderOnce for Tabs {
             .debug_selector(|| "tabs-nav".into())
             .flex()
             .flex_shrink_0()
+            .relative()
             .when(vertical, |el| el.flex_col())
             .when(self.stretch, |el| el.w_full())
             .on_key_down({
@@ -499,6 +642,18 @@ impl RenderOnce for Tabs {
             let click_name = pane_name.clone();
             let close_name = pane_name.clone();
             let focus = state.read(cx).focus.get(&pane_name).cloned();
+            let close_hover = theme.colors().text_placeholder;
+            let outer_horizontal = !vertical && self.kind == TabsType::Default;
+            let pad_left = if outer_horizontal && index == 0 {
+                px(0.)
+            } else {
+                px(20.)
+            };
+            let pad_right = if outer_horizontal && index == last_index {
+                px(0.)
+            } else {
+                px(20.)
+            };
             let mut item = div()
                 .id(ElementId::NamedChild(
                     Arc::new(self.id.clone()),
@@ -506,7 +661,8 @@ impl RenderOnce for Tabs {
                 ))
                 .debug_selector(move || format!("tab-{index}"))
                 .h(px(40.))
-                .px(px(20.))
+                .pl(pad_left)
+                .pr(pad_right)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -522,6 +678,7 @@ impl RenderOnce for Tabs {
                 })
                 .role(gpui::Role::Tab)
                 .aria_selected(active)
+                .rounded(px(3.))
                 .relative()
                 .when_some(focus, |el, focus| {
                     // Roving tab stop: only the active tab is reachable with
@@ -529,31 +686,40 @@ impl RenderOnce for Tabs {
                     el.track_focus(&focus).tab_stop(active && !disabled)
                 })
                 .when(self.stretch, |el| el.flex_1())
-                .when(self.kind == TabsType::Default, |el| {
-                    let border_color = if active {
-                        accent
-                    } else {
-                        gpui::transparent_black()
-                    };
-                    match self.position {
-                        TabsPosition::Top => el.border_b_2().border_color(border_color),
-                        TabsPosition::Bottom => el.border_t_2().border_color(border_color),
-                        TabsPosition::Left => el.border_r_2().border_color(border_color),
-                        TabsPosition::Right => el.border_l_2().border_color(border_color),
-                    }
+                .when(self.position == TabsPosition::Left, |el| el.justify_end())
+                .when(self.position == TabsPosition::Right, |el| {
+                    el.justify_start()
                 })
-                .when(self.kind != TabsType::Default, |el| {
-                    el.border_1()
-                        .border_color(rgb(if active {
-                            theme.border(false)
-                        } else {
-                            theme.border_lighter()
-                        }))
+                .when(disabled, |el| el.cursor_not_allowed())
+                .when(self.kind == TabsType::Card, |el| {
+                    let border = theme.colors().border_light;
+                    el.border_r_1()
+                        .border_color(border)
+                        .when(index == 0, |el| el.border_l_1())
                         .when(active, |el| el.bg(rgb(theme.overlay_background())))
+                })
+                .when(self.kind == TabsType::BorderCard, |el| {
+                    el.border_1()
+                        .border_color(gpui::transparent_black())
+                        .when(active, |el| {
+                            el.bg(rgb(theme.overlay_background()))
+                                .border_l_1()
+                                .border_r_1()
+                                .border_color(rgb(theme.border(false)))
+                        })
                 })
                 .when(!disabled, |el| {
                     el.cursor_pointer()
                         .hover(move |style| style.text_color(accent))
+                        .focus_visible(move |style| {
+                            style.shadow(vec![gpui::BoxShadow {
+                                color: accent,
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(2.),
+                                inset: true,
+                            }])
+                        })
                         .focusable()
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
@@ -579,7 +745,9 @@ impl RenderOnce for Tabs {
                         .justify_center()
                         .rounded(px(7.))
                         .cursor_pointer()
+                        .role(gpui::Role::Button)
                         .aria_label(locale.tabs_close())
+                        .hover(move |style| style.bg(close_hover).text_color(gpui::white()))
                         .on_click(move |_, window, cx| {
                             if let Some(handler) = remove.clone() {
                                 handler(close_name.clone(), window, cx);
@@ -593,7 +761,7 @@ impl RenderOnce for Tabs {
             let measure_name = pane_name.clone();
             item = item.child(
                 canvas(
-                    move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                    move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                         let changed = measure_state
                             .read(cx)
                             .bounds
@@ -603,6 +771,7 @@ impl RenderOnce for Tabs {
                             measure_state.update(cx, |state, _| {
                                 state.bounds.insert(measure_name.clone(), bounds);
                             });
+                            window.refresh();
                         }
                     },
                     |_, _, _, _| {},
@@ -631,9 +800,11 @@ impl RenderOnce for Tabs {
                     .border_color(rgb(theme.border(false)))
                     .text_color(rgb(theme.primary_text()))
                     .cursor_pointer()
+                    .role(gpui::Role::Button)
                     .aria_label(locale.tabs_add())
                     .focusable()
                     .tab_stop(true)
+                    .hover(move |style| style.text_color(accent))
                     .on_click({
                         let onadd = self.onadd.clone();
                         move |_, window, cx| {
@@ -645,15 +816,64 @@ impl RenderOnce for Tabs {
                     .child(el_icon("plus").size(12.)),
             );
         }
+        let nav_measure_state = state.clone();
+        nav = nav.child(
+            canvas(
+                move |bounds: Bounds<Pixels>, window, cx: &mut App| {
+                    let changed = nav_measure_state
+                        .read(cx)
+                        .nav_bounds
+                        .is_none_or(|known| known != bounds);
+                    if changed {
+                        nav_measure_state.update(cx, |state, _| {
+                            state.nav_bounds = Some(bounds);
+                        });
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+        if self.kind == TabsType::Default
+            && let Some(bar) = state.read(cx).active_bar.clone()
+        {
+            let reduced = Theme::motion_reduced(cx);
+            let (origin, size, finished) = bar.sample(crate::motion::elapsed(), reduced);
+            if !finished && !reduced {
+                window.request_animation_frame();
+            }
+            let mut indicator = div()
+                .debug_selector(|| "tabs-active-bar".into())
+                .absolute()
+                .bg(accent);
+            indicator = match self.position {
+                TabsPosition::Top => indicator.left(origin).bottom_0().w(size).h(px(2.)),
+                TabsPosition::Bottom => indicator.left(origin).top_0().w(size).h(px(2.)),
+                TabsPosition::Left => indicator.right_0().top(origin).w(px(2.)).h(size),
+                TabsPosition::Right => indicator.left_0().top(origin).w(px(2.)).h(size),
+            };
+            nav = nav.child(indicator);
+        }
         // A scrolling flex row has no intrinsic width in Taffy, so give the
         // strip the measured sum of its tabs. The first frame falls back to
         // auto sizing and the second frame scrolls.
-        let measured_nav = state
-            .read(cx)
-            .bounds
-            .values()
-            .fold(px(0.), |total, bounds| total + bounds.size.width)
-            + if addable { px(30.) } else { px(0.) };
+        let measured_nav = {
+            let state = state.read(cx);
+            let mut bounds = state.bounds.values();
+            match bounds.next() {
+                Some(first) => {
+                    let (mut left, mut right) = (first.left(), first.right());
+                    for bounds in bounds {
+                        left = left.min(bounds.left());
+                        right = right.max(bounds.right());
+                    }
+                    (right - left).max(px(0.))
+                }
+                None => px(0.),
+            }
+        } + if addable { px(30.) } else { px(0.) };
         if !vertical && !self.stretch && measured_nav > px(0.) {
             nav = nav.w(measured_nav);
         }
@@ -663,12 +883,30 @@ impl RenderOnce for Tabs {
                 "header".into(),
             ))
             .debug_selector(|| "tabs-header".into())
+            .relative()
             .flex()
             .items_center()
-            .when(vertical, |el| el.flex_col())
+            .when(vertical, |el| el.flex_col().h_full())
+            .when(
+                self.position == TabsPosition::Top && self.kind != TabsType::BorderCard,
+                |el| el.mb(px(15.)),
+            )
             .when(self.position == TabsPosition::Bottom, |el| el.mt(px(10.)))
             .when(self.position == TabsPosition::Left, |el| el.mr(px(10.)))
             .when(self.position == TabsPosition::Right, |el| el.ml(px(10.)));
+        if self.kind == TabsType::Default {
+            let mut track = div()
+                .debug_selector(|| "tabs-track".into())
+                .absolute()
+                .bg(theme.colors().border_light);
+            track = match self.position {
+                TabsPosition::Top => track.left_0().right_0().bottom_0().h(px(2.)),
+                TabsPosition::Bottom => track.left_0().right_0().top_0().h(px(2.)),
+                TabsPosition::Left => track.top_0().bottom_0().right_0().w(px(2.)),
+                TabsPosition::Right => track.top_0().bottom_0().left_0().w(px(2.)),
+            };
+            header = header.child(track);
+        }
         if vertical {
             header = header.child(nav);
         } else {
@@ -694,10 +932,13 @@ impl RenderOnce for Tabs {
                 if changed {
                     overflow_state.update(cx, |state, _| {
                         state.overflow = overflow;
-                        if (state.viewport - viewport).abs() > px(0.5) {
+                        if (state.viewport - viewport).abs() > px(0.5)
+                            || (state.nav_width - measured_nav).abs() > px(0.5)
+                        {
                             state.scrolled_active = None;
                         }
                         state.viewport = viewport;
+                        state.nav_width = measured_nav;
                     });
                     window.refresh();
                 }
@@ -713,6 +954,7 @@ impl RenderOnce for Tabs {
                     enabled: offset.x < px(-0.5),
                     forward: false,
                     scroll: scroll.clone(),
+                    state: state.clone(),
                     text: theme.colors().text_secondary,
                     hover_background: theme.colors().surface_muted,
                 }));
@@ -728,9 +970,13 @@ impl RenderOnce for Tabs {
                     .min_w_0()
                     .overflow_x_scroll()
                     .track_scroll(&scroll)
-                    .on_scroll(|_, window, cx| {
-                        window.refresh();
-                        cx.stop_propagation();
+                    .on_scroll({
+                        let state = state.clone();
+                        move |_, window, cx| {
+                            state.update(cx, |state, _| state.scroll_anim = None);
+                            window.refresh();
+                            cx.stop_propagation();
+                        }
                     })
                     .child(nav),
             );
@@ -743,19 +989,36 @@ impl RenderOnce for Tabs {
                     enabled: offset.x > -max + px(0.5),
                     forward: true,
                     scroll: scroll.clone(),
+                    state: state.clone(),
                     text: theme.colors().text_secondary,
                     hover_background: theme.colors().surface_muted,
                 }));
             }
+            let anim_state = state.clone();
+            let anim_scroll = scroll.clone();
+            header = header.child(
+                canvas(
+                    move |_, window, cx: &mut App| {
+                        step_scroll_animation(&anim_state, &anim_scroll, window, cx);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
             // Keep the active tab reachable when the strip is narrower than
             // its tabs: scroll it into the visible range after layout.
             let scroll_state = state.clone();
             let active_name = current.clone();
+            let reveal_name = reveal_name.clone();
             window.defer(cx, move |window, cx| {
-                let (bounds, scroll, scrolled) = {
+                let (bounds, reveal, scroll, scrolled) = {
                     let state = scroll_state.read(cx);
                     (
                         state.bounds.get(&active_name).copied(),
+                        reveal_name
+                            .as_ref()
+                            .and_then(|name| state.bounds.get(name).copied()),
                         state.scroll.clone(),
                         state.scrolled_active.as_ref() == Some(&active_name),
                     )
@@ -771,28 +1034,102 @@ impl RenderOnce for Tabs {
                     return;
                 }
                 let offset = scroll.offset();
-                let max = scroll.max_offset();
+                let (left, right) = reveal.map_or((bounds.left(), bounds.right()), |reveal| {
+                    (
+                        bounds.left().min(reveal.left()),
+                        bounds.right().max(reveal.right()),
+                    )
+                });
                 let mut x = offset.x;
-                if bounds.left() < viewport.left() {
-                    x += viewport.left() - bounds.left();
+                if left < viewport.left() {
+                    x += viewport.left() - left;
                 }
-                if bounds.right() > viewport.right() {
-                    x -= bounds.right() - viewport.right();
+                if right > viewport.right() {
+                    x -= right - viewport.right();
                 }
-                let x = x.clamp(-max.x, px(0.));
-                if x != offset.x {
-                    scroll.set_offset(point(x, offset.y));
-                    window.refresh();
-                }
+                start_scroll_animation(&scroll_state, &scroll, x, window, cx);
                 scroll_state.update(cx, |state, _| {
                     state.scrolled_active = Some(active_name);
+                    state.previous_active = None;
                 });
             });
         }
+        let bar_state = state.clone();
+        let bar_active = current.clone();
+        let bar_position = self.position;
+        let bar_kind = self.kind;
+        let bar_first = active_index == 0;
+        let bar_last = active_index == last_index;
+        window.defer(cx, move |window, cx| {
+            if bar_kind != TabsType::Default {
+                if bar_state.read(cx).active_bar.is_some() {
+                    bar_state.update(cx, |state, _| state.active_bar = None);
+                    window.refresh();
+                }
+                return;
+            }
+            let (active_bounds, nav_bounds, current_bar) = {
+                let state = bar_state.read(cx);
+                (
+                    state.bounds.get(&bar_active).copied(),
+                    state.nav_bounds,
+                    state.active_bar.clone(),
+                )
+            };
+            let (Some(active_bounds), Some(nav_bounds)) = (active_bounds, nav_bounds) else {
+                return;
+            };
+            let (origin, size) = match bar_position {
+                TabsPosition::Top | TabsPosition::Bottom => {
+                    let left = if bar_first { px(0.) } else { px(20.) };
+                    let right = if bar_last { px(0.) } else { px(20.) };
+                    (
+                        active_bounds.left() + left - nav_bounds.left(),
+                        (active_bounds.size.width - left - right).max(px(0.)),
+                    )
+                }
+                TabsPosition::Left | TabsPosition::Right => (
+                    active_bounds.top() - nav_bounds.top(),
+                    active_bounds.size.height,
+                ),
+            };
+            let changed = current_bar.as_ref().is_none_or(|bar| {
+                bar.target != bar_active || bar.to_origin != origin || bar.to_size != size
+            });
+            if !changed {
+                return;
+            }
+            let now = crate::motion::elapsed();
+            let reduced = Theme::motion_reduced(cx);
+            let (from_origin, from_size) = current_bar
+                .map(|bar| {
+                    let (origin, size, _) = bar.sample(now, reduced);
+                    (origin, size)
+                })
+                .unwrap_or((origin, size));
+            bar_state.update(cx, |state, _| {
+                state.active_bar = Some(ActiveBar {
+                    from_origin,
+                    from_size,
+                    to_origin: origin,
+                    to_size: size,
+                    started: now,
+                    target: bar_active,
+                });
+            });
+            window.refresh();
+        });
         if self.kind == TabsType::BorderCard {
             header = header
                 .bg(rgb(theme.fill(crate::theme::Fill::Light)))
-                .border_b_1();
+                .border_b_1()
+                .border_color(theme.colors().border_light);
+        } else if self.kind == TabsType::Card && !vertical {
+            header = header
+                .border_1()
+                .border_color(theme.colors().border_light)
+                .rounded_tl(px(4.))
+                .rounded_tr(px(4.));
         }
         let mut content = div()
             .id(ElementId::NamedChild(
@@ -850,6 +1187,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn active_bar_interpolates_towards_the_target_tab() {
+        let bar = ActiveBar {
+            from_origin: px(0.),
+            from_size: px(40.),
+            to_origin: px(100.),
+            to_size: px(80.),
+            started: 10.,
+            target: TabValue::from("second"),
+        };
+        let (origin, size, finished) = bar.sample(10. + ACTIVE_BAR_SECS / 2., false);
+        assert!(!finished);
+        assert!((origin - px(50.)).abs() < px(0.5));
+        assert!((size - px(60.)).abs() < px(0.5));
+
+        let (origin, size, finished) = bar.sample(10. + ACTIVE_BAR_SECS, false);
+        assert!(finished);
+        assert_eq!((origin, size), (px(100.), px(80.)));
+    }
+
+    #[test]
+    fn tab_scroll_animation_interpolates_between_offsets() {
+        let animation = ScrollAnimation {
+            from: px(0.),
+            to: px(-200.),
+            started: 10.,
+        };
+        let (offset, finished) = animation.sample(10. + TAB_SCROLL_SECS / 2., false);
+        assert!(!finished);
+        assert!((offset - px(-100.)).abs() < px(0.5));
+        let (offset, finished) = animation.sample(10. + TAB_SCROLL_SECS, false);
+        assert!(finished);
+        assert_eq!(offset, px(-200.));
+    }
+
+    #[test]
     fn active_color_role_is_optional() {
         let accent = rgb(0x67c23a);
         let widget = el_tabs().active_color(accent);
@@ -893,6 +1265,123 @@ mod tests {
     }
 
     #[gpui::test]
+    fn lazy_panes_are_created_on_first_activation(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_tabs()
+                    .id("lazy-tabs")
+                    .pane(TabPane::new("first", "First").content("First pane"))
+                    .pane(
+                        TabPane::new("second", "Second")
+                            .lazy(true)
+                            .content(div().debug_selector(|| "lazy-content".into()).child("Lazy")),
+                    )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(520.), px(300.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("lazy-content").is_none());
+        let second = view.debug_bounds("tab-1").expect("second tab");
+        view.simulate_click(second.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("lazy-content").is_some());
+        let first = view.debug_bounds("tab-0").expect("first tab");
+        view.simulate_click(first.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let second = view.debug_bounds("tab-1").expect("second tab");
+        view.simulate_click(second.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("lazy-content").is_some());
+    }
+
+    #[gpui::test]
+    fn line_tabs_show_a_track_and_follow_the_active_tab(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(520.)).child(
+                    el_tabs()
+                        .id("line-tabs")
+                        .pane(TabPane::new("first", "First").content("First pane"))
+                        .pane(TabPane::new("second", "Second").content("Second pane"))
+                        .pane(TabPane::new("third", "Third").content("Third pane")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Harness
+        });
+        view.simulate_resize(gpui::size(px(520.), px(300.)));
+        for _ in 0..3 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let track = view.debug_bounds("tabs-track").expect("tab track");
+        assert!((track.size.width - px(520.)).abs() < px(1.));
+        let first = view.debug_bounds("tab-0").expect("first tab");
+        let first_bar = view
+            .debug_bounds("tabs-active-bar")
+            .expect("active indicator");
+        assert!(first_bar.left() >= first.left());
+        assert!(first_bar.right() <= first.right());
+        let third = view.debug_bounds("tab-2").expect("third tab");
+        view.simulate_click(third.center(), gpui::Modifiers::default());
+        for _ in 0..3 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let third = view.debug_bounds("tab-2").expect("third tab");
+        let third_bar = view
+            .debug_bounds("tabs-active-bar")
+            .expect("active indicator");
+        assert!(third_bar.left() > first_bar.left());
+        assert!((third_bar.left() - (third.left() + px(20.))).abs() < px(1.));
+        assert!((third_bar.right() - third.right()).abs() < px(1.));
+    }
+
+    #[gpui::test]
+    fn selecting_near_an_edge_reveals_the_next_tab_in_that_direction(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mut tabs = el_tabs().id("edge-tabs");
+                for index in 0..7 {
+                    tabs = tabs.pane(
+                        TabPane::new(index, format!("Tab {index}"))
+                            .content(format!("Pane {index}")),
+                    );
+                }
+                div().w(px(300.)).child(tabs)
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Harness
+        });
+        view.simulate_resize(gpui::size(px(300.), px(240.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let third = view.debug_bounds("tab-2").expect("third tab");
+        view.simulate_click(third.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let viewport = view
+            .debug_bounds("tabs-nav-scroll")
+            .expect("tab strip viewport");
+        let fourth = view.debug_bounds("tab-3").expect("fourth tab");
+        assert!(fourth.left() < viewport.right());
+        assert!(fourth.right() <= viewport.right() + px(1.));
+
+        let second = view.debug_bounds("tab-1").expect("second tab");
+        view.simulate_click(second.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let first = view.debug_bounds("tab-0").expect("first tab");
+        assert!(first.left() >= viewport.left() - px(1.));
+        assert!(first.right() > viewport.left());
+    }
+
+    #[gpui::test]
     fn overflowing_tabs_use_prev_next_scroll_buttons(cx: &mut gpui::TestAppContext) {
         struct Harness;
         impl gpui::Render for Harness {
@@ -907,7 +1396,10 @@ mod tests {
                 div().w(px(420.)).h(px(300.)).child(tabs)
             }
         }
-        let (_, view) = cx.add_window_view(|_, _| Harness);
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Harness
+        });
         view.simulate_resize(gpui::size(px(420.), px(300.)));
         for _ in 0..4 {
             view.update(|window, cx| window.draw(cx).clear(cx));
@@ -1006,7 +1498,10 @@ mod tests {
                 div().w(px(240.)).child(tabs)
             }
         }
-        let (_, view) = cx.add_window_view(|_, _| Harness);
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Harness
+        });
         view.simulate_resize(gpui::size(px(320.), px(240.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("tabs-nav-scroll").is_some());

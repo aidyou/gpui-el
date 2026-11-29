@@ -1,10 +1,90 @@
 use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{TabPane, TabsPosition, TabsType, el_tabs};
+use gpui_el::{TabPane, TabValue, TabsPosition, TabsType, el_tabs};
 
 use crate::{Gallery, copy::Copy};
 
+pub(crate) struct State {
+    editable: Vec<i64>,
+    active: i64,
+    next: i64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            editable: vec![1, 2],
+            active: 1,
+            next: 3,
+        }
+    }
+}
+
+fn tab_number(value: TabValue) -> Option<i64> {
+    match value {
+        TabValue::Number(value) => Some(value),
+        TabValue::String(_) => None,
+    }
+}
+
 impl Gallery {
     pub(crate) fn tabs(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+        let editable_tabs = {
+            let mut tabs = el_tabs()
+                .id("tabs-editable-demo")
+                .kind(TabsType::Card)
+                .editable(true)
+                .active(self.tabs.active);
+            for (index, name) in self.tabs.editable.iter().copied().enumerate() {
+                let mut pane =
+                    TabPane::new(name, format!("Tab {name}")).content(format!("Pane {name}"));
+                if index == 1 {
+                    pane = pane.lazy(true);
+                }
+                tabs = tabs.pane(pane);
+            }
+            let change = cx.entity();
+            tabs = tabs.onchange(move |value, cx| {
+                let Some(value) = tab_number(value) else {
+                    return;
+                };
+                change.update(cx, |this, cx| {
+                    this.tabs.active = value;
+                    cx.notify();
+                });
+            });
+            let remove = cx.entity();
+            tabs = tabs.onremove(move |value, _, cx| {
+                let Some(value) = tab_number(value) else {
+                    return;
+                };
+                remove.update(cx, |this, cx| {
+                    let state = &mut this.tabs;
+                    let Some(index) = state.editable.iter().position(|name| *name == value) else {
+                        return;
+                    };
+                    state.editable.remove(index);
+                    if state.active == value {
+                        state.active = state
+                            .editable
+                            .get(index.saturating_sub(1))
+                            .or_else(|| state.editable.first())
+                            .copied()
+                            .unwrap_or(0);
+                    }
+                    cx.notify();
+                });
+            });
+            let add = cx.entity();
+            tabs.onadd(move |_, cx| {
+                add.update(cx, |this, cx| {
+                    let state = &mut this.tabs;
+                    state.editable.push(state.next);
+                    state.active = state.next;
+                    state.next += 1;
+                    cx.notify();
+                });
+            })
+        };
         div()
             .flex()
             .flex_col()
@@ -74,13 +154,8 @@ impl Gallery {
                 cx,
                 "tabs-editable",
                 &s.tabs_editable,
-                || "el_tabs().kind(TabsType::Card).editable(true);".into(),
-                el_tabs()
-                    .id("tabs-editable-demo")
-                    .kind(TabsType::Card)
-                    .editable(true)
-                    .pane(TabPane::new("first", s.tabs_first.as_str()).content(s.tabs_first_content.as_str()))
-                    .pane(TabPane::new("second", s.tabs_second.as_str()).lazy(true).content(s.tabs_second_content.as_str())),
+                || "el_tabs().editable(true).onremove(...).onadd(...);".into(),
+                editable_tabs,
             ))
     }
 }

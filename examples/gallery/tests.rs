@@ -497,10 +497,22 @@ fn gallery_navigation_group_renders_and_interacts(cx: &mut gpui::TestAppContext)
         gallery.apply_theme(cx);
         gallery
     });
-    tabs_view.simulate_resize(size(px(1040.), px(900.)));
+    tabs_view.simulate_resize(size(px(1040.), px(1800.)));
     tabs_view.update(|window, cx| window.draw(cx).clear(cx));
     assert!(tabs_view.debug_bounds("tabs-nav").is_some());
     assert!(tabs_view.debug_bounds("pane-active-0").is_some());
+    let close = tabs_view
+        .debug_bounds("tab-close-0")
+        .expect("editable close button");
+    tabs_view.simulate_click(close.center(), gpui::Modifiers::default());
+    tabs_view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(tabs_view.debug_bounds("tab-close-1").is_none());
+    let add = tabs_view
+        .debug_bounds("tab-add")
+        .expect("editable add button");
+    tabs_view.simulate_click(add.center(), gpui::Modifiers::default());
+    tabs_view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(tabs_view.debug_bounds("tab-close-1").is_some());
 }
 
 #[gpui::test]

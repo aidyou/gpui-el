@@ -3073,10 +3073,16 @@ const TABS: &[Row] = &[
         "覆盖活动标签的文字、指示条与悬停颜色。",
     ),
     (
+        "line indicator",
+        "automatic · 0.3 s",
+        "Line tabs draw a full-width 2 px track and slide a 2 px active bar from the previous tab to the selected one; card variants use borders and hide the bar.",
+        "线条标签绘制整宽 2 px 轨道，活动条从上一个标签滑动到新标签；卡片变体使用边框并隐藏活动条。",
+    ),
+    (
         "horizontal overflow",
-        "automatic",
-        "When the strip exceeds its width, previous/next buttons scroll by 80% of the viewport; changing the active tab reveals it without fighting manual scrolling.",
-        "标签条超出宽度时显示前后按钮，每次滚动视口 80%；切换活动标签会将其显露，但不会覆盖手动滚动。",
+        "automatic · 0.25 s",
+        "When the strip exceeds its width, previous/next buttons scroll by 80% of the viewport. Selecting a tab near an edge animates the strip to reveal the next tab in the direction of travel without fighting manual scrolling.",
+        "标签条超出宽度时显示前后按钮，每次滚动视口 80%；在边缘选择标签时以 0.25 s 动画显露同方向的相邻标签，且不覆盖手动滚动。",
     ),
     (
         "closable, addable, editable, before_leave",
