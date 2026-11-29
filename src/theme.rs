@@ -45,6 +45,12 @@ pub struct SemanticColors {
     pub surface: Hsla,
     pub surface_overlay: Hsla,
     pub surface_muted: Hsla,
+    /// Inverted hint surface and foreground used by compact tooltips such as
+    /// button/slider/table hints. Light themes use a dark hint; dark themes
+    /// use a light one, so the pair stays readable without component-local
+    /// constants.
+    pub inverse_surface: Hsla,
+    pub inverse_text: Hsla,
     pub text_primary: Hsla,
     pub text_regular: Hsla,
     pub text_secondary: Hsla,
@@ -71,6 +77,10 @@ impl SemanticColors {
 
     pub fn brand_u32(&self) -> u32 {
         Self::to_u32(self.brand)
+    }
+
+    pub fn on_brand_u32(&self) -> u32 {
+        Self::to_u32(self.on_brand)
     }
 
     pub fn success_u32(&self) -> u32 {
@@ -313,6 +323,20 @@ impl Theme {
                 .unwrap_or_else(|| rgb(self.background()).into()),
             surface_overlay: rgb(self.overlay_background()).into(),
             surface_muted: rgb(self.fill(Fill::Light)).into(),
+            inverse_surface: rgb(if self.dark {
+                if self.high_contrast { WHITE } else { 0xe5eaf3 }
+            } else if self.high_contrast {
+                0
+            } else {
+                0x303133
+            })
+            .into(),
+            inverse_text: rgb(if self.dark {
+                if self.high_contrast { 0 } else { 0x141414 }
+            } else {
+                WHITE
+            })
+            .into(),
             text_primary,
             text_regular,
             text_secondary,
@@ -460,6 +484,18 @@ impl Theme {
 
     pub(crate) fn tint(&self, base: u32, level: u32) -> u32 {
         mix(base, self.background(), level * 10)
+    }
+
+    /// Picks the higher-contrast white/black foreground for an arbitrary accent.
+    pub(crate) fn contrast_text(base: u32) -> u32 {
+        let r = (base >> 16) & 0xff;
+        let g = (base >> 8) & 0xff;
+        let b = base & 0xff;
+        if 299 * r + 587 * g + 114 * b < 128_000 {
+            WHITE
+        } else {
+            0
+        }
     }
 
     pub(crate) fn shade(&self, base: u32) -> u32 {
@@ -630,6 +666,18 @@ mod tests {
             SemanticColors::contrast_ratio(dark.text_primary, dark.surface) >= 7.0,
             "dark text contrast"
         );
+
+        for colors in [
+            Theme::light().colors(),
+            Theme::light().high_contrast(true).colors(),
+            Theme::dark().colors(),
+            Theme::dark().high_contrast(true).colors(),
+        ] {
+            assert!(
+                SemanticColors::contrast_ratio(colors.inverse_text, colors.inverse_surface) >= 7.0,
+                "inverse hint contrast"
+            );
+        }
     }
 
     #[test]

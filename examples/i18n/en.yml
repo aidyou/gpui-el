@@ -141,6 +141,7 @@ space_presets: Spacing presets
 table_basic: Basic table
 table_stripe: Striped and bordered table
 table_fixed: Fixed header
+table_fixed_columns: Fixed left and right columns
 table_status: Status rows
 table_empty_section: Empty state
 table_copy_section: Copy as markdown
@@ -469,6 +470,24 @@ cascader_strict: Select parent nodes directly
 cascader_last_level: Show only the last level
 cascader_disabled: Disabled
 tree_select_intro: Select from an expandable tree with single or multiple node values, strict parent selection, filtering, and clearable display.
+tree_intro: Browse and select nodes in an expandable file/settings tree with keyboard navigation and viewport-only rendering.
+message_box_intro: Confirm or cancel a focused action with a Dialog-based message box.
+scenarios_intro: Combined nested modal/form and large table workflows.
+scenarios_page: Scenarios
+scenario_nested: Nested modal + form
+scenario_table: Large table
+scenario_filter: Filter rows
+scenario_selected: Selected
+scenario_submit: Submitted.
+tree_page: Tree
+message_box_page: MessageBox
+tree_basic: Basic tree
+tree_multiple: Multiple selection
+tree_custom: Custom node content
+tree_large: Large visible set
+message_box_basic: Basic confirmation
+message_box_warning: Warning
+message_box_confirm: Confirm delete
 tree_select_page: TreeSelect
 tree_select_basic: Basic usage
 tree_select_multiple: Multiple selection

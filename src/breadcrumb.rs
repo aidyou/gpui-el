@@ -106,6 +106,7 @@ impl Breadcrumb {
 impl RenderOnce for Breadcrumb {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
+        let brand = theme.colors().brand;
         let locale = Locale::current(cx);
         let label = self
             .accessibility_label
@@ -153,7 +154,7 @@ impl RenderOnce for Breadcrumb {
                                 .cursor_pointer()
                                 .focusable()
                                 .tab_stop(true)
-                                .hover(|style| style.text_color(rgb(crate::theme::PRIMARY)))
+                                .hover(move |style| style.text_color(brand))
                                 .on_click(move |_, window, cx| {
                                     if let Some(handler) = onclick.clone() {
                                         handler(window, cx);

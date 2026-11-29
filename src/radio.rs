@@ -16,11 +16,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use crate::{
-    Direction, Theme,
-    theme::{Fill, WHITE},
-    tokens,
-};
+use crate::{Direction, Theme, theme::Fill, tokens};
 
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App)>;
 type GroupChangeHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -251,9 +247,10 @@ impl RenderOnce for Radio {
         // Upstream fills the input with the primary color and centers a 4 px
         // white dot when selected; the disabled states swap in neutral fills.
         let border = theme.border(false);
-        let active_color: Hsla = self.active_color.unwrap_or(theme.colors().brand);
+        let colors = theme.colors();
+        let active_color: Hsla = self.active_color.unwrap_or(colors.brand);
         let inactive_color: Hsla = self.inactive_color.unwrap_or_else(|| rgb(border).into());
-        let mark_color: Hsla = self.mark_color.unwrap_or_else(|| rgb(WHITE).into());
+        let mark_color: Hsla = self.mark_color.unwrap_or(colors.on_brand);
         let (input_bg, input_border, dot): (Hsla, Hsla, Hsla) = if self.disabled {
             if self.checked {
                 (
@@ -310,7 +307,7 @@ impl RenderOnce for Radio {
                     rgb(theme.background()).into()
                 })
                 .text_color(if self.checked {
-                    rgb(WHITE)
+                    colors.on_brand.to_rgb()
                 } else if self.disabled {
                     rgb(theme.disabled_text())
                 } else {

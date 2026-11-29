@@ -17,12 +17,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use crate::{
-    Direction, Theme,
-    icon::Icon,
-    theme::{Fill, WHITE},
-    tokens,
-};
+use crate::{Direction, Theme, icon::Icon, theme::Fill, tokens};
 
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App)>;
 type GroupChangeHandler = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
@@ -264,9 +259,10 @@ impl RenderOnce for Checkbox {
         // Upstream keeps the box white, the border neutral, and switches both
         // to the primary color for the checked and indeterminate states.
         let border = theme.border(false);
-        let active_color: Hsla = self.active_color.unwrap_or(theme.colors().brand);
+        let colors = theme.colors();
+        let active_color: Hsla = self.active_color.unwrap_or(colors.brand);
         let inactive_color: Hsla = self.inactive_color.unwrap_or_else(|| rgb(border).into());
-        let mark_color: Hsla = self.mark_color.unwrap_or_else(|| rgb(WHITE).into());
+        let mark_color: Hsla = self.mark_color.unwrap_or(colors.on_brand);
         let (box_bg, box_border, icon) = if self.disabled {
             if self.checked || self.indeterminate {
                 (
@@ -332,7 +328,7 @@ impl RenderOnce for Checkbox {
                     rgb(theme.background()).into()
                 })
                 .text_color(if active {
-                    rgb(WHITE)
+                    colors.on_brand.to_rgb()
                 } else if self.disabled {
                     rgb(theme.disabled_text())
                 } else {

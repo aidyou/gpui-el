@@ -15,9 +15,11 @@
 //! family has a bold face. Single/multiple row selection, a current row with
 //! pointer and keyboard navigation (disabled rows skipped), host-side
 //! filtering, and server-side paging through a host-supplied row slice are
-//! supported. Fixed columns, tree data, lazy loading, and summary rows are not
-//! reproduced. Selection and current-row keys are row identities; set
-//! [`Table::row_key`] so they stay valid across sorting and paging.
+//! supported. Left and right fixed columns are pinned in a shared header/body
+//! scroll layout; split tables use the row's minimum height so the three panes
+//! stay aligned. Tree data, lazy loading, and summary rows are not reproduced.
+//! Selection and current-row keys are row identities; set [`Table::row_key`]
+//! so they stay valid across sorting and paging.
 //!
 //! Accessibility: the surface exposes `Role::Table` with row/column counts,
 //! each row `Role::Row` with its index, headers `Role::ColumnHeader` named by
@@ -40,8 +42,9 @@ use std::{
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, Hsla, IntoElement,
-    KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, Point, RenderOnce, SharedString, StyledText,
-    Task, TextLayout, Window, div, prelude::*, px, rgb, rgba,
+    KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, Point, RenderOnce, ScrollHandle,
+    SharedString, StyledText, Task, TextLayout, UniformListScrollHandle, Window, div, prelude::*,
+    px, rgb, rgba,
 };
 
 use crate::{Icon, Locale, Theme, tokens};
@@ -926,6 +929,13 @@ type Header = Box<dyn Fn() -> AnyElement>;
 type RowBackground<T> = Box<dyn Fn(&T, usize) -> Option<Hsla>>;
 type RowClick<T> = Rc<dyn Fn(&T, usize, &ClickEvent, &mut Window, &mut App)>;
 
+/// A pinned edge for a table column.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableFixed {
+    Left,
+    Right,
+}
+
 /// One table column, like `el-table-column`.
 ///
 /// Columns with `width` keep that size; columns with `min_width` share the
@@ -935,6 +945,7 @@ pub struct Column<T: 'static> {
     label: SharedString,
     width: Option<f32>,
     min_width: Option<f32>,
+    fixed: Option<TableFixed>,
     align: TableAlign,
     header_align: Option<TableAlign>,
     text: Option<Text<T>>,
@@ -950,6 +961,7 @@ impl<T: 'static> Column<T> {
             label: label.into(),
             width: None,
             min_width: None,
+            fixed: None,
             align: TableAlign::Left,
             header_align: None,
             text: None,
@@ -994,6 +1006,26 @@ impl<T: 'static> Column<T> {
         self
     }
 
+    /// Pins this column to one table edge while the center columns scroll
+    /// horizontally. A fixed column needs [`Self::width`]; fixed columns are
+    /// grouped at their edge in declaration order. When any column is pinned,
+    /// the row-selection column stays with the left pane and rows use their
+    /// minimum height so all panes remain aligned.
+    pub fn fixed(mut self, fixed: TableFixed) -> Self {
+        self.fixed = Some(fixed);
+        self
+    }
+
+    /// Pins this column to the left edge. See [`Self::fixed`].
+    pub fn fixed_left(self) -> Self {
+        self.fixed(TableFixed::Left)
+    }
+
+    /// Pins this column to the right edge. See [`Self::fixed`].
+    pub fn fixed_right(self) -> Self {
+        self.fixed(TableFixed::Right)
+    }
+
     /// Sets the minimum width; leftover space is distributed proportionally.
     pub fn min_width(mut self, min_width: f32) -> Self {
         self.min_width = Some(min_width);
@@ -1036,10 +1068,11 @@ impl<T: 'static> Column<T> {
 ///
 /// Native differences: there is no DOM, so `span-method`, `row-class-name`,
 /// and CSS class props become the `row_background` color hook; checkbox
-/// selection, filtering, fixed columns, tree data, lazy loading, and summary
-/// rows are not reproduced. `copyable` has no upstream counterpart: it adds a
-/// top-right control that copies the table as Markdown. `show-overflow-tooltip`
-/// is unnecessary because text cells clip with an ellipsis by default.
+/// selection, filtering, fixed columns, and server-side paging are supported.
+/// Tree data, lazy loading, and summary rows are not reproduced. `copyable` has
+/// no upstream counterpart: it adds a top-right control that copies the table
+/// as Markdown. `show-overflow-tooltip` is unnecessary because text cells clip
+/// with an ellipsis by default.
 #[derive(IntoElement)]
 pub struct Table<T: 'static> {
     rows: Rc<Vec<T>>,
@@ -1353,7 +1386,8 @@ fn sort_control<T: 'static>(
             None => &messages.sort_none,
         }
     };
-    let primary = rgb(crate::theme::PRIMARY);
+    let colors = theme.colors();
+    let primary = colors.brand.to_rgb();
     let neutral = rgb(theme.disabled_text());
     let caret = |name, direction| {
         div()
@@ -1377,7 +1411,6 @@ fn sort_control<T: 'static>(
     let change = header.change.clone();
     let id = ElementId::NamedChild(header.table_key.clone(), key.clone());
     let label = format!("{}: {status}", column.label);
-    let dark = theme.dark;
     div()
         .id(id)
         .debug_selector({
@@ -1391,7 +1424,7 @@ fn sort_control<T: 'static>(
         .min_w_0()
         .when(full, |el| el.size_full())
         .when(!full, |el| el.flex_none())
-        .tooltip(move |_, cx| cx.new(|_| TableHint(label.clone().into(), dark)).into())
+        .tooltip(move |_, cx| cx.new(|_| TableHint(label.clone().into())).into())
         .when(!blocked, |el| {
             el.cursor_pointer()
                 .focusable()
@@ -1456,24 +1489,23 @@ fn selection_box(
     theme: &Theme,
 ) -> impl IntoElement {
     let active = checked || indeterminate;
-    let border = if disabled {
+    let colors = theme.colors();
+    let border = if disabled || !active {
         rgb(theme.border(false))
-    } else if active {
-        rgb(crate::theme::PRIMARY)
     } else {
-        rgb(theme.border(false))
+        colors.brand.to_rgb()
     };
     let background = if disabled {
         rgb(theme.fill(crate::theme::Fill::Light))
     } else if active {
-        rgb(crate::theme::PRIMARY)
+        colors.brand.to_rgb()
     } else {
         rgb(theme.background())
     };
     let mark: Hsla = if disabled {
         rgb(theme.disabled_text()).into()
     } else {
-        rgb(crate::theme::WHITE).into()
+        colors.on_brand
     };
     div()
         .id(id)
@@ -1565,6 +1597,7 @@ fn header_cell<T: 'static>(
             Arc::new(table.clone()),
             format!("header-{column_index}").into(),
         ))
+        .debug_selector(move || format!("table-header-{column_index}"))
         .flex()
         .items_center()
         .min_w_0()
@@ -1669,6 +1702,7 @@ fn body_cell<T: 'static>(
     };
     div()
         .id(id)
+        .debug_selector(move || format!("table-cell-{index}-{column_index}"))
         .flex()
         .items_center()
         .min_w_0()
@@ -1684,6 +1718,18 @@ fn body_cell<T: 'static>(
         .overflow_hidden()
         .py(px(size.vertical_padding()))
         .child(inner)
+}
+
+/// Keeps vertical wheel deltas inside a table body while letting horizontal
+/// deltas reach the center pane's shared horizontal scroll owner.
+fn stop_table_vertical_scroll(event: &gpui::ScrollEvent, _: &mut Window, cx: &mut App) {
+    let (x, y) = match event.delta {
+        gpui::ScrollDelta::Pixels(delta) => (delta.x, delta.y),
+        gpui::ScrollDelta::Lines(delta) => (px(delta.x * 20.), px(delta.y * 20.)),
+    };
+    if y.abs() >= x.abs() {
+        cx.stop_propagation();
+    }
 }
 
 impl<T: 'static> RenderOnce for Table<T> {
@@ -1717,6 +1763,43 @@ impl<T: 'static> RenderOnce for Table<T> {
             row_disabled,
         } = self;
         let columns = Rc::new(columns);
+        let split = columns
+            .iter()
+            .any(|column| column.fixed.is_some() && column.width.is_some());
+        let all_indices: Vec<usize> = (0..columns.len()).collect();
+        let left_indices: Vec<usize> = (0..columns.len())
+            .filter(|index| {
+                columns.get(*index).is_some_and(|column| {
+                    column.fixed == Some(TableFixed::Left) && column.width.is_some()
+                })
+            })
+            .collect();
+        let right_indices: Vec<usize> = (0..columns.len())
+            .filter(|index| {
+                columns.get(*index).is_some_and(|column| {
+                    column.fixed == Some(TableFixed::Right) && column.width.is_some()
+                })
+            })
+            .collect();
+        let center_indices: Vec<usize> = (0..columns.len())
+            .filter(|index| !left_indices.contains(index) && !right_indices.contains(index))
+            .collect();
+        let selection_on_left = split && row_mode != TableRowSelection::None;
+        let left_width = left_indices
+            .iter()
+            .filter_map(|index| columns.get(*index).and_then(|column| column.width))
+            .sum::<f32>()
+            + if selection_on_left { 40. } else { 0. };
+        let right_width = right_indices
+            .iter()
+            .filter_map(|index| columns.get(*index).and_then(|column| column.width))
+            .sum::<f32>();
+        let center_width = center_indices
+            .iter()
+            .filter_map(|index| columns.get(*index))
+            .map(|column| column.width.or(column.min_width).unwrap_or(0.))
+            .sum::<f32>();
+        let split_row_height = 24. + size.vertical_padding() * 2.;
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let local_enabled = shared || rows.len() <= INLINE_SORT_LIMIT;
@@ -1824,7 +1907,6 @@ impl<T: 'static> RenderOnce for Table<T> {
         };
         let count = rows.len();
         let data = rows.clone();
-        let row_columns = columns.clone();
         let row_scope = Arc::new(ElementId::NamedChild(Arc::new(key.clone()), "rows".into()));
         let key_for_row = row_key.clone();
         let key_at: Rc<dyn Fn(usize) -> Option<ElementId>> = {
@@ -1851,25 +1933,26 @@ impl<T: 'static> RenderOnce for Table<T> {
             .map_or(0, |state| state.read(cx).selected.len());
         let all_selected = enabled_total > 0 && selected_count >= enabled_total;
         let some_selected = selected_count > 0 && !all_selected;
-        let selected_bg = rgb(crate::theme::mix(
-            crate::theme::PRIMARY,
-            crate::theme::WHITE,
-            90,
-        ));
+        let selected_bg = rgb(theme.tint(theme.colors().brand_u32(), 9));
         let current_bg = rgb(theme.fill(crate::theme::Fill::Light));
-        let header = show_header.then(|| {
+        let build_header = |header_columns: &[usize],
+                            include_selection: bool,
+                            part: &'static str,
+                            height: Option<f32>| {
             let mut row = div()
                 .id(ElementId::NamedChild(
                     Arc::new(key.clone()),
-                    "header-row".into(),
+                    format!("{part}-header-row").into(),
                 ))
                 .flex()
                 .flex_none()
+                .w_full()
                 .role(gpui::Role::Row)
                 .aria_row_index(0)
                 .border_b_1()
-                .border_color(border);
-            if let Some(state) = row_state.as_ref() {
+                .border_color(border)
+                .when_some(height, |el, height| el.h(px(height)));
+            if include_selection && let Some(state) = row_state.as_ref() {
                 let click_state = state.clone();
                 let click_handler = on_selection_change.clone();
                 let click_keys = enabled_rows.clone();
@@ -1880,9 +1963,16 @@ impl<T: 'static> RenderOnce for Table<T> {
                     div()
                         .id(ElementId::NamedChild(
                             Arc::new(key.clone()),
-                            "select-all".into(),
+                            format!("{part}-select-all").into(),
                         ))
-                        .debug_selector(|| "table-select-all".into())
+                        .debug_selector(move || {
+                            if part == "full" {
+                                "table-select-all".into()
+                            } else {
+                                format!("table-fixed-{part}-select-all")
+                            }
+                        })
+                        .h_full()
                         .w(px(40.))
                         .flex_none()
                         .flex()
@@ -1890,7 +1980,10 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .justify_center()
                         .cursor_pointer()
                         .child(selection_box(
-                            ElementId::NamedChild(Arc::new(key.clone()), "select-all-box".into()),
+                            ElementId::NamedChild(
+                                Arc::new(key.clone()),
+                                format!("{part}-select-all-box").into(),
+                            ),
                             all_selected,
                             some_selected,
                             false,
@@ -1923,18 +2016,21 @@ impl<T: 'static> RenderOnce for Table<T> {
                         }),
                 );
             }
-            row.children(columns.iter().enumerate().map(|(column_index, c)| {
-                header_cell(
+            row.children(header_columns.iter().filter_map(|column_index| {
+                let column = columns.get(*column_index)?;
+                Some(header_cell(
                     &key,
-                    column_index,
-                    c,
+                    *column_index,
+                    column,
                     bordered,
                     size,
                     &theme,
                     sorting.as_ref(),
-                )
+                ))
             }))
-        });
+        };
+        let header = (show_header && !split)
+            .then(|| build_header(&all_indices, row_state.is_some(), "full", None));
         let row_theme = theme.clone();
         let row_state_cell = row_state.clone();
         let selected_snapshot = Rc::new(
@@ -1947,200 +2043,487 @@ impl<T: 'static> RenderOnce for Table<T> {
             .as_ref()
             .and_then(|state| state.read(cx).current.clone());
         let has_row_selection = row_state.is_some();
-        let row_data = data.clone();
-        let row_disabled_filter = row_disabled.clone();
-        let row_key_at = key_at.clone();
+        let split_hover = split.then(|| {
+            window.use_keyed_state(
+                ElementId::NamedChild(Arc::new(key.clone()), "fixed-hover".into()),
+                cx,
+                |_, _| None::<(usize, &'static str)>,
+            )
+        });
+        let hovered_row = split_hover.as_ref().and_then(|state| *state.read(cx));
         let row_selection_handler = on_selection_change.clone();
         let row_current_handler = on_current_change.clone();
         let row_click_handler = onrowclick.clone();
-        let row_text_selection = text_selection.clone();
-        let row_element = move |index: usize| {
-            let row = row_data.get(index)?;
-            let row_disabled_row = row_disabled_filter
-                .as_ref()
-                .is_some_and(|disabled| disabled(row));
-            let status = row_background.as_ref().and_then(|paint| paint(row, index));
-            let is_striped = striped && index % 2 == 1;
-            let row_id = row_key_at(index)?;
-            let is_selected = selected_snapshot.iter().any(|key| key == &row_id);
-            let is_current = current_snapshot.as_ref() == Some(&row_id);
-            // GPUI applies hover styles through hitboxes, which need an id.
-            let row_base = div()
-                .id(row_id.clone())
-                .debug_selector(move || format!("table-row-{index}"))
-                .flex()
-                .w_full()
-                .flex_none()
-                .role(gpui::Role::Row)
-                .aria_row_index(index + usize::from(show_header))
-                .border_b_1()
-                .border_color(border)
-                .when(is_selected, |el| el.bg(selected_bg))
-                .when(is_current && !is_selected, |el| el.bg(current_bg))
-                .when_some(status, |el, color| el.bg(color))
-                .when(is_striped && status.is_none() && !is_selected, |el| {
-                    el.bg(stripe)
-                });
-            let style = CellStyle {
-                border: bordered,
-                size,
-                theme: &row_theme,
-            };
-            let mut row_base = row_base.when(virtualized, |el| {
-                el.h(px(24. + size.vertical_padding() * 2.))
-                    .overflow_hidden()
-            });
-            if let Some(state) = row_state_cell.as_ref() {
-                let click_state = state.clone();
-                let click_handler = row_selection_handler.clone();
-                let click_current = row_current_handler.clone();
-                let click_id = row_id.clone();
-                let click_mode = row_mode;
-                row_base = row_base.child(
-                    div()
+        let body_row_height = (virtualized || split).then_some(split_row_height);
+        let build_row = {
+            let row_data = data.clone();
+            let row_disabled_filter = row_disabled.clone();
+            let row_key_at = key_at.clone();
+            let row_columns = columns.clone();
+            let selected_snapshot = selected_snapshot.clone();
+            let current_snapshot = current_snapshot.clone();
+            let row_state_cell = row_state_cell.clone();
+            let row_selection_handler = row_selection_handler.clone();
+            let row_current_handler = row_current_handler.clone();
+            let row_click_handler = row_click_handler.clone();
+            let row_text_selection = text_selection.clone();
+            let split_hover = split_hover.clone();
+            let row_theme = row_theme.clone();
+            Rc::new(
+                move |index: usize,
+                      visible_columns: &[usize],
+                      include_selection: bool,
+                      part: &'static str,
+                      row_height: Option<f32>|
+                      -> Option<AnyElement> {
+                    let row = row_data.get(index)?;
+                    let row_disabled_row = row_disabled_filter
+                        .as_ref()
+                        .is_some_and(|disabled| disabled(row));
+                    let status = row_background.as_ref().and_then(|paint| paint(row, index));
+                    let is_striped = striped && index % 2 == 1;
+                    let row_id = row_key_at(index)?;
+                    let is_selected = selected_snapshot.iter().any(|key| key == &row_id);
+                    let is_current = current_snapshot.as_ref() == Some(&row_id);
+                    // GPUI applies hover styles through hitboxes, which need an id.
+                    let row_base = div()
                         .id(ElementId::NamedChild(
                             Arc::new(row_id.clone()),
-                            "select".into(),
+                            format!("{part}-row").into(),
                         ))
-                        .debug_selector(move || format!("table-row-check-{index}"))
-                        .w(px(40.))
-                        .flex_none()
+                        .debug_selector(move || {
+                            if part == "full" {
+                                format!("table-row-{index}")
+                            } else {
+                                format!("table-fixed-{part}-row-{index}")
+                            }
+                        })
                         .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(!row_disabled_row, |el| el.cursor_pointer())
-                        .child(selection_box(
-                            ElementId::NamedChild(Arc::new(row_id.clone()), "select-box".into()),
-                            is_selected,
-                            false,
-                            row_disabled_row,
-                            &row_theme,
-                        ))
-                        .when(!row_disabled_row, |el| {
-                            el.on_click(move |_, window, cx| {
-                                let changed = click_state.update(cx, |state, cx| {
-                                    state.current = Some(click_id.clone());
-                                    let changed = state.select(click_id.clone(), click_mode);
-                                    cx.notify();
-                                    changed
+                        .w_full()
+                        .flex_none()
+                        .role(gpui::Role::Row)
+                        .aria_row_index(index + usize::from(show_header))
+                        .border_b_1()
+                        .border_color(border)
+                        .when(is_selected, |el| el.bg(selected_bg))
+                        .when(is_current && !is_selected, |el| el.bg(current_bg))
+                        .when_some(status, |el, color| el.bg(color))
+                        .when(is_striped && status.is_none() && !is_selected, |el| {
+                            el.bg(stripe)
+                        });
+                    let style = CellStyle {
+                        border: bordered,
+                        size,
+                        theme: &row_theme,
+                    };
+                    let mut row_base = row_base
+                        .when_some(row_height, |el, height| el.h(px(height)).overflow_hidden());
+                    if include_selection && let Some(state) = row_state_cell.as_ref() {
+                        let click_state = state.clone();
+                        let click_handler = row_selection_handler.clone();
+                        let click_current = row_current_handler.clone();
+                        let click_id = row_id.clone();
+                        let click_mode = row_mode;
+                        row_base = row_base.child(
+                            div()
+                                .id(ElementId::NamedChild(
+                                    Arc::new(row_id.clone()),
+                                    format!("{part}-select").into(),
+                                ))
+                                .debug_selector(move || {
+                                    if part == "full" {
+                                        format!("table-row-check-{index}")
+                                    } else {
+                                        format!("table-fixed-{part}-row-check-{index}")
+                                    }
+                                })
+                                .w(px(40.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(!row_disabled_row, |el| el.cursor_pointer())
+                                .child(selection_box(
+                                    ElementId::NamedChild(
+                                        Arc::new(row_id.clone()),
+                                        format!("{part}-select-box").into(),
+                                    ),
+                                    is_selected,
+                                    false,
+                                    row_disabled_row,
+                                    &row_theme,
+                                ))
+                                .when(!row_disabled_row, |el| {
+                                    el.on_click(move |_, window, cx| {
+                                        let changed = click_state.update(cx, |state, cx| {
+                                            state.current = Some(click_id.clone());
+                                            let changed =
+                                                state.select(click_id.clone(), click_mode);
+                                            cx.notify();
+                                            changed
+                                        });
+                                        if changed && let Some(handler) = &click_handler {
+                                            let selected = click_state.read(cx).selected.clone();
+                                            handler(&selected, window, cx);
+                                        }
+                                        if let Some(handler) = &click_current {
+                                            handler(Some(&click_id), window, cx);
+                                        }
+                                        cx.stop_propagation();
+                                        window.refresh();
+                                    })
+                                }),
+                        );
+                    }
+                    row_base =
+                        row_base.children(visible_columns.iter().filter_map(|column_index| {
+                            let column = row_columns.get(*column_index)?;
+                            let cell_id = ElementId::NamedChild(
+                                Arc::new(row_id.clone()),
+                                format!("{part}-cell-{column_index}").into(),
+                            );
+                            Some(body_cell(
+                                cell_id,
+                                column,
+                                row,
+                                index,
+                                *column_index,
+                                &style,
+                                &cells,
+                            ))
+                        }));
+                    let is_hovered = hovered_row.is_some_and(|(row, _)| row == index);
+                    let row_base = row_base
+                        .when(is_hovered, |el| el.bg(hover))
+                        .when_some(split_hover.clone(), |el, state| {
+                            el.on_hover(move |hovered, _, cx| {
+                                state.update(cx, |current, cx| {
+                                    let next = if *hovered {
+                                        Some((index, part))
+                                    } else if *current == Some((index, part)) {
+                                        None
+                                    } else {
+                                        *current
+                                    };
+                                    if *current != next {
+                                        *current = next;
+                                        cx.notify();
+                                    }
                                 });
-                                if changed && let Some(handler) = &click_handler {
-                                    let selected = click_state.read(cx).selected.clone();
-                                    handler(&selected, window, cx);
+                            })
+                        })
+                        .when(split_hover.is_none(), |el| {
+                            el.hover(move |style| style.bg(hover))
+                        });
+                    let row_el: AnyElement = if has_row_selection || row_click_handler.is_some() {
+                        let click_state = row_state_cell.clone();
+                        let click_handler = row_selection_handler.clone();
+                        let click_current = row_current_handler.clone();
+                        let click_id = row_id.clone();
+                        let click_mode = row_mode;
+                        let click_rows = row_data.clone();
+                        let click_row = index;
+                        let text = row_text_selection.clone();
+                        let onrow = row_click_handler.clone();
+                        row_base
+                            .when(has_row_selection, |el| el.cursor_pointer())
+                            .on_click(move |event, window, cx| {
+                                // A drag that selected text owns the gesture, so the
+                                // row does not also activate.
+                                if text
+                                    .as_ref()
+                                    .is_some_and(|selection| selection.read(cx).dragged)
+                                {
+                                    return;
                                 }
-                                if let Some(handler) = &click_current {
-                                    handler(Some(&click_id), window, cx);
+                                if !row_disabled_row && let Some(state) = &click_state {
+                                    let (changed, moved) = state.update(cx, |state, cx| {
+                                        let moved = state.current.as_ref() != Some(&click_id);
+                                        state.current = Some(click_id.clone());
+                                        let changed = state.select(click_id.clone(), click_mode);
+                                        cx.notify();
+                                        (changed, moved)
+                                    });
+                                    if changed && let Some(handler) = &click_handler {
+                                        let selected = state.read(cx).selected.clone();
+                                        handler(&selected, window, cx);
+                                    }
+                                    if moved && let Some(handler) = &click_current {
+                                        handler(Some(&click_id), window, cx);
+                                    }
+                                }
+                                // Rows can change between render and click; a
+                                // vanished row has nothing left to activate.
+                                if let (Some(handler), false) = (&onrow, row_disabled_row)
+                                    && let Some(row) = click_rows.get(click_row)
+                                {
+                                    handler(row, click_row, event, window, cx);
                                 }
                                 cx.stop_propagation();
-                                window.refresh();
                             })
-                        }),
-                );
-            }
-            row_base = row_base.children(row_columns.iter().enumerate().map(
-                |(column_index, column)| {
-                    let cell_id = ElementId::NamedChild(
-                        Arc::new(row_id.clone()),
-                        format!("cell-{column_index}").into(),
-                    );
-                    body_cell(cell_id, column, row, index, column_index, &style, &cells)
+                            .into_any_element()
+                    } else {
+                        row_base.into_any_element()
+                    };
+                    Some(row_el)
                 },
-            ));
-            let row_base = row_base.hover(move |style| style.bg(hover));
-            let row_el: AnyElement = if has_row_selection || row_click_handler.is_some() {
-                let click_state = row_state_cell.clone();
-                let click_handler = row_selection_handler.clone();
-                let click_current = row_current_handler.clone();
-                let click_id = row_id.clone();
-                let click_mode = row_mode;
-                let click_rows = row_data.clone();
-                let click_row = index;
-                let text = row_text_selection.clone();
-                let onrow = row_click_handler.clone();
-                row_base
-                    .when(has_row_selection, |el| el.cursor_pointer())
-                    .on_click(move |event, window, cx| {
-                        // A drag that selected text owns the gesture, so the
-                        // row does not also activate.
-                        if text
-                            .as_ref()
-                            .is_some_and(|selection| selection.read(cx).dragged)
-                        {
-                            return;
-                        }
-                        if !row_disabled_row && let Some(state) = &click_state {
-                            let (changed, moved) = state.update(cx, |state, cx| {
-                                let moved = state.current.as_ref() != Some(&click_id);
-                                state.current = Some(click_id.clone());
-                                let changed = state.select(click_id.clone(), click_mode);
-                                cx.notify();
-                                (changed, moved)
-                            });
-                            if changed && let Some(handler) = &click_handler {
-                                let selected = state.read(cx).selected.clone();
-                                handler(&selected, window, cx);
-                            }
-                            if moved && let Some(handler) = &click_current {
-                                handler(Some(&click_id), window, cx);
-                            }
-                        }
-                        // Rows can change between render and click; a
-                        // vanished row has nothing left to activate.
-                        if let (Some(handler), false) = (&onrow, row_disabled_row)
-                            && let Some(row) = click_rows.get(click_row)
-                        {
-                            handler(row, click_row, event, window, cx);
-                        }
-                        cx.stop_propagation();
-                    })
-                    .into_any_element()
-            } else {
-                row_base.into_any_element()
-            };
-            Some(row_el)
+            )
         };
-        let body_id = ElementId::NamedChild(Arc::new(key.clone()), "body".into());
-        let body: AnyElement = if virtualized && count > 0 {
-            gpui::uniform_list(body_id, count, move |range, _, _| {
-                range.filter_map(&row_element).collect()
+        let empty = Rc::new(RefCell::new(empty));
+        let empty_body = |part: &str| -> AnyElement {
+            if part != "center" && part != "full" {
+                return div().into_any_element();
+            }
+            let custom = empty.borrow_mut().take();
+            custom.unwrap_or_else(|| {
+                div()
+                    .py(px(20.))
+                    .text_center()
+                    .text_color(rgb(theme.secondary_text()))
+                    .child(locale.table_messages().empty.as_str())
+                    .into_any_element()
             })
-            .w_full()
-            .min_h_0()
-            .when(height.is_some(), |el| el.flex_1())
-            .when(height.is_none(), |el| {
-                let row_height = 24. + size.vertical_padding() * 2.;
-                el.h(px(
-                    (count as f32 * row_height).min(max_height.unwrap_or(320.))
-                ))
-            })
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .into_any_element()
-        } else {
+        };
+        let make_static_body = |part: &'static str,
+                                visible_columns: &[usize],
+                                include_selection: bool,
+                                handle: &ScrollHandle,
+                                show_scrollbar: bool|
+         -> AnyElement {
+            let columns = visible_columns.to_vec();
+            let build = build_row.clone();
+            let body_id =
+                ElementId::NamedChild(Arc::new(key.clone()), format!("{part}-body").into());
             let body = div().flex().flex_col().w_full();
             let body = if count == 0 {
-                body.child(empty.unwrap_or_else(|| {
-                    div()
-                        .py(px(20.))
-                        .text_center()
-                        .text_color(rgb(theme.secondary_text()))
-                        .child(locale.table_messages().empty.as_str())
-                        .into_any_element()
-                }))
+                body.child(empty_body(part))
             } else {
-                body.children((0..count).filter_map(row_element))
+                body.children((0..count).filter_map(move |index| {
+                    build(index, &columns, include_selection, part, body_row_height)
+                }))
             };
             let body = match (height, max_height) {
                 (Some(_), _) => body.flex_1().min_h_0(),
-                (_, Some(max)) => body.max_h(px(max)),
+                (_, Some(max)) => body.max_h(px(max)).min_h_0(),
                 _ => body,
             };
             if height.is_some() || max_height.is_some() {
                 body.id(body_id)
                     .overflow_y_scroll()
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                    .restrict_scroll_to_axis()
+                    .track_scroll(handle)
+                    .when(!show_scrollbar, |el| el.scrollbar_width(px(0.)))
+                    .on_scroll(stop_table_vertical_scroll)
                     .into_any_element()
             } else {
                 body.into_any_element()
+            }
+        };
+        let make_virtual_body = |part: &'static str,
+                                 visible_columns: &[usize],
+                                 include_selection: bool,
+                                 handle: &UniformListScrollHandle,
+                                 show_scrollbar: bool|
+         -> AnyElement {
+            let columns = visible_columns.to_vec();
+            let build = build_row.clone();
+            let body_id =
+                ElementId::NamedChild(Arc::new(key.clone()), format!("{part}-body").into());
+            gpui::uniform_list(body_id, count, move |range, _, _| {
+                range
+                    .filter_map(|index| {
+                        build(index, &columns, include_selection, part, body_row_height)
+                    })
+                    .collect()
+            })
+            .track_scroll(handle)
+            .w_full()
+            .min_h_0()
+            .when(height.is_some(), |el| el.flex_1())
+            .when(height.is_none(), |el| {
+                el.h(px(
+                    (count as f32 * split_row_height).min(max_height.unwrap_or(320.))
+                ))
+            })
+            .when(!show_scrollbar, |el| el.scrollbar_width(px(0.)))
+            .on_scroll(stop_table_vertical_scroll)
+            .into_any_element()
+        };
+        let body: AnyElement = if split {
+            let horizontal_handle = window
+                .use_keyed_state(
+                    ElementId::NamedChild(Arc::new(key.clone()), "fixed-horizontal".into()),
+                    cx,
+                    |_, _| ScrollHandle::new(),
+                )
+                .read(cx)
+                .clone();
+            let center_header = (show_header)
+                .then(|| build_header(&center_indices, false, "center", Some(split_row_height)));
+            let (left_body, center_body, right_body) = if virtualized && count > 0 {
+                let handle = window
+                    .use_keyed_state(
+                        ElementId::NamedChild(Arc::new(key.clone()), "fixed-vertical".into()),
+                        cx,
+                        |_, _| UniformListScrollHandle::new(),
+                    )
+                    .read(cx)
+                    .clone();
+                (
+                    make_virtual_body(
+                        "left",
+                        &left_indices,
+                        selection_on_left,
+                        &handle,
+                        right_width <= 0.,
+                    ),
+                    make_virtual_body("center", &center_indices, false, &handle, false),
+                    make_virtual_body("right", &right_indices, false, &handle, true),
+                )
+            } else {
+                let handle = window
+                    .use_keyed_state(
+                        ElementId::NamedChild(Arc::new(key.clone()), "fixed-vertical".into()),
+                        cx,
+                        |_, _| ScrollHandle::new(),
+                    )
+                    .read(cx)
+                    .clone();
+                (
+                    make_static_body(
+                        "left",
+                        &left_indices,
+                        selection_on_left,
+                        &handle,
+                        right_width <= 0.,
+                    ),
+                    make_static_body("center", &center_indices, false, &handle, false),
+                    make_static_body("right", &right_indices, false, &handle, true),
+                )
+            };
+            let left_header = (show_header && left_width > 0.).then(|| {
+                build_header(
+                    &left_indices,
+                    selection_on_left,
+                    "left",
+                    Some(split_row_height),
+                )
+            });
+            let right_header = (show_header && right_width > 0.)
+                .then(|| build_header(&right_indices, false, "right", Some(split_row_height)));
+            let left = (left_width > 0.).then(|| {
+                div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(key.clone()),
+                        "fixed-left".into(),
+                    ))
+                    .debug_selector(|| "table-fixed-left".into())
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w(px(left_width))
+                    .overflow_hidden()
+                    .when(height.is_some(), |el| el.h_full())
+                    .when_some(left_header, |el, header| el.child(header))
+                    .child(left_body)
+                    .into_any_element()
+            });
+            let right = (right_width > 0.).then(|| {
+                div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(key.clone()),
+                        "fixed-right".into(),
+                    ))
+                    .debug_selector(|| "table-fixed-right".into())
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w(px(right_width))
+                    .overflow_hidden()
+                    .when(height.is_some(), |el| el.h_full())
+                    .when_some(right_header, |el, header| el.child(header))
+                    .child(right_body)
+                    .into_any_element()
+            });
+            let center_content = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(key.clone()),
+                    "fixed-center-content".into(),
+                ))
+                .debug_selector(|| "table-fixed-center".into())
+                .flex()
+                .flex_col()
+                .w_full()
+                .when(center_width > 0., |el| el.min_w(px(center_width)))
+                .when(height.is_some(), |el| el.h_full())
+                .when_some(center_header, |el, header| el.child(header))
+                .child(center_body);
+            let center = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(key.clone()),
+                    "fixed-center-scroll".into(),
+                ))
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .when(height.is_some(), |el| el.h_full())
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&horizontal_handle)
+                .child(center_content)
+                .into_any_element();
+            div()
+                .flex()
+                .flex_row()
+                .w_full()
+                .when_some(left, |el, left| el.child(left))
+                .child(center)
+                .when_some(right, |el, right| el.child(right))
+                .into_any_element()
+        } else {
+            let body_id = ElementId::NamedChild(Arc::new(key.clone()), "body".into());
+            if virtualized && count > 0 {
+                let row_element = {
+                    let build = build_row.clone();
+                    move |index| build(index, &all_indices, true, "full", body_row_height)
+                };
+                gpui::uniform_list(body_id, count, move |range, _, _| {
+                    range.filter_map(&row_element).collect()
+                })
+                .w_full()
+                .min_h_0()
+                .when(height.is_some(), |el| el.flex_1())
+                .when(height.is_none(), |el| {
+                    el.h(px(
+                        (count as f32 * split_row_height).min(max_height.unwrap_or(320.))
+                    ))
+                })
+                .on_scroll(stop_table_vertical_scroll)
+                .into_any_element()
+            } else {
+                let body = div().flex().flex_col().w_full();
+                let body = if count == 0 {
+                    body.child(empty_body("full"))
+                } else {
+                    body.children((0..count).filter_map(|index| {
+                        build_row(index, &all_indices, true, "full", body_row_height)
+                    }))
+                };
+                let body = match (height, max_height) {
+                    (Some(_), _) => body.flex_1().min_h_0(),
+                    (_, Some(max)) => body.max_h(px(max)),
+                    _ => body,
+                };
+                if height.is_some() || max_height.is_some() {
+                    body.id(body_id)
+                        .overflow_y_scroll()
+                        .restrict_scroll_to_axis()
+                        .on_scroll(stop_table_vertical_scroll)
+                        .into_any_element()
+                } else {
+                    body.into_any_element()
+                }
             }
         };
         let mut table = div()
@@ -2150,7 +2533,8 @@ impl<T: 'static> RenderOnce for Table<T> {
             ))
             .w_full()
             .flex()
-            .flex_col()
+            .when(split, |el| el.flex_row().overflow_hidden())
+            .when(!split, |el| el.flex_col())
             .role(gpui::Role::Table)
             .aria_row_count(count + usize::from(show_header))
             .aria_column_count(columns.len())
@@ -2427,7 +2811,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             };
             {
                 let clicking = copy.clone();
-                let dark = theme.dark;
+                let brand = theme.colors().brand;
                 let icon = div()
                     .id(ElementId::NamedChild(Arc::new(key.clone()), "copy".into()))
                     .track_focus(&status.focus)
@@ -2441,10 +2825,8 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .rounded(px(tokens::radius::BASE))
                     .cursor_pointer()
                     .text_color(rgb(theme.secondary_text()))
-                    .hover(move |style| style.bg(hover).text_color(rgb(crate::theme::PRIMARY)))
-                    .focus_visible(move |style| {
-                        style.border_1().border_color(rgb(crate::theme::PRIMARY))
-                    })
+                    .hover(move |style| style.bg(hover).text_color(brand))
+                    .focus_visible(move |style| style.border_1().border_color(brand))
                     .child(
                         Icon::named(if exporting {
                             "close"
@@ -2455,7 +2837,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         })
                         .size(14.),
                     )
-                    .tooltip(move |_, cx| cx.new(|_| TableHint(hint.clone(), dark)).into())
+                    .tooltip(move |_, cx| cx.new(|_| TableHint(hint.clone())).into())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |event, window, cx| {
                         cx.stop_propagation();
@@ -2517,17 +2899,18 @@ impl<T: 'static> RenderOnce for Table<T> {
 }
 
 /// The copy control's tooltip, styled like the button hint.
-struct TableHint(SharedString, bool);
+struct TableHint(SharedString);
 
 impl gpui::Render for TableHint {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let colors = Theme::current(cx).colors();
         div()
             .px(px(10.))
             .py(px(5.))
             .rounded(px(crate::tokens::radius::BASE))
             .text_size(px(12.))
-            .bg(rgb(if self.1 { 0xe5eaf3 } else { 0x303133 }))
-            .text_color(rgb(if self.1 { 0x141414 } else { 0xffffff }))
+            .bg(colors.inverse_surface)
+            .text_color(colors.inverse_text)
             .child(self.0.clone())
     }
 }
@@ -3432,5 +3815,222 @@ mod tests {
         view.simulate_keystrokes("ctrl-a");
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(selected.borrow().len(), 2);
+    }
+
+    fn fixed_table(id: &'static str, virtualized: bool) -> Table<usize> {
+        let rows = if virtualized { 0..10_000 } else { 0..20 };
+        Table::new(rows)
+            .id(id)
+            .row_key(|row| *row)
+            .height(200.)
+            .virtualized(virtualized)
+            .column(
+                Column::new("Left")
+                    .width(80.)
+                    .fixed_left()
+                    .text(|row: &usize, _| format!("L{row}").into()),
+            )
+            .column(
+                Column::new("A")
+                    .width(180.)
+                    .text(|row: &usize, _| format!("A{row}").into()),
+            )
+            .column(
+                Column::new("B")
+                    .width(180.)
+                    .text(|row: &usize, _| format!("B{row}").into()),
+            )
+            .column(
+                Column::new("Right")
+                    .width(80.)
+                    .fixed_right()
+                    .text(|row: &usize, _| format!("R{row}").into()),
+            )
+    }
+
+    #[gpui::test]
+    fn fixed_columns_stay_pinned_while_center_scrolls(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(320.))
+                    .child(fixed_table("fixed-horizontal", false))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let left = view.debug_bounds("table-header-0").unwrap();
+        let center = view.debug_bounds("table-header-1").unwrap();
+        let right = view.debug_bounds("table-header-3").unwrap();
+        assert_eq!(left.left(), px(0.));
+        assert_eq!(center.left(), px(80.));
+        assert_eq!(right.left(), px(240.));
+        view.simulate_mouse_move(
+            gpui::point(px(200.), px(80.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(200.), px(80.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(-120.), px(0.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(view.debug_bounds("table-header-0"), Some(left));
+        assert_eq!(view.debug_bounds("table-header-3"), Some(right));
+        let moved = view.debug_bounds("table-header-1").unwrap();
+        assert!(
+            moved.left() < center.left(),
+            "the center header scrolls under the pinned left column"
+        );
+        let left_cell = view.debug_bounds("table-cell-0-0").unwrap();
+        let center_cell = view.debug_bounds("table-cell-0-1").unwrap();
+        let right_cell = view.debug_bounds("table-cell-0-3").unwrap();
+        assert_eq!(left_cell.left(), px(0.));
+        assert_eq!(right_cell.left(), px(240.));
+        assert_eq!(left_cell.top(), center_cell.top());
+        assert_eq!(right_cell.top(), center_cell.top());
+    }
+
+    #[gpui::test]
+    fn fixed_panes_sync_vertical_scrolling(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(320.))
+                    .child(fixed_table("fixed-vertical", false))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let initial_left = view.debug_bounds("table-fixed-left-row-3").unwrap();
+        let initial_center = view.debug_bounds("table-fixed-center-row-3").unwrap();
+        assert_eq!(initial_left.top(), initial_center.top());
+        view.simulate_mouse_move(
+            gpui::point(px(20.), px(120.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(20.), px(120.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-80.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let left = view.debug_bounds("table-fixed-left-row-3").unwrap();
+        let center = view.debug_bounds("table-fixed-center-row-3").unwrap();
+        let right = view.debug_bounds("table-fixed-right-row-3").unwrap();
+        assert!(left.top() < initial_left.top(), "the left pane scrolled");
+        assert_eq!(left.top(), center.top());
+        assert_eq!(right.top(), center.top());
+    }
+
+    #[gpui::test]
+    fn virtual_fixed_panes_keep_rows_aligned(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(320.)).child(fixed_table("fixed-virtual", true))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.debug_bounds("table-fixed-left-row-0").unwrap().top(),
+            view.debug_bounds("table-fixed-center-row-0").unwrap().top()
+        );
+        view.simulate_mouse_move(
+            gpui::point(px(20.), px(120.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(20.), px(120.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4_000.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let aligned = (90..130).find_map(|row| {
+            let left_id: &'static str =
+                Box::leak(format!("table-fixed-left-row-{row}").into_boxed_str());
+            let center_id: &'static str =
+                Box::leak(format!("table-fixed-center-row-{row}").into_boxed_str());
+            let right_id: &'static str =
+                Box::leak(format!("table-fixed-right-row-{row}").into_boxed_str());
+            Some((
+                view.debug_bounds(left_id)?,
+                view.debug_bounds(center_id)?,
+                view.debug_bounds(right_id)?,
+            ))
+        });
+        let (left, center, right) = aligned.expect("scrolled virtual rows");
+        assert_eq!(left.top(), center.top());
+        assert_eq!(right.top(), center.top());
+        let header = view.debug_bounds("table-header-1").unwrap();
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(200.), px(120.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(-120.), px(0.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(view.debug_bounds("table-header-0").unwrap().left(), px(0.));
+        assert_eq!(
+            view.debug_bounds("table-header-3").unwrap().left(),
+            px(240.)
+        );
+        assert!(view.debug_bounds("table-header-1").unwrap().left() < header.left());
+    }
+
+    #[gpui::test]
+    fn fixed_left_pane_keeps_row_selection_interactive(cx: &mut gpui::TestAppContext) {
+        struct Harness(Rc<RefCell<Vec<String>>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let selected = self.0.clone();
+                div().w(px(320.)).child(
+                    Table::new(["a", "b", "c"])
+                        .id("fixed-selection")
+                        .row_key(|row: &&str| ElementId::Name(format!("row-{row}").into()))
+                        .row_selection(TableRowSelection::Multiple)
+                        .onselectionchange(move |keys, _, _| {
+                            *selected.borrow_mut() =
+                                keys.iter().map(|key| format!("{key:?}")).collect();
+                        })
+                        .column(
+                            Column::new("Left")
+                                .width(80.)
+                                .fixed_left()
+                                .text(|row: &&str, _| (*row).into()),
+                        )
+                        .column(
+                            Column::new("Name")
+                                .width(180.)
+                                .text(|row: &&str, _| (*row).into()),
+                        ),
+                )
+            }
+        }
+        let selected = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let selected = selected.clone();
+            move |_, _| Harness(selected)
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("table-fixed-left-select-all").is_some());
+        let check = view.debug_bounds("table-fixed-left-row-check-1").unwrap();
+        view.simulate_click(check.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(selected.borrow().len(), 1);
+        assert!(selected.borrow()[0].contains("row-b"));
     }
 }

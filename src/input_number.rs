@@ -13,9 +13,10 @@
 //!
 //! Native differences: `formatter` receives an `f64` and `parser` returns the
 //! text to parse; `name`, `inputmode`, `tabindex`, and the imperative
-//! `focus`/`blur` exposes have no direct mapping yet. `validate-event` belongs
-//! to the future Form component. An inverted `min`/`max` range collapses to
-//! `min` instead of throwing, and precision is capped at f64's 15 useful
+//! `focus`/`blur` exposes have no direct mapping yet. [`InputNumber::form_field`]
+//! binds the control to a [`crate::FormState`] model and runs its change/blur
+//! rules with the latest numeric value. An inverted `min`/`max` range collapses
+//! to `min` instead of throwing, and precision is capped at f64's 15 useful
 //! decimal places.
 
 use std::{rc::Rc, sync::Arc, time::Duration};
@@ -25,7 +26,7 @@ use gpui::{
     SharedString, Task, TextAlign, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{Icon, InputSize, Locale, Theme, el_icon, el_input};
+use crate::{FormHandle, FormValidateTrigger, Icon, InputSize, Locale, Theme, el_icon, el_input};
 
 const MIN_SAFE_INTEGER: f64 = -9_007_199_254_740_991.;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.;
@@ -519,6 +520,58 @@ impl InputNumber {
         self
     }
 
+    /// Binds this control to a form field and composes any existing handlers.
+    ///
+    /// Input and stepping update the field and run `trigger`; blur always runs
+    /// blur-triggered rules for the latest stored value.
+    pub fn form_field(
+        mut self,
+        form: FormHandle,
+        prop: impl Into<SharedString>,
+        trigger: FormValidateTrigger,
+    ) -> Self {
+        let prop: SharedString = prop.into();
+
+        let previous_input = self.oninput.take();
+        let input_form = form.clone();
+        let input_prop = prop.clone();
+        self.oninput = Some(Rc::new(move |value, window, cx| {
+            if let Some(previous) = &previous_input {
+                previous(value, window, cx);
+            }
+            input_form
+                .borrow_mut()
+                .set_number_field(input_prop.clone(), value, trigger, cx);
+        }));
+
+        let previous_change = self.onchange.take();
+        let change_form = form.clone();
+        let change_prop = prop.clone();
+        self.onchange = Some(Rc::new(move |value, old, window, cx| {
+            if let Some(previous) = &previous_change {
+                previous(value, old, window, cx);
+            }
+            change_form
+                .borrow_mut()
+                .set_number_field(change_prop.clone(), value, trigger, cx);
+        }));
+
+        let previous_blur = self.onblur.take();
+        let blur_form = form;
+        let blur_prop = prop;
+        self.onblur = Some(Rc::new(move |window, cx| {
+            if let Some(previous) = &previous_blur {
+                previous(window, cx);
+            }
+            blur_form.borrow_mut().validate_triggered(
+                Some(&blur_prop),
+                FormValidateTrigger::Blur,
+                cx,
+            );
+        }));
+        self
+    }
+
     pub fn onfocus(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.onfocus = Some(Rc::new(handler));
         self
@@ -883,7 +936,7 @@ impl RenderOnce for InputNumber {
         } else {
             theme.border(false)
         });
-        let primary = rgb(crate::theme::PRIMARY);
+        let primary = theme.colors().brand;
         let icon_size = match size {
             InputSize::Small => 10.8,
             InputSize::Default => 13.,

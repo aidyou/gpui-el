@@ -1,7 +1,7 @@
 //! Button tokens from Theme Chalk `common/var.scss`, `button.scss`, and
 //! `mixins/_button.scss`. Keep state colors separate from input dispatch.
 
-use crate::theme::{Fill, Theme, WHITE};
+use crate::theme::{Fill, Theme};
 
 /// Element Plus semantic button color.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -127,20 +127,18 @@ impl Palette {
         let (r, g, b) = (byte(color.r), byte(color.g), byte(color.b));
         let base = (r << 16) | (g << 8) | b;
         let tint = |n| theme.tint(base, n);
+        let light = theme.colors().on_brand_u32();
         let active = crate::theme::mix(
             base,
             if theme.dark {
-                WHITE
+                light
             } else {
                 crate::theme::DARK_BACKGROUND
             },
             20,
         );
-        let foreground = if 299 * r + 587 * g + 114 * b < 128_000 {
-            WHITE
-        } else {
-            0
-        };
+        let foreground = Theme::contrast_text(base);
+        let on_accent = foreground;
         let (normal, hover, pressed, disabled) = match variant {
             Text | TextWithBackground | Link => {
                 let paint = |text, fill| Paint {
@@ -163,8 +161,8 @@ impl Palette {
             }
             Plain | Dashed => (
                 Paint::framed(base, tint(9), tint(5)),
-                Paint::framed(WHITE, base, base),
-                Paint::framed(WHITE, active, active),
+                Paint::framed(on_accent, base, base),
+                Paint::framed(on_accent, active, active),
                 Paint::framed(tint(5), tint(9), tint(8)),
             ),
             Solid => (
@@ -173,9 +171,9 @@ impl Palette {
                 Paint::framed(foreground, active, active),
                 Paint::framed(
                     if theme.dark {
-                        crate::theme::mix(tint(5), WHITE, 50)
+                        crate::theme::mix(tint(5), light, 50)
                     } else {
-                        WHITE
+                        light
                     },
                     tint(5),
                     tint(5),
@@ -194,6 +192,7 @@ impl Palette {
     pub fn resolve(theme: &Theme, kind: ButtonType, variant: ButtonVariant) -> Self {
         use ButtonVariant::*;
         let colors = theme.colors();
+        let on_accent = colors.on_brand_u32();
         let accent = match kind {
             ButtonType::Default => None,
             ButtonType::Primary => Some(colors.brand_u32()),
@@ -209,10 +208,10 @@ impl Palette {
         let blank = theme.background();
         let (normal, hover, active, disabled) = match (accent, variant) {
             (Some(_), Solid) => (
-                Paint::framed(WHITE, base, base),
-                Paint::framed(WHITE, tint(3), tint(3)),
-                Paint::framed(WHITE, shade, shade),
-                Paint::framed(WHITE, tint(5), tint(5)),
+                Paint::framed(on_accent, base, base),
+                Paint::framed(on_accent, tint(3), tint(3)),
+                Paint::framed(on_accent, shade, shade),
+                Paint::framed(on_accent, tint(5), tint(5)),
             ),
             (Some(_), Dashed) => (
                 Paint::framed(base, tint(9), tint(5)),
@@ -222,8 +221,8 @@ impl Palette {
             ),
             (Some(_), _) => (
                 Paint::framed(base, tint(9), tint(5)),
-                Paint::framed(WHITE, base, base),
-                Paint::framed(WHITE, shade, shade),
+                Paint::framed(on_accent, base, base),
+                Paint::framed(on_accent, shade, shade),
                 Paint::framed(tint(5), tint(9), tint(8)),
             ),
             (None, _) => {
@@ -294,7 +293,7 @@ mod tests {
     #[test]
     fn theme_chalk_primary_state_colors() {
         let light = Palette::resolve(&Theme::light(), ButtonType::Primary, ButtonVariant::Solid);
-        assert_eq!(light.normal, Paint::framed(WHITE, 0x409eff, 0x409eff));
+        assert_eq!(light.normal, Paint::framed(0xffffff, 0x409eff, 0x409eff));
         assert_eq!(light.hover.bg, Some(0x79bbff));
         assert_eq!(light.active.bg, Some(0x337ecc));
         assert_eq!(light.disabled.bg, Some(0xa0cfff));

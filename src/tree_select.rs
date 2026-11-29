@@ -5,8 +5,9 @@
 //! single/multiple values, disabled nodes, filtering, and clearable display.
 //!
 //! Native differences: this implementation covers static and lazily loaded
-//! trees plus node-key values; cache-data, custom node rendering, virtual
-//! scrolling, and imperative tree/select exposes are not mapped.
+//! trees plus node-key values, `option_render`, and viewport-only rows.
+//! Cache-data, imperative tree/select exposes, and configurable popper
+//! placement are not mapped.
 
 use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 
@@ -34,6 +35,7 @@ type ChangeHandler = Rc<dyn Fn(TreeSelectValue, &mut Window, &mut App)>;
 type VisibleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type LoadHandler = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
+type OptionRender = Rc<dyn Fn(&CascaderOption) -> AnyElement>;
 
 #[derive(Clone)]
 struct TreeSelectProps {
@@ -280,6 +282,7 @@ struct TreeRow {
     leaf: bool,
     depth: usize,
     path: Vec<SharedString>,
+    option: CascaderOption,
 }
 
 fn flatten_visible(
@@ -300,6 +303,7 @@ fn flatten_visible(
             leaf: option.is_leaf(),
             depth,
             path: path.clone(),
+            option: option.clone(),
         });
         if !option.child_options().is_empty() && expanded.contains(option.value()) {
             flatten_visible(option.child_options(), expanded, depth + 1, &path, out);
@@ -324,6 +328,7 @@ fn flatten_all(
             leaf: option.is_leaf(),
             depth,
             path: path.clone(),
+            option: option.clone(),
         });
         flatten_all(option.child_options(), depth + 1, &path, out);
     }
@@ -364,6 +369,7 @@ pub struct TreeSelect {
     clearable: bool,
     lazy: bool,
     onload: Option<LoadHandler>,
+    option_render: Option<OptionRender>,
     placeholder: Option<SharedString>,
     accessibility_label: Option<SharedString>,
     onchange: Option<ChangeHandler>,
@@ -393,6 +399,7 @@ impl Default for TreeSelect {
             clearable: false,
             lazy: false,
             onload: None,
+            option_render: None,
             placeholder: None,
             accessibility_label: None,
             onchange: None,
@@ -436,6 +443,15 @@ impl TreeSelect {
 
     pub fn filterable(mut self, filterable: bool) -> Self {
         self.filterable = filterable;
+        self
+    }
+
+    /// Replaces each node's text with custom native content.
+    pub fn option_render(
+        mut self,
+        render: impl Fn(&CascaderOption) -> AnyElement + 'static,
+    ) -> Self {
+        self.option_render = Some(Rc::new(render));
         self
     }
 
@@ -565,6 +581,7 @@ impl RenderOnce for TreeSelect {
             clearable,
             lazy,
             onload,
+            option_render,
             placeholder,
             accessibility_label,
             onchange,
@@ -782,7 +799,7 @@ impl RenderOnce for TreeSelect {
                     .text_color(if row.disabled {
                         rgb(theme.disabled_text())
                     } else if selected {
-                        rgb(crate::theme::PRIMARY)
+                        theme.colors().brand.to_rgb()
                     } else {
                         rgb(theme.regular_text())
                     })
@@ -793,7 +810,10 @@ impl RenderOnce for TreeSelect {
                         el.cursor_pointer()
                             .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                     })
-                    .child(row.label.clone());
+                    .child(match option_render.as_ref() {
+                        Some(render) => render(&row.option),
+                        None => row.label.clone().into_any_element(),
+                    });
                 if row.has_children || (lazy && !row.leaf) {
                     node = node.child(
                         div()
@@ -900,6 +920,13 @@ impl RenderOnce for TreeSelect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_node_content_is_optional() {
+        let tree =
+            el_tree_select().option_render(|option| option.label().clone().into_any_element());
+        assert!(tree.option_render.is_some());
+    }
 
     #[test]
     fn lazy_loading_is_configurable() {

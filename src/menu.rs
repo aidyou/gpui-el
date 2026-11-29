@@ -13,7 +13,7 @@ use gpui::{
 use crate::{
     Icon, Locale, Theme, TransitionEffect, el_icon, el_transition,
     motion::{self, MotionSpeed},
-    theme::{PRIMARY, popup_priority},
+    theme::popup_priority,
     tokens,
 };
 
@@ -714,7 +714,9 @@ impl Menu {
         self.options.text = Some(value.into());
         self
     }
-    pub fn active_text_color(mut self, value: impl Into<Hsla>) -> Self {
+    /// Overrides the selected/active item foreground. Use the shared
+    /// semantic name so callers do not need a menu-specific variant.
+    pub fn active_color(mut self, value: impl Into<Hsla>) -> Self {
         self.options.active = Some(value.into());
         self
     }
@@ -825,6 +827,7 @@ impl RenderOnce for MenuItem {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let metrics = MenuStyle::default().metrics();
+        let brand = theme.colors().brand;
         let mut el = div()
             .id(self.id)
             .role(gpui::Role::MenuItem)
@@ -838,11 +841,11 @@ impl RenderOnce for MenuItem {
             .px(px(metrics.padding_x))
             .gap(px(ROW_GAP))
             .text_size(px(metrics.font_size))
-            .text_color(rgb(if self.selected {
-                PRIMARY
+            .text_color(if self.selected {
+                brand
             } else {
-                theme.primary_text()
-            }));
+                rgb(theme.primary_text()).into()
+            });
         if let Some(icon) = self.icon {
             el = el.child(icon.size(metrics.icon_size()));
         }
@@ -854,12 +857,12 @@ impl RenderOnce for MenuItem {
             index: self.index.clone(),
             index_path: vec![self.index],
         };
-        let hover = theme.tint(PRIMARY, 9);
+        let hover = theme.tint(theme.colors().brand_u32(), 9);
         el.focusable()
             .tab_stop(true)
             .cursor_pointer()
             .hover(move |s| s.bg(rgb(hover)))
-            .focus_visible(|s| s.border_1().border_color(rgb(PRIMARY)))
+            .focus_visible(move |s| s.border_1().border_color(brand))
             .on_click(move |click, window, cx| {
                 if click.standard_click() {
                     if let Some(cb) = &self.on_click {
@@ -1704,6 +1707,10 @@ impl Frame {
         } else {
             metrics.item_height
         };
+        let brand = self.theme.colors().brand;
+        let brand_u32 = self.theme.colors().brand_u32();
+        let focus_bg = self.theme.colors().focus;
+        let focus_text = self.theme.colors().on_brand;
         let mut row = div()
             .id(key.clone())
             .role(gpui::Role::MenuItem)
@@ -1735,7 +1742,7 @@ impl Frame {
             })
             .when_some(self.font.clone(), |el, font| el.font_family(font))
             .text_color(if selected {
-                self.options.active.unwrap_or_else(|| rgb(PRIMARY).into())
+                self.options.active.unwrap_or(brand)
             } else {
                 self.options
                     .text
@@ -1743,7 +1750,7 @@ impl Frame {
             })
             .when(top, |el| {
                 el.border_b_2().border_color(if selected {
-                    self.options.active.unwrap_or_else(|| rgb(PRIMARY).into())
+                    self.options.active.unwrap_or(brand)
                 } else {
                     gpui::transparent_black()
                 })
@@ -1814,7 +1821,7 @@ impl Frame {
             return row.opacity(0.25).cursor_not_allowed().into_any_element();
         }
         let hover: Hsla = match metrics.hover {
-            HoverFill::PrimaryLight => rgb(self.theme.tint(PRIMARY, 9)).into(),
+            HoverFill::PrimaryLight => rgb(self.theme.tint(brand_u32, 9)).into(),
             HoverFill::FillLight => rgb(self.theme.fill(crate::theme::Fill::Light)).into(),
             HoverFill::Custom(color) => color,
         };
@@ -1828,7 +1835,7 @@ impl Frame {
                     None => s,
                 }
             })
-            .focus_visible(|s| s.bg(rgb(0x409eff)).text_color(rgb(0xffffff)))
+            .focus_visible(move |s| s.bg(focus_bg).text_color(focus_text))
             .when_some(state.focus.get(key), |el, handle| {
                 el.track_focus(handle)
                     .tab_stop(self.roving.as_ref() == Some(key))
@@ -2089,13 +2096,16 @@ struct CollapsedLabel {
 }
 
 impl gpui::Render for CollapsedLabel {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let mut theme = Theme::current(cx);
+        theme.dark = self.dark;
+        let colors = theme.colors();
         div()
             .rounded(px(4.))
             .border_1()
-            .border_color(rgb(if self.dark { 0x303133 } else { 0xe4e7ed }))
-            .bg(rgb(if self.dark { 0x303133 } else { 0xffffff }))
-            .text_color(rgb(if self.dark { 0xffffff } else { 0x303133 }))
+            .border_color(colors.border_light)
+            .bg(colors.surface_overlay)
+            .text_color(colors.text_primary)
             .text_size(px(12.))
             .px(px(10.))
             .py(px(5.))
@@ -2556,5 +2566,12 @@ mod tests {
                 "submenu rows unmount after the collapse settles"
             );
         });
+    }
+
+    #[test]
+    fn active_color_uses_the_shared_semantic_name() {
+        let accent = rgb(0x123456);
+        let menu = el_menu().active_color(accent);
+        assert_eq!(menu.options.active, Some(accent.into()));
     }
 }

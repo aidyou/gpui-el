@@ -65,6 +65,33 @@ impl Gallery {
         let basic = columns("table-basic", ROWS);
         let striped = columns("table-stripe", ROWS).stripe(true).border(true);
         let fixed = columns("table-fixed", ROWS).height(220.);
+        let fixed_columns = el_table(ROWS.iter().copied())
+            .id("table-fixed-columns")
+            .height(220.)
+            .stripe(true)
+            .border(true)
+            .column(
+                Column::new(s.table_date.as_str())
+                    .width(140.)
+                    .fixed_left()
+                    .text(|row: &Row, _| row.0.into()),
+            )
+            .column(
+                Column::new(s.table_name.as_str())
+                    .width(220.)
+                    .text(|row: &Row, _| row.1.into()),
+            )
+            .column(
+                Column::new(s.table_address.as_str())
+                    .width(600.)
+                    .text(|row: &Row, _| row.2.into()),
+            )
+            .column(
+                Column::new(s.table_date.as_str())
+                    .width(140.)
+                    .fixed_right()
+                    .text(|row: &Row, _| row.0.into()),
+            );
         let status = columns("table-status", ROWS).row_background(|_, index| match index {
             1 => Some(rgba(0xf56c6c1a).into()),
             2 => Some(rgba(0xe6a23c1a).into()),
@@ -125,6 +152,24 @@ columns(rows).id("table-stripe").stripe(true).border(true);"#,
 // body also consumes wheel deltas so the page never scrolls with it.
 columns(rows).id("table-fixed").height(220.);"#,
                 fixed.into_any_element(),
+            ))
+            .child(section(
+                "table-fixed-columns",
+                &s.table_fixed_columns,
+                r#"// Fixed columns need a width. Left and right columns stay pinned while the
+// center scrolls; row selection, when enabled, stays with the left pane.
+div().w(px(560.)).child(
+    el_table(rows).id("table-fixed-columns").height(220.)
+        .column(Column::new("Date").width(140.).fixed_left()
+            .text(|row: &Row, _| row.0.into()))
+        .column(Column::new("Name").width(220.)
+            .text(|row: &Row, _| row.1.into()))
+        .column(Column::new("Address").width(600.)
+            .text(|row: &Row, _| row.2.into()))
+        .column(Column::new("Date").width(140.).fixed_right()
+            .text(|row: &Row, _| row.0.into())),
+);"#,
+                div().w(px(560.)).child(fixed_columns).into_any_element(),
             ))
             .child(section(
                 "table-status",

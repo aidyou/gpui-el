@@ -2223,7 +2223,7 @@ fn picker_cell(
                 .text_color(if disabled {
                     rgb(theme.disabled_text()).into()
                 } else if selected {
-                    rgb(0xffffff).into()
+                    theme.colors().on_brand
                 } else if muted {
                     rgb(theme.disabled_text()).into()
                 } else if today {

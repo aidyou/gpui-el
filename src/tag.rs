@@ -9,12 +9,7 @@ use gpui::{
     SharedString, Window, div, prelude::*, px, rgb, rgba,
 };
 
-use crate::{
-    Locale, Theme,
-    icon::Icon,
-    theme::{INFO, PRIMARY, WHITE},
-    tokens,
-};
+use crate::{Locale, Theme, icon::Icon, tokens};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App)>;
@@ -119,6 +114,7 @@ fn accent(theme: &Theme, kind: TagType) -> u32 {
 }
 
 fn paint(theme: &Theme, kind: TagType, effect: TagEffect) -> Paint {
+    let colors = theme.colors();
     let base = accent(theme, kind);
     let tint = |n| theme.tint(base, n);
     match effect {
@@ -129,7 +125,7 @@ fn paint(theme: &Theme, kind: TagType, effect: TagEffect) -> Paint {
             close_hover_bg: base,
         },
         TagEffect::Dark => Paint {
-            text: WHITE,
+            text: colors.on_brand_u32(),
             bg: base,
             border: base,
             close_hover_bg: tint(3),
@@ -359,6 +355,7 @@ impl RenderOnce for Tag {
             .children(content)
             .when(self.closable, |el| {
                 el.child(close_button(
+                    &theme,
                     &metrics,
                     palette,
                     id.clone(),
@@ -384,7 +381,7 @@ impl RenderOnce for Tag {
                 // control, so reuse the close button's primary outline.
                 .focus_visible(move |s| {
                     s.shadow(vec![gpui::BoxShadow {
-                        color: rgb(PRIMARY).into(),
+                        color: theme.colors().brand,
                         offset: gpui::point(px(0.), px(0.)),
                         blur_radius: px(0.),
                         spread_radius: px(2.),
@@ -403,12 +400,15 @@ impl RenderOnce for Tag {
 }
 
 fn close_button(
+    theme: &Theme,
     metrics: &Metrics,
     palette: Paint,
     id: Option<ElementId>,
     locale: Locale,
     handler: Option<ClickHandler>,
 ) -> AnyElement {
+    let on_brand = theme.colors().on_brand;
+    let focus = theme.colors().brand;
     let mut button = div()
         .id(match &id {
             Some(id) => (id.clone(), "close").into(),
@@ -422,10 +422,10 @@ fn close_button(
         .rounded_full()
         .text_color(rgb(palette.text))
         .child(Icon::named("close").size(metrics.close_icon))
-        .hover(move |style| style.text_color(rgb(WHITE)).bg(rgb(palette.close_hover_bg)))
+        .hover(move |style| style.text_color(on_brand).bg(rgb(palette.close_hover_bg)))
         .focus_visible(move |style| {
             style.shadow(vec![gpui::BoxShadow {
-                color: rgb(PRIMARY).into(),
+                color: focus,
                 offset: gpui::point(px(0.), px(0.)),
                 blur_radius: px(0.),
                 spread_radius: px(2.),
@@ -578,20 +578,18 @@ impl CheckTag {
 impl RenderOnce for CheckTag {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
+        let colors = theme.colors();
         let base = accent(&theme, self.kind);
+        let info = colors.info_u32();
         let tint = |n| theme.tint(base, n);
         // Upstream keys every unchecked state off `info`, except that a
         // disabled unchecked non-primary check tag uses its own type fill.
         let unchecked_bg = if self.disabled && self.kind != TagType::Primary {
             tint(9)
         } else {
-            theme.tint(INFO, 9)
+            theme.tint(info, 9)
         };
-        let disabled_text = if theme.dark {
-            crate::theme::mix(theme.background(), WHITE, 50)
-        } else {
-            0xc0c4cc
-        };
+        let disabled_text = crate::theme::SemanticColors::to_u32(colors.text_disabled);
         let (bg, text): (Hsla, Hsla) = if self.checked {
             (
                 self.active_background
@@ -608,7 +606,7 @@ impl RenderOnce for CheckTag {
                 if self.disabled {
                     rgb(disabled_text).into()
                 } else {
-                    rgb(INFO).into()
+                    colors.info
                 },
             )
         };
@@ -619,7 +617,7 @@ impl RenderOnce for CheckTag {
                 .map(|color| color.opacity(0.85))
                 .unwrap_or_else(|| rgb(tint(7)).into())
         } else {
-            rgb(theme.tint(INFO, 7)).into()
+            rgb(theme.tint(info, 7)).into()
         };
         let accessibility_label = self.accessibility_label.or_else(|| self.label.clone());
         let content = self
@@ -669,7 +667,7 @@ impl RenderOnce for CheckTag {
                 // native equivalents of the checked fill and pointer cursor.
                 .focus_visible(move |s| {
                     s.shadow(vec![gpui::BoxShadow {
-                        color: rgb(PRIMARY).into(),
+                        color: theme.colors().brand,
                         offset: gpui::point(px(0.), px(0.)),
                         blur_radius: px(0.),
                         spread_radius: px(2.),
@@ -685,7 +683,6 @@ impl RenderOnce for CheckTag {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{SUCCESS, WARNING};
 
     #[test]
     fn checked_tag_colors_are_separate_from_the_type() {
@@ -697,6 +694,17 @@ mod tests {
             .active_background(background);
         assert_eq!(tag.active_color, Some(text.into()));
         assert_eq!(tag.active_background, Some(background.into()));
+    }
+
+    #[test]
+    fn brand_override_flows_through_tag_paint() {
+        let theme = Theme::light().brand_color(rgb(0xaa2200));
+        let palette = paint(&theme, TagType::Primary, TagEffect::Light);
+        assert_eq!(palette.text, 0xaa2200);
+        assert_eq!(palette.close_hover_bg, 0xaa2200);
+        let dark = paint(&theme, TagType::Primary, TagEffect::Dark);
+        assert_eq!(dark.bg, 0xaa2200);
+        assert_eq!(dark.text, theme.colors().on_brand_u32());
     }
 
     #[test]
@@ -712,19 +720,33 @@ mod tests {
     #[test]
     fn dark_and_plain_effect_colors() {
         let theme = Theme::light();
+        let colors = theme.colors();
         let dark = paint(&theme, TagType::Success, TagEffect::Dark);
-        assert_eq!((dark.text, dark.bg, dark.border), (WHITE, SUCCESS, SUCCESS));
-        assert_eq!(dark.close_hover_bg, theme.tint(SUCCESS, 3));
+        assert_eq!(
+            (dark.text, dark.bg, dark.border),
+            (
+                colors.on_brand_u32(),
+                colors.success_u32(),
+                colors.success_u32()
+            )
+        );
+        assert_eq!(dark.close_hover_bg, theme.tint(colors.success_u32(), 3));
         let plain = paint(&theme, TagType::Warning, TagEffect::Plain);
-        assert_eq!((plain.text, plain.bg), (WARNING, WHITE));
-        assert_eq!(plain.border, theme.tint(WARNING, 5));
+        assert_eq!(
+            (plain.text, plain.bg),
+            (colors.warning_u32(), theme.background())
+        );
+        assert_eq!(plain.border, theme.tint(colors.warning_u32(), 5));
     }
 
     #[test]
     fn dark_theme_tints_toward_the_dark_background() {
         let theme = Theme::dark();
         let palette = paint(&theme, TagType::Primary, TagEffect::Light);
-        assert_eq!(palette.bg, crate::theme::mix(PRIMARY, 0x141414, 90));
+        assert_eq!(
+            palette.bg,
+            crate::theme::mix(theme.colors().brand_u32(), 0x141414, 90)
+        );
         assert_eq!(paint(&theme, TagType::Info, TagEffect::Plain).bg, 0x141414);
     }
 

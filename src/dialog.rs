@@ -785,7 +785,7 @@ impl RenderOnce for Dialog {
                     .when_some(self.title, |el, title| el.child(title))
             };
             panel = panel.child(title_bar.child(title).when(self.show_close, |el| {
-                let primary = rgb(crate::theme::PRIMARY);
+                let primary = theme.colors().brand;
                 let pressed = rgb(theme.fill(crate::theme::Fill::Light));
                 el.child(
                     div()
@@ -808,7 +808,7 @@ impl RenderOnce for Dialog {
                         .active(move |style| style.bg(pressed))
                         .focus_visible(move |style| {
                             style.text_color(primary).shadow(vec![gpui::BoxShadow {
-                                color: primary.into(),
+                                color: primary,
                                 offset: Point::default(),
                                 blur_radius: px(0.),
                                 spread_radius: px(1.),

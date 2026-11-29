@@ -24,6 +24,15 @@ use crate::{Locale, Theme, el_button, el_icon};
 /// String-valued form model.
 pub type FormModel = BTreeMap<SharedString, SharedString>;
 
+/// Canonical form-model text for an optional numeric control value.
+pub fn number_text(value: Option<f64>) -> SharedString {
+    value
+        .filter(|value| value.is_finite())
+        .map(|value| value.to_string())
+        .unwrap_or_default()
+        .into()
+}
+
 /// One field validation error.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FormError {
@@ -210,6 +219,17 @@ impl FormState {
         let prop = prop.into();
         self.model.insert(prop.clone(), value.into());
         self.validate_triggered(Some(&prop), trigger, cx)
+    }
+
+    /// Stores a numeric field as canonical text and validates the selected trigger.
+    pub fn set_number_field(
+        &mut self,
+        prop: impl Into<SharedString>,
+        value: Option<f64>,
+        trigger: FormValidateTrigger,
+        cx: &mut App,
+    ) -> Vec<FormError> {
+        self.set_field_and_validate(prop, number_text(value), trigger, cx)
     }
 
     pub fn field(&self, prop: &SharedString) -> Option<&SharedString> {
@@ -739,9 +759,12 @@ impl RenderOnce for FormItem {
         let label_text = label.clone();
         let error_text = error.clone();
         let theme = Theme::current(cx);
+        let colors = theme.colors();
+        let danger = colors.danger.to_rgb();
+        let success = colors.success.to_rgb();
         let mut label_row = div().flex().items_center().gap(px(4.));
         if required && !config.hide_required_asterisk && config.required_mark_left {
-            label_row = label_row.child(div().text_color(rgb(crate::theme::DANGER)).child("*"));
+            label_row = label_row.child(div().text_color(danger).child("*"));
         }
         if let Some(label) = &label {
             label_row = label_row.child(label.clone());
@@ -750,7 +773,7 @@ impl RenderOnce for FormItem {
             label_row = label_row.child(config.label_suffix.clone());
         }
         if required && !config.hide_required_asterisk && !config.required_mark_left {
-            label_row = label_row.child(div().text_color(rgb(crate::theme::DANGER)).child("*"));
+            label_row = label_row.child(div().text_color(danger).child("*"));
         }
         let label_element = div()
             .when(horizontal, |el| el.w(px(label_width)).flex_shrink_0())
@@ -774,7 +797,7 @@ impl RenderOnce for FormItem {
                     .items_center()
                     .gap(px(4.))
                     .text_size(px(12.))
-                    .text_color(rgb(crate::theme::DANGER))
+                    .text_color(danger)
                     .when(status_icon, |el| {
                         el.child(el_icon("circle-close").size(12.))
                     })
@@ -787,7 +810,7 @@ impl RenderOnce for FormItem {
                     .items_center()
                     .gap(px(4.))
                     .text_size(px(12.))
-                    .text_color(rgb(crate::theme::SUCCESS))
+                    .text_color(success)
                     .child(el_icon("circle-check").size(12.)),
             );
         }
@@ -814,7 +837,7 @@ impl RenderOnce for FormItem {
                         .items_center()
                         .gap(px(4.))
                         .text_size(px(12.))
-                        .text_color(rgb(crate::theme::DANGER))
+                        .text_color(danger)
                         .when(status_icon, |el| {
                             el.child(el_icon("circle-close").size(12.))
                         })
@@ -904,6 +927,14 @@ mod tests {
                 .validate_with_locale(None, Locale::default(), None)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn numeric_values_use_canonical_text() {
+        assert_eq!(number_text(Some(3.5)), "3.5");
+        assert_eq!(number_text(Some(0.)), "0");
+        assert_eq!(number_text(None), "");
+        assert_eq!(number_text(Some(f64::NAN)), "");
     }
 
     #[test]

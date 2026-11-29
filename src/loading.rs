@@ -2,13 +2,13 @@ use std::f32::consts::TAU;
 
 use gpui::{
     AnyElement, App, ElementId, Hsla, IntoElement, ParentElement, PathBuilder, RenderOnce,
-    SharedString, Window, canvas, div, point, prelude::*, px, rgb,
+    SharedString, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::{
     Icon, IconPack, Locale, Theme,
     motion::{self, MotionSpeed},
-    theme::{Mask, PRIMARY},
+    theme::Mask,
 };
 
 /// Built-in loading indicators. A custom `indicator` takes precedence.
@@ -218,7 +218,7 @@ impl RenderOnce for Loading {
         let background = self
             .background
             .unwrap_or_else(|| mask_background(&theme, self.opacity));
-        let color = self.color.unwrap_or_else(|| rgb(PRIMARY).into());
+        let color = self.color.unwrap_or_else(|| theme.colors().brand);
         let indicator = match self.indicator {
             Some(Indicator::Element(element)) => element,
             Some(Indicator::Icon(icon)) => icon
@@ -475,7 +475,7 @@ mod tests {
                 div().w(px(240.)).child(
                     el_loading()
                         .active(true)
-                        .color(rgb(0x67c23a))
+                        .color(gpui::rgb(0x67c23a))
                         .indicator(
                             gpui::canvas(
                                 move |_, window, _| color.set(Some(window.text_style().color)),
@@ -495,7 +495,7 @@ mod tests {
             move |_, _| Harness(color)
         });
         view.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(color.get(), Some(rgb(0x67c23a).into()));
+        assert_eq!(color.get(), Some(gpui::rgb(0x67c23a).into()));
     }
 
     #[test]

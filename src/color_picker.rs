@@ -736,7 +736,7 @@ impl RenderOnce for ColorPicker {
             .border_color(rgb(if disabled {
                 theme.border(true)
             } else if state.read(cx).focused {
-                crate::theme::PRIMARY
+                theme.colors().brand_u32()
             } else {
                 theme.border(false)
             }))
@@ -1061,7 +1061,7 @@ impl RenderOnce for ColorPicker {
                             })
                             .when(selected, |el| {
                                 el.shadow(vec![gpui::BoxShadow {
-                                    color: rgb(crate::theme::PRIMARY).into(),
+                                    color: theme.colors().brand,
                                     offset: point(px(0.), px(0.)),
                                     blur_radius: px(0.),
                                     spread_radius: px(2.),

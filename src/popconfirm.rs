@@ -12,8 +12,8 @@ use gpui::{
 };
 
 use crate::{
-    Button, ButtonType, Locale, PopupPlacement, Tooltip, TooltipEffect, TooltipTrigger, el_button,
-    el_icon,
+    Button, ButtonType, Locale, PopupPlacement, Theme, Tooltip, TooltipEffect, TooltipTrigger,
+    el_button, el_icon,
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -29,7 +29,7 @@ pub struct Popconfirm {
     cancel_text: Option<SharedString>,
     confirm_type: ButtonType,
     cancel_type: ButtonType,
-    icon_color: u32,
+    icon_color: Option<u32>,
     hide_icon: bool,
     width: f32,
     placement: PopupPlacement,
@@ -58,7 +58,7 @@ impl Default for Popconfirm {
             cancel_text: None,
             confirm_type: ButtonType::Primary,
             cancel_type: ButtonType::Default,
-            icon_color: 0xff9900,
+            icon_color: None,
             hide_icon: false,
             width: 150.,
             placement: PopupPlacement::Bottom,
@@ -114,7 +114,7 @@ impl Popconfirm {
     }
 
     pub fn icon_color(mut self, color: u32) -> Self {
-        self.icon_color = color;
+        self.icon_color = Some(color);
         self
     }
 
@@ -204,10 +204,11 @@ impl RenderOnce for Popconfirm {
             .unwrap_or_else(|| locale.popconfirm_cancel().into());
         let mut main = div().flex().items_center().gap(px(5.));
         if !self.hide_icon {
+            let warning = Theme::current(cx).colors().warning;
             main = main.child(
                 el_icon("question-filled")
                     .size(16.)
-                    .color(rgb(self.icon_color)),
+                    .color(self.icon_color.map_or(warning, |color| rgb(color).into())),
             );
         }
         main = main.child(self.title);

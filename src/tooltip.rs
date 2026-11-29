@@ -3,14 +3,17 @@
 //! Follows `tooltip.md`, `components/tooltip/src`, and Theme Chalk
 //! `popper.scss`: twelve placements, dark/light effects, hover/click/focus/
 //! contextmenu triggers, delayed show/hide, enterable content, and native
-//! anchored popups with boundary fallback.
+//! anchored popups with boundary fallback. Focus triggering binds the actual
+//! trigger/container handle with [`Tooltip::focus_handle`], so descendant
+//! focus opens and leaving the subtree closes; the Enter/Space fallback remains
+//! for wrappers that cannot provide a handle.
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ElementId, Entity, IntoElement, KeyDownEvent, MouseButton,
-    Pixels, RenderOnce, SharedString, Size, Window, anchored, canvas, deferred, div, prelude::*,
-    px, rgb, size,
+    Anchor, AnyElement, App, Bounds, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent,
+    MouseButton, Pixels, RenderOnce, SharedString, Size, Window, anchored, canvas, deferred, div,
+    prelude::*, px, rgb, size,
 };
 
 use crate::{
@@ -65,6 +68,8 @@ pub struct Tooltip {
     hide_after: Duration,
     auto_close: Duration,
     accessibility_label: Option<SharedString>,
+    /// Focusable trigger/container for [`TooltipTrigger::Focus`].
+    focus_handle: Option<FocusHandle>,
     onshow: Option<Handler>,
     onhide: Option<Handler>,
     /// Lets a menu-style owner open on a key pressed while the trigger has
@@ -101,6 +106,7 @@ impl Default for Tooltip {
             hide_after: Duration::from_millis(200),
             auto_close: Duration::ZERO,
             accessibility_label: None,
+            focus_handle: None,
             onshow: None,
             onhide: None,
             on_trigger_key: None,
@@ -199,6 +205,15 @@ impl Tooltip {
 
     pub fn hide_after(mut self, delay: Duration) -> Self {
         self.hide_after = delay;
+        self
+    }
+
+    /// Binds focus entry/exit to the actual trigger or an ancestor container.
+    ///
+    /// GPUI reports descendant focus through this handle, so a non-focusable
+    /// wrapper can own the tooltip while the inner button remains the tab stop.
+    pub fn focus_handle(mut self, handle: FocusHandle) -> Self {
+        self.focus_handle = Some(handle);
         self
     }
 
@@ -427,6 +442,32 @@ impl RenderOnce for Tooltip {
                     }
                 }
             });
+        let has_focus_handle = self.focus_handle.is_some();
+        if self.trigger == TooltipTrigger::Focus
+            && let Some(focus) = self.focus_handle.as_ref()
+        {
+            let focused = focus.contains_focused(window, cx);
+            if focused && !state.read(cx).open && self.visible.is_none() {
+                schedule_show(
+                    state.clone(),
+                    self.show_after,
+                    self.auto_close,
+                    self.onshow.clone(),
+                    self.onhide.clone(),
+                    cx,
+                );
+                window.refresh();
+            } else if !focused && state.read(cx).open && self.visible.is_none() {
+                schedule_hide(
+                    state.clone(),
+                    self.hide_after,
+                    self.onshow.clone(),
+                    self.onhide.clone(),
+                    cx,
+                );
+                window.refresh();
+            }
+        }
         if !self.disabled {
             root = match self.trigger {
                 TooltipTrigger::Hover => root.on_hover({
@@ -497,7 +538,7 @@ impl RenderOnce for Tooltip {
                         window.refresh();
                     }
                 }),
-                TooltipTrigger::Focus => root.on_key_down({
+                TooltipTrigger::Focus if !has_focus_handle => root.on_key_down({
                     let state = state.clone();
                     let show_after = self.show_after;
                     let auto_close = self.auto_close;
@@ -517,6 +558,7 @@ impl RenderOnce for Tooltip {
                         }
                     }
                 }),
+                TooltipTrigger::Focus => root,
                 TooltipTrigger::ContextMenu => root.on_mouse_down(MouseButton::Right, {
                     let state = state.clone();
                     let show_after = self.show_after;
@@ -727,6 +769,78 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("tooltip-popup").is_none());
         assert_eq!(hidden.get(), 1);
+    }
+
+    #[gpui::test]
+    fn focus_handle_opens_on_descendant_focus_and_closes_on_leave(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            trigger: FocusHandle,
+            other: FocusHandle,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(
+                        el_tooltip()
+                            .id("focus-tooltip")
+                            .trigger(TooltipTrigger::Focus)
+                            .focus_handle(self.trigger.clone())
+                            .hide_after(Duration::ZERO)
+                            .content("Focus tooltip")
+                            .child(
+                                div()
+                                    .id("focus-trigger")
+                                    .track_focus(&self.trigger)
+                                    .focusable()
+                                    .tab_stop(true)
+                                    .w(px(120.))
+                                    .h(px(40.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("other-trigger")
+                            .track_focus(&self.other)
+                            .focusable()
+                            .tab_stop(true)
+                            .w(px(120.))
+                            .h(px(40.)),
+                    )
+            }
+        }
+        let trigger = cx.update(|cx| cx.focus_handle());
+        let other = cx.update(|cx| cx.focus_handle());
+        let (root, view) = cx.add_window_view({
+            let trigger = trigger.clone();
+            let other = other.clone();
+            move |_, _| Harness { trigger, other }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        view.update(|window, cx| {
+            window.focus(&trigger, cx);
+        });
+        view.update(|_, cx| root.update(cx, |_, cx| cx.notify()));
+        view.run_until_parked();
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        assert!(view.update(|window, _| trigger.is_focused(window)));
+        assert!(view.debug_bounds("tooltip-popup").is_some());
+        view.update(|window, cx| {
+            window.focus(&other, cx);
+        });
+        view.update(|_, cx| root.update(cx, |_, cx| cx.notify()));
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        assert!(view.debug_bounds("tooltip-popup").is_none());
     }
 
     #[gpui::test]

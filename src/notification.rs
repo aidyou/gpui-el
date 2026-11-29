@@ -324,7 +324,7 @@ impl RenderOnce for NotificationStack {
                 let options = &item.options;
                 let color = options
                     .kind
-                    .map(|kind| kind.color())
+                    .map(|kind| kind.color(&theme))
                     .unwrap_or(theme.secondary_text());
                 let mut notification = div()
                     .id(ElementId::NamedChild(

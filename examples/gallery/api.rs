@@ -575,6 +575,12 @@ const TABLE: &[Row] = &[
         "固定列宽，或设置最小宽度并按其比例分配剩余空间。",
     ),
     (
+        "Column::fixed, fixed_left, fixed_right",
+        "TableFixed · —",
+        "Pins a width-fixed column to the left or right edge while the center columns scroll horizontally. Fixed columns group at their edge; row selection stays in the left pane. Split tables use the minimum row height so panes align.",
+        "把有明确宽度的列固定到左侧或右侧，中间列横向滚动。固定列按声明顺序分组，行选择留在左窗格；分栏表格使用最小行高以保证对齐。",
+    ),
+    (
         "Column::text, render, header",
         "Fn(&T, usize) / Fn(&T, usize) → Element / Fn() → Element",
         "Cell text, custom cell content, and custom header content. Text wraps with the column alignment.",
@@ -731,7 +737,7 @@ const MENU: &[Row] = &[
         "设置子菜单互斥、横向菜单触发方式和外点关闭。",
     ),
     (
-        "border, background_color, text_color, active_text_color",
+        "border, background_color, text_color, active_color",
         "bool / Hsla · true / theme",
         "Override the menu divider and theme colors.",
         "覆盖菜单分隔线和主题颜色。",
@@ -1147,6 +1153,12 @@ const INPUT_NUMBER: &[Row] = &[
         "Fn(f64) -> String / Fn(&str) -> String · none",
         "Format committed values and extract numeric text from an edit. Draft text remains unformatted.",
         "格式化提交值并从编辑文本提取数字；草稿文本保持未格式化。",
+    ),
+    (
+        "form_field",
+        "FormHandle / prop / FormValidateTrigger · unbound",
+        "Bind numeric changes, stepping, and blur to a form field; existing input/change/blur handlers still run.",
+        "把输入、步进与失焦绑定到表单字段；已有的 input/change/blur 处理器仍会执行。",
     ),
 ];
 const INPUT_NUMBER_EVENTS: &[Row] = &[
@@ -2031,6 +2043,94 @@ const TRANSFER_EVENTS: &[Row] = &[
         "任一列表的项目或全选勾选状态改变。",
     ),
 ];
+const TREE: &[Row] = &[
+    (
+        "el_tree(), Tree::new, id, nodes",
+        "ElementId / impl IntoIterator<Item = TreeNode> · call site",
+        "Build a tree from the shared CascaderOption/TreeNode data model.",
+        "使用共享的 CascaderOption/TreeNode 数据模型构建树。",
+    ),
+    (
+        "selected, default_expanded, multiple, disabled, height",
+        "iterable / bool / f32 · empty / empty / false / false / 320",
+        "Control selection, initial expansion, multiple mode, disabled state, and the visible scroll height.",
+        "控制选中、初始展开、多选、禁用状态与可见滚动高度。",
+    ),
+    (
+        "node_render",
+        "Fn(&TreeNode) -> AnyElement · label",
+        "Replace row text with custom native content while keeping row semantics.",
+        "用自定义原生内容替换行文字，同时保留行语义。",
+    ),
+];
+const TREE_EVENTS: &[Row] = &[
+    (
+        "onselectionchange",
+        "&[SharedString], &mut Window, &mut App",
+        "Reports the selected node keys after a pointer or keyboard selection.",
+        "指针或键盘选择后报告选中的节点键。",
+    ),
+    (
+        "onexpand",
+        "&SharedString, bool, &mut Window, &mut App",
+        "Reports an expand/collapse toggle and its new state.",
+        "报告展开/收起切换及新状态。",
+    ),
+];
+const MESSAGE_BOX: &[Row] = &[
+    (
+        "el_message_box(), MessageBox::new, id, open",
+        "ElementId / bool · call site / false",
+        "Create a controlled confirmation surface built on Dialog.",
+        "创建基于 Dialog 的受控确认界面。",
+    ),
+    (
+        "title, message, kind",
+        "SharedString / MessageBoxKind · unset / empty / Info",
+        "Set the title, body text, and info/success/warning/error icon treatment.",
+        "设置标题、正文与信息/成功/警告/错误图标。",
+    ),
+    (
+        "confirm_text, cancel_text, show_cancel, footer",
+        "SharedString / bool / IntoElement · localized / true / built-in",
+        "Customize the action labels or replace the footer entirely.",
+        "自定义操作文字或完全替换页脚。",
+    ),
+];
+const MESSAGE_BOX_EVENTS: &[Row] = &[
+    (
+        "onconfirm, oncancel",
+        "&mut Window, &mut App",
+        "Run when the corresponding action button is activated; the host closes the message box.",
+        "激活对应操作按钮时执行；由宿主关闭消息框。",
+    ),
+    (
+        "onclose",
+        "&mut Window, &mut App",
+        "Reports backdrop or Escape dismissal so the host can synchronize its open flag.",
+        "报告点击遮罩或 Esc 关闭，便于宿主同步 open 状态。",
+    ),
+];
+const SCENARIOS: &[Row] = &[
+    (
+        "Nested modal + form",
+        "el_dialog + el_form",
+        "Open a tested form inside a modal, submit through validation, and preserve typed values.",
+        "在模态中打开带校验的表单并提交，保留输入值。",
+    ),
+    (
+        "Large table",
+        "el_table + virtualized + selection + copyable",
+        "Filter a 5,000-row dataset, virtualize visible rows, select with stable keys, and copy the result.",
+        "筛选 5,000 行数据、虚拟化可见行、使用稳定键选择并复制结果。",
+    ),
+];
+const SCENARIOS_EVENTS: &[Row] = &[(
+    "onsubmit, onselectionchange",
+    "form model / &[ElementId]",
+    "Submit runs the shared form validation; selection reports stable row keys.",
+    "提交执行共享表单校验；选择报告稳定行键。",
+)];
 const FORM: &[Row] = &[
     (
         "FormState::new, el_form, Form::new",
@@ -2039,10 +2139,10 @@ const FORM: &[Row] = &[
         "创建共享模型/规则/错误状态与表单容器。",
     ),
     (
-        "set_model, set_initial_model, set_field, set_field_and_validate, field",
-        "FormModel / SharedString / FormValidateTrigger",
-        "Control string values, the reset baseline, and change/blur-triggered field validation.",
-        "控制字符串值、重置基线，以及 change/blur 触发的字段校验。",
+        "set_model, set_initial_model, set_field, set_field_and_validate, set_number_field, field",
+        "FormModel / SharedString / f64 / FormValidateTrigger",
+        "Control string or numeric values, the reset baseline, and change/blur-triggered field validation.",
+        "控制字符串或数值、重置基线，以及 change/blur 触发的字段校验。",
     ),
     (
         "set_rules, validate, validate_triggered, clear_validate, reset",
@@ -3138,6 +3238,12 @@ const TOOLTIP: &[Row] = &[
         "选择深色/浅色、悬停/点击/聚焦/右键、受控显隐或禁用状态。",
     ),
     (
+        "focus_handle",
+        "FocusHandle · unset",
+        "For focus triggering, bind the real trigger or an ancestor so entry and exit follow descendant focus.",
+        "用于聚焦触发：绑定真实触发器或其祖先容器，让进入与离开跟随后代焦点。",
+    ),
+    (
         "show_arrow, enterable, width, padding",
         "bool / f32 · true / true / unset / 5×11",
         "Configure arrow, pointer-enterable content, width, and surface padding.",
@@ -3319,9 +3425,12 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::TimePicker => (TIME_PICKER, TIME_PICKER_EVENTS),
         Page::DatePicker => (DATE_PICKER, DATE_PICKER_EVENTS),
         Page::Cascader => (CASCADER, CASCADER_EVENTS),
+        Page::Tree => (TREE, TREE_EVENTS),
         Page::TreeSelect => (TREE_SELECT, TREE_SELECT_EVENTS),
         Page::Transfer => (TRANSFER, TRANSFER_EVENTS),
+        Page::MessageBox => (MESSAGE_BOX, MESSAGE_BOX_EVENTS),
         Page::Form => (FORM, FORM_EVENTS),
+        Page::Scenarios => (SCENARIOS, SCENARIOS_EVENTS),
     };
     let table = |key: &'static str, headers: [&'static str; 3], rows: &[Row]| {
         el_table(rows.iter().copied())
@@ -3380,17 +3489,17 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         .child(heading(if zh { "事件" } else { "Events" }))
         .when(events.is_empty(), |el| el.child(if zh { "无事件" } else { "No events." }))
         .when(!events.is_empty(), |el| el.child(table("api-events", if zh { ["事件", "参数", "触发条件"] } else { ["Event", "Parameters", "When it fires"] }, events)))
-        .when(page == Page::Form, |el| el.child(if zh { "原生差异：使用共享 FormState 句柄与同步字符串规则，支持 change/blur 触发校验与行内错误消息；未移植嵌套属性路径、异步校验器、自动字段注册、滚动定位与命令式 focus/blur。字段控件需调用方自行绑定 set_field_and_validate 或 validate_triggered。" } else { "Native differences: a shared FormState handle and synchronous string rules are used, with change/blur triggers and inline error messages. Nested property paths, async validators, automatic field registration, scroll-to-error, and imperative focus/blur are not mapped. Callers bind field controls through set_field_and_validate or validate_triggered." }))
+        .when(page == Page::Form, |el| el.child(if zh { "原生差异：使用共享 FormState 句柄与字符串/数值模型，支持 change/blur 触发校验、可取消异步校验、首错聚焦与行内错误；未移植嵌套属性路径、自动字段注册与命令式 focus/blur。InputNumber 可用 form_field 直接绑定。" } else { "Native differences: a shared FormState handle and string/numeric model support change/blur validation, cancellable async checks, first-error focus, and inline errors; nested paths, automatic field registration, and imperative focus/blur are not mapped. InputNumber binds directly through form_field." }))
         .when(page == Page::Transfer, |el| el.child(if zh { "原生差异：支持静态数据、文本标签、自定义页脚与空态；未移植属性别名、自定义项目渲染、虚拟滚动与命令式 panel/query exposes。" } else { "Native differences: static data, text labels, custom footers, and empty states are supported; prop aliases, custom item rendering, virtual scrolling, and imperative panel/query exposes are not mapped." }))
-        .when(page == Page::TreeSelect, |el| el.child(if zh { "原生差异：当前仅支持静态树与节点键值，未移植懒加载、cache-data、自定义节点渲染、虚拟滚动与命令式 tree/select exposes。" } else { "Native differences: only static trees and node-key values are supported; lazy loading, cache-data, custom node rendering, virtual scrolling, and imperative tree/select exposes are not mapped." }))
-        .when(page == Page::Cascader, |el| el.child(if zh { "原生差异：支持静态选项、叶节点或严格父节点选择、自定义过滤与完整路径标签；未移植懒加载、折叠标签提示、自定义渲染、虚拟滚动与命令式 exposes。" } else { "Native differences: static options, leaf or strict parent selection, custom filtering, and full path labels are supported; lazy loading, collapse-tag tooltips, custom rendering, virtual scrolling, and imperative exposes are not mapped." }))
+        .when(page == Page::TreeSelect, |el| el.child(if zh { "原生差异：支持静态/懒加载树、节点键值、option_render 与可见行虚拟化；未移植 cache-data、命令式 tree/select exposes 与自定义 popper 配置。" } else { "Native differences: static/lazy trees, node-key values, option_render, and viewport-only rows are supported; cache-data, imperative tree/select exposes, and custom popper configuration are not mapped." }))
+        .when(page == Page::Cascader, |el| el.child(if zh { "原生差异：支持静态/懒加载选项、叶节点或严格父节点选择、自定义过滤、完整路径标签、option_render 与列虚拟化；未移植折叠标签提示、命令式 exposes 与自定义 popper 配置。" } else { "Native differences: static/lazy options, leaf or strict parent selection, custom filtering, full path labels, option_render, and column virtualization are supported; collapse-tag tooltips, imperative exposes, and custom popper configuration are not mapped." }))
         .when(page == Page::DatePicker, |el| el.child(if zh { "原生差异：使用字符串而非 Date 对象；支持日期/范围/月/年/季度/周与多选，但尚未提供 datetime 时间面板、shortcuts、DOM slots、popper 配置与命令式 exposes。" } else { "Native differences: values are strings rather than Date objects; date/range/month/year/quarter/week and multiple selection are supported, but datetime time panels, shortcuts, DOM slots, popper configuration, and imperative exposes are not mapped yet." }))
         .when(page == Page::TimePicker, |el| el.child(if zh { "原生差异：支持单选时间、HH:mm/HH:mm:ss、禁用时/分/秒与键盘跳过禁用值；未移植范围模式、自定义 popper 配置与命令式 exposes。" } else { "Native differences: single-time picking, HH:mm/HH:mm:ss, disabled hours/minutes/seconds, and keyboard skipping are supported; range mode, custom popper configuration, and imperative exposes are not mapped." }))
         .when(page == Page::ColorPicker, |el| el.child(if zh { "原生差异：支持 SV、连续色相渐变、Alpha、预设、文本颜色输入、Hex/RGB/RGBA、清空/确认；未移植自定义 popper 配置与命令式 exposes，拖动仅在指针停留于控件上时跟踪。" } else { "Native differences: SV, a continuous hue gradient, alpha, presets, text color input, Hex/RGB/RGBA, and clear/confirm are supported; custom popper configuration and imperative exposes are not mapped, and dragging is tracked only while the pointer remains over the control." }))
         .when(page == Page::AutoComplete, |el| el.child(if zh { "原生差异：建议使用 AutoCompleteOption 类型而非任意记录；未移植自定义建议渲染、debounce、placement/popper 配置与命令式 exposes。远程搜索由 fetch_method 驱动。" } else { "Native differences: suggestions use the AutoCompleteOption type instead of arbitrary records; custom suggestion rendering, debounce, placement/popper configuration, and imperative exposes are not mapped. Remote search is caller-driven through fetch_method." }))
-        .when(page == Page::Select, |el| el.child(if zh { "原生差异：多选值在字段内显示为可移除标签（前三个，其余折叠为 +N 计数），过滤时临时显示查询；Backspace 移除最后一个可移除值并通过 onremove 报告。远程搜索由 filter_method/debounce 驱动，option_render 可自定义选项内容；折叠标签提示与命令式 focus/blur 未移植。" } else { "Native differences: multiple values render as removable tag chips inside the field (first three, remaining collapsed to +N); filtering temporarily shows the query. Backspace removes the last removable value and reports it through onremove. Remote search uses filter_method/debounce and option_render customizes option content; collapse-tag tooltips and imperative focus/blur are not mapped." }))
+        .when(page == Page::Select, |el| el.child(if zh { "原生差异：多选值在字段内显示为可移除标签（前三个，其余折叠为 +N 计数），过滤时临时显示查询；Backspace 移除最后一个可移除值并通过 onremove 报告。远程搜索由 filter_method/debounce 驱动，option_render 可自定义选项内容，+N 摘要带隐藏值提示与无障碍名称；命令式 focus/blur 未移植。" } else { "Native differences: multiple values render as removable tag chips inside the field (first three, remaining collapsed to +N with a hidden-value tooltip and accessible label); filtering temporarily shows the query. Backspace removes the last removable value and reports it through onremove. Remote search uses filter_method/debounce and option_render customizes option content; imperative focus/blur is not mapped." }))
         .when(page == Page::Capsule, |el| el.child(if zh { "这是独立组件，不是 RadioGroup 的圆形单选样式：它保留 ChatSpeed 执行频率控件的连通胶囊几何，但颜色使用本库 Element Plus 主题。选项使用原生 Tab 顺序与 Enter/Space 激活，不提供方向键组导航。" } else { "This is an independent component rather than RadioGroup's circular radio style: it keeps the connected capsule geometry of ChatSpeed's execution-frequency control while resolving colors through this crate's Element Plus theme. Options use native Tab order and Enter/Space activation; arrow-key group navigation is not provided." }))
-        .when(page == Page::InputNumber, |el| el.child(if zh { "原生差异：formatter 接收 f64，parser 返回待解析文本；name、inputmode、tabindex 与命令式 focus/blur 暂未映射；validate-event 属于后续 Form。反向 min/max 收敛到 min，精度最多使用 f64 的 15 位有效小数。" } else { "Native differences: formatter receives an f64 and parser returns text to parse; name, inputmode, tabindex, and imperative focus/blur are not mapped yet; validate-event belongs to the future Form component. An inverted min/max range collapses to min, and precision uses at most f64's 15 useful decimal places." }))
+        .when(page == Page::InputNumber, |el| el.child(if zh { "原生差异：formatter 接收 f64，parser 返回待解析文本；name、inputmode、tabindex 与命令式 focus/blur 暂未映射；form_field 可把输入、步进与失焦接入 FormState 的 change/blur 校验。反向 min/max 收敛到 min，精度最多使用 f64 的 15 位有效小数。" } else { "Native differences: formatter receives an f64 and parser returns text to parse; name, inputmode, tabindex, and imperative focus/blur are not mapped yet; form_field connects input, stepping, and blur to FormState change/blur validation. An inverted min/max range collapses to min, and precision uses at most f64's 15 useful decimal places." }))
         .when(page == Page::Alert, |el| el.child(if zh { "原生差异：内容使用 GPUI 元素而非 HTML；关闭按钮使用桌面按钮命中区域，未移植 Vue transition 类与 CSS class。" } else { "Native differences: content uses GPUI elements instead of HTML; the close control uses a desktop button hit area, and Vue transition classes/CSS classes are not mapped." }))
         .when(page == Page::Dialog, |el| el.child(if zh { "原生差异：需挂载到窗口根级；提供拖动、模态内 Tab 循环与焦点恢复、受控关闭生命周期、异步关闭确认与自绘动画，未移植 open/close delay、自定义 transition 配置、DOM Teleport 与 z-index；浮层归属按窗口层级管理。" } else { "Native differences: mount at the window root; dragging, modal Tab looping and focus restoration, a controlled close lifecycle, async close confirmation, and native animation are provided, while open/close delays, custom transition configuration, DOM Teleport, and z-index are not mapped; popup layers are ordered per window instead." }))
         .when(page == Page::Drawer, |el| el.child(if zh { "原生差异：需挂载到窗口根级；支持四向、像素/百分比尺寸、焦点进入、Tab 焦点循环与恢复、受控关闭生命周期和内部滚动；未移植可调整大小、open/close delay、DOM Teleport 与 z-index，但浮层归属按窗口层级管理。" } else { "Native differences: mount at the window root; four directions, pixel/percentage sizing, focus entry, Tab focus looping/restoration, controlled close lifecycle, and internal scrolling are supported. Resizing, open/close delays, DOM Teleport, and z-index are not mapped; popup layers are ordered per window instead." }))
@@ -3407,7 +3516,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         .when(page == Page::Link, |el| el.child(if zh { "原生差异：href 由平台处理器打开，没有当前视图导航；target 未移植；布尔 underline 已废弃故未支持；上游 outline: none 改为可见聚焦环。" } else { "Native differences: href opens through the platform handler instead of navigating the current view; target is not reproduced; the deprecated boolean underline is not supported; the upstream outline: none is replaced by a visible focus ring." }))
         .when(page == Page::Text, |el| el.child(if zh { "原生差异：tag 属性没有 GPUI 对应物；isTruncated 是 truncated 在确定宽度下的排版结果而非可监听状态；修饰由 GPUI 的下划线与删除线实现，没有 CSS text-decoration 合并写法。" } else { "Native differences: tag has no GPUI equivalent; isTruncated is the layout effect of truncated under a definite width rather than a watched ref; decorations come from GPUI underline and strikethrough instead of a CSS text-decoration shorthand." }))
         .when(page == Page::Tag, |el| el.child(if zh { "原生差异：标签挂载与卸载立即完成，不重放上游 el-zoom-in-center 过渡，因此也没有 disable-transitions 属性；color 仅覆盖背景；CheckTag 支持键盘聚焦与触发，上游 span 不支持。" } else { "Native differences: tags mount and unmount immediately without the upstream el-zoom-in-center transition, so there is no disable-transitions property; color overrides only the background; CheckTag is keyboard focusable and activatable, which the upstream span is not." }))
-        .when(page == Page::Table, |el| el.child(if zh { "原生差异：表头使用粗体字面配正文文字色；上游用 600 字重配次要文字色，缺少 semibold 字面的原生字体栈会把它画成普通字重且偏淡。排序、行选择、筛选、固定列、树形数据和合计行未移植。" } else { "Native differences: headers use the bold face with the body text color; upstream uses weight 600 on secondary text, which native font stacks without a semibold face paint as plain and washed out. Sorting, row selection, filtering, fixed columns, tree data, and summary rows are not reproduced." }))
+        .when(page == Page::Table, |el| el.child(if zh { "原生差异：表头使用粗体字面配正文文字色；上游用 600 字重配次要文字色，缺少 semibold 字面的原生字体栈会把它画成普通字重且偏淡。排序、行选择、筛选与固定列已移植；树形数据和合计行未移植。固定列需要明确宽度，分栏后行使用最小高度。" } else { "Native differences: headers use the bold face with the body text color; upstream uses weight 600 on secondary text, which native font stacks without a semibold face paint as plain and washed out. Sorting, row selection, filtering, and fixed columns are supported; tree data and summary rows are not reproduced. Fixed columns need a width, and split rows use their minimum height." }))
         .when(page == Page::Rate, |el| el.child(if zh { "原生差异：图标为 Icon 值而非 Vue 组件，三个级别用数组传入，不支持任意内容；悬停星形没有 1.15 倍缩放（GPUI 无变换动画），但填充仍会预览选择；半星通过裁剪的激活图标叠加实现，而非上游的 decimal 伪元素；分数模板按 Rust f32 显示，3 而不是 3.0；悬停预览存在窗口键控状态中，应用不需要持有。" } else { "Native differences: the icons are Icon values instead of Vue components, so the three levels take an array and arbitrary content is not supported. The hovered star does not scale 1.15x (GPUI has no transform animation), but the fill still previews the selection. The half star is a clipped overlay of the active icon rather than upstream's decimal pseudo element. The score template renders with Rust's f32 display, 3 instead of 3.0. The hover preview lives in window-keyed state, so the application does not own it." }))
         .when(page == Page::Checkbox, |el| el.child(if zh { "原生差异：没有隐藏 checkbox，选中与半选状态用无障碍 toggle 属性（Mixed）与可见焦点环表达；勾选标记使用内置 Element Plus Check 轮廓而非 CSS 边框旋转技巧；分组现在收集受控值数组并支持 min/max、options 与 CheckboxButton，但 true-value/false-value 仍由应用映射；分组不提供上游的方向键导航，用原生 Tab 顺序。" } else { "Native differences: there is no hidden checkbox; checked and indeterminate states use the accessibility toggle attribute (Mixed) and a visible focus ring. The check mark is the bundled Element Plus Check outline rather than a rotated CSS border trick. Groups now collect the controlled value array and support min/max, options, and CheckboxButton, while true-value/false-value remain caller-mapped. Upstream arrow-key group navigation is not reproduced; native Tab order applies." }))
         .when(page == Page::Radio, |el| el.child(if zh { "原生差异：没有隐藏 radio，选中状态用无障碍 toggle 属性与可见聚焦环表达；选中圆点为 4 px 实心圆而非 CSS 伪元素缩放；分组现在收集受控值并支持 options 与 RadioButton；分组不提供上游的方向键导航，用原生 Tab 顺序；重复点击已选中的单选框不触发事件，与上游一致。" } else { "Native differences: there is no hidden radio; the selected state uses the accessibility toggle attribute and a visible focus ring. The selection dot is a 4 px filled circle rather than a scaled CSS pseudo element. Groups now collect the controlled value and support options and RadioButton. Upstream's arrow-key navigation between group items is not reproduced; native Tab order applies instead. Activating the already selected radio fires nothing, like upstream." }))

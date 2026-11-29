@@ -506,17 +506,18 @@ fn handle_at(
 }
 
 /// The value tooltip on a handle, styled like the other hints.
-struct SliderHint(SharedString, bool);
+struct SliderHint(SharedString);
 
 impl gpui::Render for SliderHint {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let colors = Theme::current(cx).colors();
         div()
             .px(px(10.))
             .py(px(5.))
             .rounded(px(tokens::radius::BASE))
             .text_size(px(12.))
-            .bg(rgb(if self.1 { 0xe5eaf3 } else { 0x303133 }))
-            .text_color(rgb(if self.1 { 0x141414 } else { 0xffffff }))
+            .bg(colors.inverse_surface)
+            .text_color(colors.inverse_text)
             .child(self.0.clone())
     }
 }
@@ -756,7 +757,6 @@ impl RenderOnce for Slider {
                         Some(format) => format(value),
                         None => SharedString::from(format!("{value}")),
                     };
-                    let dark = theme.dark;
                     let key_state = state.clone();
                     let key_oninput = oninput.clone();
                     let key_onchange = onchange.clone();
@@ -841,9 +841,7 @@ impl RenderOnce for Slider {
                             }
                         })
                         .when(show_tooltip && !disabled, |el| {
-                            el.tooltip(move |_, cx| {
-                                cx.new(|_| SliderHint(hint.clone(), dark)).into()
-                            })
+                            el.tooltip(move |_, cx| cx.new(|_| SliderHint(hint.clone())).into())
                         })
                         .on_key_down(move |event: &KeyDownEvent, window, cx| {
                             if disabled {

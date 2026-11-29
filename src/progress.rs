@@ -33,12 +33,13 @@ pub enum ProgressStatus {
 }
 
 impl ProgressStatus {
-    fn color(self) -> Option<u32> {
+    fn color(self, theme: &Theme) -> Option<u32> {
+        let colors = theme.colors();
         match self {
             ProgressStatus::Default => None,
-            ProgressStatus::Success => Some(0x67c23a),
-            ProgressStatus::Warning => Some(0xe6a23c),
-            ProgressStatus::Exception => Some(0xf56c6c),
+            ProgressStatus::Success => Some(colors.success_u32()),
+            ProgressStatus::Warning => Some(colors.warning_u32()),
+            ProgressStatus::Exception => Some(colors.danger_u32()),
         }
     }
 }
@@ -156,8 +157,8 @@ impl RenderOnce for Progress {
         let theme = Theme::current(cx);
         let color: Hsla = self
             .color
-            .or_else(|| self.status.color().map(|color| rgb(color).into()))
-            .unwrap_or_else(|| rgb(crate::theme::PRIMARY).into());
+            .or_else(|| self.status.color(&theme).map(|color| rgb(color).into()))
+            .unwrap_or(theme.colors().brand);
         let track: Hsla = rgb(theme.fill(crate::theme::Fill::Dark)).into();
         let text_color: Hsla = if self.status == ProgressStatus::Default {
             rgb(theme.regular_text()).into()
@@ -309,9 +310,10 @@ mod tests {
 
     #[test]
     fn status_colors_follow_theme_chalk() {
-        assert_eq!(ProgressStatus::Success.color(), Some(0x67c23a));
-        assert_eq!(ProgressStatus::Warning.color(), Some(0xe6a23c));
-        assert_eq!(ProgressStatus::Exception.color(), Some(0xf56c6c));
-        assert_eq!(ProgressStatus::Default.color(), None);
+        let theme = Theme::light();
+        assert_eq!(ProgressStatus::Success.color(&theme), Some(0x67c23a));
+        assert_eq!(ProgressStatus::Warning.color(&theme), Some(0xe6a23c));
+        assert_eq!(ProgressStatus::Exception.color(&theme), Some(0xf56c6c));
+        assert_eq!(ProgressStatus::Default.color(&theme), None);
     }
 }

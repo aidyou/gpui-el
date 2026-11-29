@@ -9,11 +9,7 @@ use gpui::{
     div, prelude::*, px, rgb,
 };
 
-use crate::{
-    Theme,
-    theme::{DANGER, INFO, PRIMARY, SUCCESS, WARNING, mix},
-    tokens,
-};
+use crate::{Theme, tokens};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -49,13 +45,14 @@ struct Paint {
 
 fn paint(theme: &Theme, kind: LinkType) -> (Paint, Paint, Paint) {
     let transparent = Hsla::transparent_black();
+    let colors = theme.colors();
     let base = match kind {
         LinkType::Default => None,
-        LinkType::Primary => Some(PRIMARY),
-        LinkType::Success => Some(SUCCESS),
-        LinkType::Info => Some(INFO),
-        LinkType::Warning => Some(WARNING),
-        LinkType::Danger => Some(DANGER),
+        LinkType::Primary => Some(colors.brand_u32()),
+        LinkType::Success => Some(colors.success_u32()),
+        LinkType::Info => Some(colors.info_u32()),
+        LinkType::Warning => Some(colors.warning_u32()),
+        LinkType::Danger => Some(colors.danger_u32()),
     };
     match base {
         Some(base) => {
@@ -77,18 +74,14 @@ fn paint(theme: &Theme, kind: LinkType) -> (Paint, Paint, Paint) {
         }
         None => {
             // `$link` defaults: regular text, primary hover, placeholder disabled.
-            let placeholder = if theme.dark {
-                mix(theme.background(), 0xf0f5ff, 55)
-            } else {
-                0xa8abb2
-            };
+            let placeholder = theme.disabled_text();
             (
                 Paint {
                     text: theme.regular_text(),
                     underline: transparent,
                 },
                 Paint {
-                    text: PRIMARY,
+                    text: colors.brand_u32(),
                     underline: transparent,
                 },
                 Paint {
@@ -239,6 +232,7 @@ impl Link {
 impl RenderOnce for Link {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
+        let focus = theme.colors().brand;
         let (normal, hover, disabled) = paint(&theme, self.kind);
         // The underline always uses the current text color, and is hidden with
         // a transparent border so hovering never shifts the layout.
@@ -305,7 +299,7 @@ impl RenderOnce for Link {
             })
             .focus_visible(move |style| {
                 style.shadow(vec![gpui::BoxShadow {
-                    color: rgb(PRIMARY).into(),
+                    color: focus,
                     offset: gpui::point(px(0.), px(0.)),
                     blur_radius: px(0.),
                     spread_radius: px(2.),
@@ -336,7 +330,7 @@ mod tests {
         let theme = Theme::light();
         let (normal, hover, disabled) = paint(&theme, LinkType::Default);
         assert_eq!(normal.text, 0x606266);
-        assert_eq!(hover.text, PRIMARY);
+        assert_eq!(hover.text, theme.colors().brand_u32());
         assert_eq!(disabled.text, 0xa8abb2);
     }
 
@@ -344,9 +338,9 @@ mod tests {
     fn typed_link_derives_states_from_the_accent() {
         let theme = Theme::light();
         let (normal, hover, disabled) = paint(&theme, LinkType::Success);
-        assert_eq!(normal.text, SUCCESS);
-        assert_eq!(hover.text, theme.tint(SUCCESS, 3));
-        assert_eq!(disabled.text, theme.tint(SUCCESS, 5));
+        assert_eq!(normal.text, theme.colors().success_u32());
+        assert_eq!(hover.text, theme.tint(theme.colors().success_u32(), 3));
+        assert_eq!(disabled.text, theme.tint(theme.colors().success_u32(), 5));
     }
 
     #[test]
@@ -354,9 +348,9 @@ mod tests {
         let theme = Theme::dark();
         let (normal, _, disabled) = paint(&theme, LinkType::Default);
         assert_eq!(normal.text, theme.regular_text());
-        assert_eq!(disabled.text, mix(theme.background(), 0xf0f5ff, 55));
+        assert_eq!(disabled.text, theme.disabled_text());
         let (normal, _, _) = paint(&theme, LinkType::Danger);
-        assert_eq!(normal.text, DANGER);
+        assert_eq!(normal.text, theme.colors().danger_u32());
     }
 
     #[test]

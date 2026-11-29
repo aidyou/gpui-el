@@ -140,7 +140,9 @@ impl RenderOnce for Pagination {
         let disabled = self.disabled;
         let onchange = self.onchange;
         let border = rgb(theme.border(false));
-        let primary = rgb(crate::theme::PRIMARY);
+        let colors = theme.colors();
+        let primary = colors.brand.to_rgb();
+        let on_primary = colors.on_brand.to_rgb();
         let label_color = rgb(theme.regular_text());
         let secondary = rgb(theme.secondary_text());
         let base = Arc::new(self.id.clone());
@@ -223,11 +225,7 @@ impl RenderOnce for Pagination {
                         } else {
                             rgb(theme.background())
                         })
-                        .text_color(if active {
-                            rgb(crate::theme::WHITE)
-                        } else {
-                            label_color
-                        })
+                        .text_color(if active { on_primary } else { label_color })
                         .text_size(px(crate::tokens::font_size::BASE))
                         .aria_selected(active)
                         .role(gpui::Role::Button);

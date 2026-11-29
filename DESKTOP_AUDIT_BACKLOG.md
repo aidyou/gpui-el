@@ -21,7 +21,7 @@
 | ID / 证据 | 待整改范围 | 验收条件 |
 | --- | --- | --- |
 | T01 · 待实测 | **Table 大数据与原生导出验收。** | 按 §6.1 测 1 万／10 万／30 万行 × 10 列的 release 帧百分位与内存，验证滚动命中、跨视口选区与可变行高／列虚拟化需求。实机验证系统保存窗口、取消和失败反馈、写入吞吐；复核 4 MiB／10,000 单元格阈值。 |
-| T02 · 源码 | **Table：当前行、多选、筛选、固定列与分页。** 树形、汇总与展开行按场景延期。 | 键盘与指针均能操作当前行和多选，禁用行跳过，以业务行键保持选中；排序后切页、翻页后固定列仍与表头对齐；支持宿主筛选和服务端分页。本地先对完整结果排序再切页。复制／导出明确区分当前页与完整结果。 |
+| T02 · 源码 | **Table：当前行、多选、筛选、固定列与分页。** 左右固定列已实现；树形、汇总与展开行按场景延期。 | 键盘与指针均能操作当前行和多选，禁用行跳过，以业务行键保持选中；排序后切页、翻页后固定列仍与表头对齐；支持宿主筛选和服务端分页。本地先对完整结果排序再切页。复制／导出明确区分当前页与完整结果。 |
 | T03 · 源码 | **大选项集合。** [Select](src/select.rs#L1118)、[AutoComplete](src/auto_complete.rs#L761)、[Cascader](src/cascader.rs#L887)、[TreeSelect](src/tree_select.rs#L684)、[Transfer](src/transfer.rs#L577) 对可见集合仍批量生成选项元素，部分树还需要展开数据平铺；没有 Table V2 式视口路径。对照 `select-v2.md`、`tree-v2.md`，优先复用已有组件而非复制 Web 组件体系。 | 1 万项/节点测试展开、滚动、过滤、异步刷新。只构建视口和有限预渲染，取消过期工作，活动项始终可见，稳定键维护选中；不滚动重做完整索引，提供分页或懒加载入口。 |
 | F01 · 源码 | **Dropdown/Menu/Tabs 的长菜单和键盘。** [Dropdown](src/dropdown.rs#L315) 上下/Home/End 直接按数组索引处理，不跳禁用项，限高路径未显式吞滚轮；[Tabs](src/tabs.rs#L362) 不应把“可方向切换”视作溢出导航和组合焦点全部完成，缺滚动导航；[Menu](src/menu.rs#L2021) 的级联指针过渡、键盘与边界命中待补验。 | Tab 进出、方向键跳过禁用，菜单高亮滚动跟随、Enter/Space 只执行一次、Esc 恢复触发器、右键入口有键盘替代；菜单达边界滚轮不泄漏；窄窗口用键盘仍可到达所有标签。 |
 | F02 · 源码 | **Drawer 可调整尺寸及方向动效。** Drawer [显式 `size(f32)` 只接受逻辑像素](src/drawer.rs#L125)，30% 只是内部默认，宽高直接传给边缘面板、缺 resizable 和按方向位移。上游 `drawer.md` 支持 px/百分比、可调尺寸及边界，默认关闭销毁策略亦与当前实现需核对。 | `Px/Ratio` 类型化设置；四向、最小/最大、窗口缩小、键盘调节；复用 Splitter 的可用交互机制；进出与减少动态效果可预测。与 M02 一并定义关闭后子树状态保留、延迟及销毁取舍，不添加 Vue transition class。 |
@@ -47,3 +47,30 @@
 - `cargo test --all-targets --offline`：236 通过、1 忽略（展厅性能探针）；`cargo test --doc --offline`：10 通过。`cargo fmt --check`、`cargo check --examples --offline`、`cargo clippy --offline --all-targets -- -D warnings` 均通过。
 - `cargo test --offline --example gallery perf_draw -- --ignored --nocapture` 通过。无界面测试窗口为 1440×1000，减少动效，每页预热后取 30 次 `draw().clear()` 均值。Table 展厅页约 0.115 ms/draw（默认）、0.120 ms/draw（脚本指定的展开集）。[探针](examples/gallery/perf.rs#L16) 是小样例重复绘制，不是大表滚动测试，也不测端到端呈现、百分位或峰值内存。release 探针两次在时限内未完成，无 release 数据。
 - 本轮环境无可用 `DISPLAY`／`WAYLAND_DISPLAY`，未实测 Linux 图形会话，也未运行 macOS、Windows 或读屏。上面标注的源码问题不等于已复现用户报告的每个交互异常。未修改运行时代码。
+
+## 2026-11-29 本轮收敛记录
+
+- 已完成：C01 剩余组件迁移到 `Theme::colors()`；C02 实例颜色角色；P01 Select 浮层实测翻转回归与 Tooltip FocusHandle；F03 Select 折叠标签提示、Cascader/TreeSelect `option_render`；F04 InputNumber `form_field` 与 Form 数值校验；P2 `Tree`、`MessageBox`、嵌套模态/表单与大数据表格组合展厅；T02 左右固定列（共享表头/表体横向滚动、固定行高对齐、行选择留在左窗格）。
+- 颜色语义收尾：新增 `SemanticColors::inverse_surface` / `inverse_text`，Button/Slider/Table hint、Menu 折叠提示和焦点色、Popconfirm 默认警告色、Switch/Capsule 选中前景、Link 禁用色改用语义角色；`Menu::active_text_color` 改名为 `Menu::active_color`。
+- 仍延期：Table 树形/懒加载/汇总行按 T02 原约定延期。固定列要求显式宽度；分栏后行使用最小高度，较高自定义行内容会被裁剪。文件上传仍取决于宿主需求，未提供通用实现。
+- 仍待外部验收：M03、T01、K02、S01 的 macOS/Windows/X11/Wayland、读屏、高 DPI、性能与发布预演；当前环境无图形会话，自动化测试不能替代。
+
+## 当前未完成清单（2026-11-29）
+
+以下为本轮源码核对后仍未关闭的项，已完成项不再重复列出。
+
+### 源码与测试
+
+- [ ] **T02 Table 树形、懒加载、汇总行、展开行。** 当前 `Table` 只渲染扁平行；固定列、虚拟化、选择、当前行、排序和分页已覆盖。树形/懒加载需要新的行模型与展开状态，汇总行需要独立于数据行的绘制路径。
+- [ ] **T03 大选项集合的 1 万项回归矩阵。** Select 已有 1 万项“只构建可见窗口”测试；AutoComplete、Cascader、TreeSelect、Transfer 已实现视口渲染，但缺少同规模的构建窗口、过滤后滚动、异步刷新和活动项可见性回归。
+- [ ] **P2 两个独立组合展厅页。** 当前 `Scenarios` 是一个页面内的“嵌套模态/表单”和“大数据表格”两个 section，尚未拆成 backlog 所述两个独立组合页；如接受合并展示，需要在验收记录中明确等价关系。
+- [ ] **文件上传集成契约。** 仍按 backlog 约定等待宿主需求；确定需要后先做原生文件对话框/拖放、进度、取消与重试契约，网络传输交给宿主。
+- [ ] **S01 Scrollbar 键盘与焦点路径。** Splitter 已有键盘聚焦和方向键调整；Scrollbar 目前依赖滚轮/触控板与拖拽，尚无独立键盘焦点和 Page/Home/End 滚动路径。
+
+### 目标桌面与发布验收
+
+- [ ] **M03 Dialog**：窄窗、长中文、全屏客户区、缩放、窗口失焦、标题拖出释放，以及模态/隐藏遮罩/非模态输入。
+- [ ] **T01 Table**：release 下 1 万/10 万/30 万行 × 10 列帧百分位、内存、跨视口选区、可变行高/列虚拟化、原生保存窗口与 4 MiB/10,000 单元格阈值。
+- [ ] **K02 读屏**：VoiceOver、Narrator、Orca 验证角色、名字、值、状态、焦点、错误与公告；当前 GPUI 版本缺少 accesskit 的 modal/disabled/read-only 状态，需按平台记录限制。
+- [ ] **S01 与 M01/M02/F02**：Scrollbar/Splitter 触控板、边界命中、键盘与焦点矩阵；Loading/Transition 在真实后端的续帧、滚动缓存、离场清理与减少动态效果；Drawer 四向、比例尺寸、窗口收缩与键盘调尺寸。
+- [ ] **发布预演**：在干净且依赖可解析的环境运行 `cargo package --list` 与 `cargo publish --dry-run`；离线 registry 替换环境下的结果不得当作发布验证。

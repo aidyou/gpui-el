@@ -172,8 +172,9 @@ impl RenderOnce for CapsuleSegments {
         let track_bg = rgb(theme.fill(crate::theme::Fill::Base));
         let hover_bg = rgb(theme.fill(crate::theme::Fill::Light));
         let primary: Hsla = active_color.unwrap_or(theme.colors().brand);
-        let regular = rgb(theme.regular_text());
-        let disabled_color = rgb(theme.disabled_text());
+        let on_primary = theme.colors().on_brand;
+        let regular: Hsla = rgb(theme.regular_text()).into();
+        let disabled_color: Hsla = rgb(theme.disabled_text()).into();
         let mut track = div()
             .id(id.clone())
             .min_w_0()
@@ -218,7 +219,7 @@ impl RenderOnce for CapsuleSegments {
                 .text_color(if disabled {
                     disabled_color
                 } else if is_selected {
-                    rgb(0xffffff)
+                    on_primary
                 } else {
                     regular
                 })

@@ -1529,7 +1529,7 @@ impl RenderOnce for Input {
             && maxlength.is_some()
             && value.chars().count() > maxlength.unwrap_or(usize::MAX);
         let border = if exceed {
-            rgb(crate::theme::DANGER)
+            theme.colors().danger.to_rgb()
         } else {
             border
         };
@@ -1609,7 +1609,7 @@ impl RenderOnce for Input {
             let count = if disabled {
                 rgb(theme.disabled_text())
             } else if exceed {
-                rgb(crate::theme::DANGER)
+                theme.colors().danger.to_rgb()
             } else {
                 rgb(theme.secondary_text())
             };

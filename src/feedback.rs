@@ -14,18 +14,19 @@ pub enum FeedbackType {
 }
 
 impl FeedbackType {
-    pub(crate) fn color(self) -> u32 {
+    pub(crate) fn color(self, theme: &Theme) -> u32 {
+        let colors = theme.colors();
         match self {
-            Self::Primary => crate::theme::PRIMARY,
-            Self::Info => crate::theme::INFO,
-            Self::Success => crate::theme::SUCCESS,
-            Self::Warning => crate::theme::WARNING,
-            Self::Error => crate::theme::DANGER,
+            Self::Primary => colors.brand_u32(),
+            Self::Info => colors.info_u32(),
+            Self::Success => colors.success_u32(),
+            Self::Warning => colors.warning_u32(),
+            Self::Error => colors.danger_u32(),
         }
     }
 
     pub(crate) fn tint(self, theme: &Theme, level: u32) -> u32 {
-        theme.tint(self.color(), level)
+        theme.tint(self.color(theme), level)
     }
 
     pub(crate) const fn icon(self) -> &'static str {

@@ -340,7 +340,7 @@ impl RenderOnce for MessageStack {
                 });
             for item in items {
                 let options = &item.options;
-                let color = options.kind.color();
+                let color = options.kind.color(&theme);
                 let background = if options.plain {
                     theme.overlay_background()
                 } else {
@@ -412,8 +412,8 @@ impl RenderOnce for MessageStack {
                             .px(px(6.))
                             .py(px(2.))
                             .rounded_full()
-                            .bg(rgb(crate::theme::DANGER))
-                            .text_color(rgb(0xffffff))
+                            .bg(theme.colors().danger)
+                            .text_color(theme.colors().on_brand)
                             .text_size(px(12.))
                             .child(item.repeats.to_string()),
                     );

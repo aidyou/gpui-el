@@ -340,11 +340,12 @@ impl Switch {
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
+        let colors = theme.colors();
         let metrics = self.size.metrics();
         let active_text = self.active_text.clone();
         let inactive_text = self.inactive_text.clone();
         let core_width = core_width(self.width, &metrics);
-        let on = self.active_color.unwrap_or(theme.colors().brand);
+        let on = self.active_color.unwrap_or(colors.brand);
         let off = self
             .inactive_color
             .unwrap_or_else(|| rgb(theme.border(false)).into());
@@ -472,7 +473,7 @@ impl RenderOnce for Switch {
                     .flex()
                     .items_center()
                     .text_size(px(tokens::font_size::SMALL))
-                    .text_color(rgb(0xffffff))
+                    .text_color(colors.on_brand)
                     .when(self.checked, |el| el.left(px(metrics.content_padding)))
                     .when(!self.checked, |el| el.right(px(metrics.content_padding)))
                     .overflow_hidden()
@@ -501,7 +502,7 @@ impl RenderOnce for Switch {
                     .left(px(knob_left))
                     .size(px(metrics.button))
                     .rounded_full()
-                    .bg(self.handle_color.unwrap_or_else(|| rgb(0xffffff).into()))
+                    .bg(self.handle_color.unwrap_or(colors.on_brand))
                     .flex()
                     .items_center()
                     .justify_center()

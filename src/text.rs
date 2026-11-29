@@ -9,11 +9,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::{
-    Theme,
-    theme::{DANGER, INFO, PRIMARY, SUCCESS, WARNING},
-    tokens,
-};
+use crate::{Theme, tokens};
 
 /// Element Plus semantic text color. `default` uses the regular text color.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -37,13 +33,14 @@ pub enum TextSize {
 }
 
 fn color(theme: &Theme, kind: TextType) -> u32 {
+    let colors = theme.colors();
     match kind {
         TextType::Default => theme.regular_text(),
-        TextType::Primary => PRIMARY,
-        TextType::Success => SUCCESS,
-        TextType::Info => INFO,
-        TextType::Warning => WARNING,
-        TextType::Danger => DANGER,
+        TextType::Primary => colors.brand_u32(),
+        TextType::Success => colors.success_u32(),
+        TextType::Info => colors.info_u32(),
+        TextType::Warning => colors.warning_u32(),
+        TextType::Danger => colors.danger_u32(),
     }
 }
 
@@ -212,8 +209,8 @@ mod tests {
     fn typed_text_uses_the_accent_color_in_both_themes() {
         let light = Theme::light();
         let dark = Theme::dark();
-        assert_eq!(color(&light, TextType::Primary), PRIMARY);
-        assert_eq!(color(&dark, TextType::Danger), DANGER);
+        assert_eq!(color(&light, TextType::Primary), light.colors().brand_u32());
+        assert_eq!(color(&dark, TextType::Danger), dark.colors().danger_u32());
         assert_eq!(color(&dark, TextType::Default), dark.regular_text());
     }
 

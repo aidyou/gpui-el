@@ -1,7 +1,7 @@
 use gpui::{Context, Div, SharedString, div, prelude::*, px};
 use gpui_el::{
     FormHandle, FormLabelPosition, FormRule, FormValidateTrigger, el_button, el_form, el_form_item,
-    el_icon, el_input,
+    el_icon, el_input, el_input_number,
 };
 
 use crate::{Gallery, copy::Copy};
@@ -23,6 +23,7 @@ impl Gallery {
                     ("name".into(), "".into()),
                     ("email".into(), "".into()),
                     ("city".into(), "Shanghai".into()),
+                    ("quantity".into(), "1".into()),
                 ]
                 .into(),
             );
@@ -39,6 +40,17 @@ impl Gallery {
                     })
                     .message("Please enter a valid email"),
                 FormRule::new("city").required(true),
+                FormRule::new("quantity")
+                    .required(true)
+                    .validator(|value| {
+                        value
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|value| *value >= 1.)
+                            .map(|_| ())
+                            .ok_or_else(|| "Quantity must be at least 1".into())
+                    })
+                    .message("Quantity must be at least 1"),
             ]);
         }
         let field = |prop: &'static str, id: &'static str, width: f32, disabled: bool| {
@@ -78,6 +90,36 @@ impl Gallery {
                     }),
             )
         };
+        let quantity = form
+            .borrow()
+            .field(&SharedString::from("quantity"))
+            .and_then(|value| value.parse::<f64>().ok());
+        let number_form = form.clone();
+        let notify_view = view.clone();
+        let quantity_field = div().w(px(280.)).child(
+            el_input_number()
+                .id("form-quantity-number")
+                .value(quantity)
+                .oninput({
+                    let view = notify_view.clone();
+                    move |_, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.form.submitted = false;
+                            cx.notify();
+                        });
+                    }
+                })
+                .onblur({
+                    let view = notify_view;
+                    move |_, cx| {
+                        view.update(cx, |this, cx| {
+                            this.form.submitted = false;
+                            cx.notify();
+                        });
+                    }
+                })
+                .form_field(number_form, "quantity", FormValidateTrigger::Change),
+        );
         let horizontal = el_form(form.clone())
             .id("form-horizontal")
             .label_width(72.)
@@ -104,6 +146,16 @@ impl Gallery {
                     .id("form-city")
                     .label(s.form_city.clone())
                     .child(field("city", "form-city-input", 280., false)),
+            )
+            .child(
+                el_form_item(form.clone(), "quantity")
+                    .id("form-quantity")
+                    .label(if s.form_email == "Email" {
+                        "Quantity"
+                    } else {
+                        "数量"
+                    })
+                    .child(quantity_field),
             );
         let vertical = el_form(form.clone())
             .id("form-vertical")

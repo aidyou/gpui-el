@@ -5,8 +5,9 @@
 //! single/multiple leaf selection, filtering, and clearable display.
 //!
 //! Native differences: this implementation covers static and lazily loaded
-//! options plus leaf or strict parent selection; collapse-tag tooltips,
-//! custom rendering, virtual scrolling, and imperative exposes are not mapped.
+//! options plus leaf or strict parent selection, `option_render`, and
+//! viewport-only column rendering. Collapse-tag tooltips, imperative exposes,
+//! and configurable popper placement are not mapped.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -56,23 +57,23 @@ impl CascaderOption {
         self
     }
 
-    pub(crate) fn value(&self) -> &SharedString {
+    pub fn value(&self) -> &SharedString {
         &self.value
     }
 
-    pub(crate) fn is_leaf(&self) -> bool {
+    pub fn is_leaf(&self) -> bool {
         self.leaf
     }
 
-    pub(crate) fn label(&self) -> &SharedString {
+    pub fn label(&self) -> &SharedString {
         &self.label
     }
 
-    pub(crate) fn is_disabled(&self) -> bool {
+    pub fn is_disabled(&self) -> bool {
         self.disabled
     }
 
-    pub(crate) fn child_options(&self) -> &[CascaderOption] {
+    pub fn child_options(&self) -> &[CascaderOption] {
         &self.children
     }
 }
@@ -95,6 +96,7 @@ type VisibleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type LoadHandler = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
 type FilterMethod = Rc<dyn Fn(&CascaderOption, &str) -> bool>;
+type OptionRender = Rc<dyn Fn(&CascaderOption) -> AnyElement>;
 
 #[derive(Clone)]
 struct CascaderProps {
@@ -496,6 +498,7 @@ pub struct Cascader {
     filterable: bool,
     check_strictly: bool,
     filter_method: Option<FilterMethod>,
+    option_render: Option<OptionRender>,
     lazy: bool,
     onload: Option<LoadHandler>,
     show_all_levels: bool,
@@ -530,6 +533,7 @@ impl Default for Cascader {
             filterable: false,
             check_strictly: false,
             filter_method: None,
+            option_render: None,
             lazy: false,
             onload: None,
             show_all_levels: true,
@@ -592,6 +596,15 @@ impl Cascader {
         method: impl Fn(&CascaderOption, &str) -> bool + 'static,
     ) -> Self {
         self.filter_method = Some(Rc::new(method));
+        self
+    }
+
+    /// Replaces each option's text with custom native content.
+    pub fn option_render(
+        mut self,
+        render: impl Fn(&CascaderOption) -> AnyElement + 'static,
+    ) -> Self {
+        self.option_render = Some(Rc::new(render));
         self
     }
 
@@ -738,6 +751,7 @@ impl RenderOnce for Cascader {
             filterable,
             check_strictly,
             filter_method,
+            option_render,
             lazy,
             onload,
             show_all_levels,
@@ -998,7 +1012,7 @@ impl RenderOnce for Cascader {
                             .text_color(if node.disabled {
                                 rgb(theme.disabled_text())
                             } else if selected {
-                                rgb(crate::theme::PRIMARY)
+                                theme.colors().brand.to_rgb()
                             } else {
                                 rgb(theme.regular_text())
                             })
@@ -1010,7 +1024,10 @@ impl RenderOnce for Cascader {
                                     style.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                                 })
                             })
-                            .child(node.label.clone());
+                            .child(match option_render.as_ref() {
+                                Some(render) => render(&node),
+                                None => node.label.clone().into_any_element(),
+                            });
                         if !node.children.is_empty() || (lazy && !node.leaf) {
                             row = row.child(div().flex_1()).child(
                                 el_icon("arrow-right")
@@ -1140,6 +1157,13 @@ impl RenderOnce for Cascader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_option_content_is_optional() {
+        let cascader =
+            el_cascader().option_render(|option| option.label().clone().into_any_element());
+        assert!(cascader.option_render.is_some());
+    }
 
     #[test]
     fn lazy_loading_and_leaf_marking_are_configurable() {

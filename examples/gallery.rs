@@ -65,7 +65,10 @@ struct Gallery {
     color_picker: pages::color_picker::State,
     time_picker: pages::time_picker::State,
     date_picker: pages::date_picker::State,
+    tree: pages::tree::State,
     tree_select: pages::tree_select::State,
+    message_box: pages::message_box::State,
+    scenario: pages::scenario::State,
     transfer: pages::transfer::State,
     form: pages::form::State,
     radio: pages::radio::State,
@@ -153,13 +156,16 @@ enum Page {
     TimePicker,
     DatePicker,
     Cascader,
+    Tree,
     TreeSelect,
     Transfer,
+    MessageBox,
     Form,
+    Scenarios,
 }
 
 impl Page {
-    const ALL: [Self; 46] = [
+    const ALL: [Self; 49] = [
         Self::Init,
         Self::Button,
         Self::Icon,
@@ -203,9 +209,12 @@ impl Page {
         Self::TimePicker,
         Self::DatePicker,
         Self::Cascader,
+        Self::Tree,
         Self::TreeSelect,
         Self::Transfer,
+        Self::MessageBox,
         Self::Form,
+        Self::Scenarios,
     ];
 
     fn description(self, s: &'static Copy) -> &'static str {
@@ -253,6 +262,9 @@ impl Page {
             Self::TimePicker => &s.time_picker_intro,
             Self::DatePicker => &s.date_picker_intro,
             Self::Cascader => &s.cascader_intro,
+            Self::Tree => &s.tree_intro,
+            Self::MessageBox => &s.message_box_intro,
+            Self::Scenarios => &s.scenarios_intro,
             Self::TreeSelect => &s.tree_select_intro,
             Self::Transfer => &s.transfer_intro,
             Self::Form => &s.form_intro,
@@ -304,6 +316,9 @@ impl Page {
             Self::TimePicker => "time-picker",
             Self::DatePicker => "date-picker",
             Self::Cascader => "cascader",
+            Self::Tree => "tree",
+            Self::MessageBox => "message-box",
+            Self::Scenarios => "scenarios",
             Self::TreeSelect => "tree-select",
             Self::Transfer => "transfer",
             Self::Form => "form",
@@ -355,6 +370,9 @@ impl Page {
             Self::TimePicker => &s.time_picker_page,
             Self::DatePicker => &s.date_picker_page,
             Self::Cascader => &s.cascader_page,
+            Self::Tree => &s.tree_page,
+            Self::MessageBox => &s.message_box_page,
+            Self::Scenarios => &s.scenarios_page,
             Self::TreeSelect => &s.tree_select_page,
             Self::Transfer => &s.transfer_page,
             Self::Form => &s.form_page,
@@ -417,6 +435,9 @@ impl Page {
             Self::TimePicker => &["el-time-picker"],
             Self::DatePicker => &["el-date-picker"],
             Self::Cascader => &["el-cascader"],
+            Self::Tree => &["el-tree"],
+            Self::MessageBox => &["ElMessageBox"],
+            Self::Scenarios => &["el-dialog", "el-form", "el-table"],
             Self::TreeSelect => &["el-tree-select"],
             Self::Transfer => &["el-transfer"],
             Self::Form => &["el-form", "el-form-item"],
@@ -518,7 +539,7 @@ impl Render for Gallery {
                                 .entry(
                                     el_sub_menu("data", s.data.as_str())
                                         .icon(nav_glyph(nav_icon::DATA))
-                                        .entries([Page::Table, Page::Tag].map(item)),
+                                        .entries([Page::Table, Page::Tree, Page::Tag].map(item)),
                                 )
                                 .entry(
                                     el_sub_menu("navigation", s.navigation.as_str())
@@ -538,6 +559,7 @@ impl Render for Gallery {
                                         .entry(item(Page::Dialog))
                                         .entry(item(Page::Drawer))
                                         .entry(item(Page::Message))
+                                        .entry(item(Page::MessageBox))
                                         .entry(item(Page::Notification))
                                         .entry(item(Page::Tooltip))
                                         .entry(item(Page::Popover))
@@ -563,7 +585,8 @@ impl Render for Gallery {
                                         .entry(item(Page::Cascader))
                                         .entry(item(Page::TreeSelect))
                                         .entry(item(Page::Transfer))
-                                        .entry(item(Page::Form)),
+                                        .entry(item(Page::Form))
+                                        .entry(item(Page::Scenarios)),
                                 ),
                         ),
                 )
@@ -613,9 +636,12 @@ impl Render for Gallery {
             Page::TimePicker => self.time_pickers(s, cx),
             Page::DatePicker => self.date_pickers(s, cx),
             Page::Cascader => self.cascaders(s, cx),
+            Page::Tree => self.trees(s, cx),
             Page::TreeSelect => self.tree_selects(s, cx),
             Page::Transfer => self.transfers(s, cx),
+            Page::MessageBox => self.message_boxes(s, cx),
             Page::Form => self.forms(s, cx),
+            Page::Scenarios => self.scenarios(s, cx),
         };
         let secondary = rgb(if self.dark { 0xa3a6ad } else { 0x606266 });
         let chip = rgb(if self.dark { 0x262727 } else { 0xf2f3f5 });
@@ -690,6 +716,8 @@ impl Render for Gallery {
             )
             .child(self.dialog_overlay(s, cx))
             .child(self.drawer_overlay(s, cx))
+            .child(self.message_box_overlay(s, cx))
+            .child(self.scenario_overlay(s, cx))
             .child(self.message_overlay(cx))
             .child(self.notification_overlay(cx))
             .children(resize_handles(window))

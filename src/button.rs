@@ -403,7 +403,7 @@ impl RenderOnce for Button {
         // Dark Theme Chalk overrides only the neutral button's disabled foreground.
         let root = root.when(
             disabled && theme.dark && self.kind == ButtonType::Default,
-            |el| el.text_color(Hsla::from(rgb(crate::theme::WHITE)).opacity(0.5)),
+            |el| el.text_color(theme.colors().on_brand.opacity(0.5)),
         );
         let id = self.id;
         let Some(id) = id else {
@@ -440,8 +440,7 @@ impl RenderOnce for Button {
                 }])
             });
         if let Some(text) = self.tooltip {
-            let dark = theme.dark;
-            root = root.tooltip(move |_, cx| cx.new(|_| ButtonHint(text.clone(), dark)).into());
+            root = root.tooltip(move |_, cx| cx.new(|_| ButtonHint(text.clone())).into());
         }
         if let Some(handler) = self.on_click {
             root = root.on_click(move |event, window, cx| {
@@ -457,17 +456,18 @@ impl RenderOnce for Button {
     }
 }
 
-struct ButtonHint(SharedString, bool);
+struct ButtonHint(SharedString);
 
 impl gpui::Render for ButtonHint {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let colors = Theme::current(cx).colors();
         div()
             .px(px(10.))
             .py(px(5.))
             .rounded(px(crate::tokens::radius::BASE))
             .text_size(px(12.))
-            .bg(rgb(if self.1 { 0xe5eaf3 } else { 0x303133 }))
-            .text_color(rgb(if self.1 { 0x141414 } else { 0xffffff }))
+            .bg(colors.inverse_surface)
+            .text_color(colors.inverse_text)
             .child(self.0.clone())
     }
 }

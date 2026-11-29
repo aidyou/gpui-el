@@ -7,13 +7,13 @@
 //! [`Input`] so filtering keeps native caret, clipboard, and IME behavior.
 //!
 //! Native differences: multiple selections render as removable tag chips in
-//! the field (first three, then a `+N` count) instead of upstream's full tag
-//! layout with collapse-tag tooltips; while filtering, the query replaces the
+//! the field (first three, then a `+N` count with a tooltip and accessible
+//! label for the hidden values); while filtering, the query replaces the
 //! chips. `Backspace` removes the last enabled selection and `onremove`
-//! reports every removal. Remote search is caller-driven
-//! through `filter_method`; `debounce` delays those calls and cancels stale
-//! ones, and `option_render` supplies custom option content. Collapse-tag
-//! tooltips and imperative focus/blur exposes are not mapped.
+//! reports every removal. Remote search is caller-driven through
+//! `filter_method`; `debounce` delays those calls and cancels stale ones, and
+//! `option_render` supplies custom option content. Imperative focus/blur
+//! exposes are not mapped.
 
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
@@ -991,6 +991,12 @@ impl RenderOnce for Select {
                 .min_w_0()
                 .overflow_hidden();
             const MAX_TAGS: usize = 3;
+            let hidden = labels
+                .iter()
+                .skip(MAX_TAGS)
+                .map(SharedString::as_ref)
+                .collect::<Vec<_>>()
+                .join(", ");
             for (index, (selected, label)) in selected_values
                 .iter()
                 .zip(labels.iter())
@@ -1041,12 +1047,21 @@ impl RenderOnce for Select {
                 );
             }
             if selected_values.len() > MAX_TAGS {
+                let hint = hidden.clone();
+                let a11y = format!("+{}: {hidden}", selected_values.len() - MAX_TAGS);
                 row = row.child(
                     div()
+                        .id(ElementId::NamedChild(
+                            Arc::new(id.clone()),
+                            "tag-overflow".into(),
+                        ))
+                        .debug_selector(|| "select-tag-overflow".into())
                         .flex_none()
                         .px(px(4.))
                         .text_size(px(11.))
                         .text_color(rgb(theme.secondary_text()))
+                        .aria_label(a11y)
+                        .tooltip(move |_, cx| cx.new(|_| SelectHint(hint.clone().into())).into())
                         .child(format!("+{}", selected_values.len() - MAX_TAGS)),
                 );
             }
@@ -1553,6 +1568,31 @@ impl RenderOnce for Select {
     }
 }
 
+struct SelectHint(SharedString);
+
+impl gpui::Render for SelectHint {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let colors = theme.colors();
+        div()
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(px(crate::tokens::radius::BASE))
+            .text_size(px(12.))
+            .bg(if theme.dark {
+                colors.surface_muted
+            } else {
+                colors.text_primary
+            })
+            .text_color(if theme.dark {
+                colors.text_primary
+            } else {
+                colors.surface
+            })
+            .child(self.0.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1884,6 +1924,49 @@ mod tests {
                 .into_iter()
                 .map(SharedString::from)
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[gpui::test]
+    fn short_popup_flips_above_when_the_window_bottom_is_near(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .pt(px(150.))
+                    .pl(px(20.))
+                    .w(px(240.))
+                    .child(
+                        el_select()
+                            .id("edge-select")
+                            .state(self.state.clone())
+                            .options(options()),
+                    )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| SelectState::default()),
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        view.simulate_resize(gpui::size(px(800.), px(200.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let target = view
+            .update(|_, cx| cx.read_entity(&state, |state, _| state.bounds))
+            .expect("select bounds");
+        view.simulate_click(target.center(), gpui::Modifiers::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view
+            .update(|_, cx| cx.read_entity(&state, |state, _| state.popup_bounds))
+            .expect("popup bounds");
+        assert!(
+            popup.bottom() <= target.top() + px(1.),
+            "popup {popup:?} should flip above target {target:?}"
         );
     }
 

@@ -140,7 +140,7 @@ impl RenderOnce for Alert {
         }
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
-        let color = self.kind.color();
+        let color = self.kind.color(&theme);
         let dark = self.effect == FeedbackEffect::Dark;
         let foreground = if dark { 0xffffff } else { color };
         let background = if dark {

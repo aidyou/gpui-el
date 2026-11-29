@@ -238,6 +238,7 @@ mod loading;
 mod locale;
 mod menu;
 mod message;
+mod message_box;
 pub mod motion;
 mod notification;
 mod pagination;
@@ -262,6 +263,7 @@ mod time_picker;
 mod tooltip;
 mod transfer;
 mod transition;
+mod tree;
 mod tree_select;
 
 pub use alert::{Alert, el_alert};
@@ -307,6 +309,7 @@ pub use menu::{
     MenuStyle, MenuTrigger, SubMenu, el_menu, el_menu_item, el_menu_item_group, el_sub_menu,
 };
 pub use message::{MessageOptions, MessagePlacement, MessageStack, MessageState, el_message_stack};
+pub use message_box::{MessageBox, MessageBoxKind, el_message_box};
 pub use motion::MotionSpeed;
 pub use notification::{
     NotificationOptions, NotificationPosition, NotificationStack, NotificationState,
@@ -331,7 +334,8 @@ pub use splitter::{
 pub use steps::{StepItem, StepStatus, Steps, StepsDirection, el_steps};
 pub use switch::{Switch, SwitchSize, el_switch};
 pub use table::{
-    Column, Table, TableAlign, TableRowSelection, TableSize, TableSort, TableSortOrder, el_table,
+    Column, Table, TableAlign, TableFixed, TableRowSelection, TableSize, TableSort, TableSortOrder,
+    el_table,
 };
 pub use tabs::{TabPane, TabValue, Tabs, TabsPosition, TabsType, el_tabs};
 pub use tag::{CheckTag, Tag, TagEffect, TagSize, TagType, el_check_tag, el_tag};
@@ -342,6 +346,7 @@ pub use time_picker::{TimeFormat, TimePicker, el_time_picker};
 pub use tooltip::{Tooltip, TooltipEffect, TooltipTrigger, el_tooltip};
 pub use transfer::{Transfer, TransferDirection, TransferItem, TransferTargetOrder, el_transfer};
 pub use transition::{Transition, TransitionEffect, el_transition};
+pub use tree::{Tree, TreeNode, el_tree};
 pub use tree_select::{TreeSelect, TreeSelectValue, el_tree_select};
 
 /// Sets the defaults for one GPUI application. Individual controls may still
