@@ -1711,6 +1711,12 @@ const DATE_PICKER: &[Row] = &[
         "将日期时间精度设为 HH:mm 或 HH:mm:ss；未设置时根据 format 中的 HH/mm/ss 推断，显式调用优先。",
     ),
     (
+        "shortcut, shortcuts",
+        "DatePickerShortcut · none",
+        "Add keyboard-focusable quick dates or ranges to the panel sidebar; range shortcuts use the start date in single pickers.",
+        "在面板侧栏添加快捷日期或范围，支持键盘焦点；范围快捷项在单选模式下取开始日期。",
+    ),
+    (
         "default_value",
         "SharedString · unset",
         "Set the calendar's initial date when no controlled value exists.",

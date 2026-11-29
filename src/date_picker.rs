@@ -106,6 +106,57 @@ impl DatePickerType {
     }
 }
 
+/// A quick date choice shown in the date picker sidebar.
+#[derive(Clone, Debug)]
+pub struct DatePickerShortcut {
+    text: SharedString,
+    value: DatePickerShortcutValue,
+}
+
+/// The date or range applied by a [`DatePickerShortcut`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum DatePickerShortcutValue {
+    /// A single date. Range and multiple pickers use it as both ends or as
+    /// the only selected value.
+    Date(NaiveDate),
+    /// An inclusive start/end date range. Single pickers use the start date.
+    Range(NaiveDate, NaiveDate),
+}
+
+impl DatePickerShortcut {
+    /// Creates a shortcut with an explicit value.
+    pub fn new(text: impl Into<SharedString>, value: DatePickerShortcutValue) -> Self {
+        Self {
+            text: text.into(),
+            value,
+        }
+    }
+
+    /// Creates a shortcut that selects one date.
+    pub fn date(text: impl Into<SharedString>, date: NaiveDate) -> Self {
+        Self::new(text, DatePickerShortcutValue::Date(date))
+    }
+
+    /// Creates a shortcut that selects an inclusive date range.
+    pub fn range(text: impl Into<SharedString>, start: NaiveDate, end: NaiveDate) -> Self {
+        Self::new(text, DatePickerShortcutValue::Range(start, end))
+    }
+
+    fn bounds(&self) -> (NaiveDate, NaiveDate) {
+        match self.value {
+            DatePickerShortcutValue::Date(date) => (date, date),
+            DatePickerShortcutValue::Range(start, end) => {
+                if start <= end {
+                    (start, end)
+                } else {
+                    (end, start)
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DateUnit {
     Day,
@@ -156,6 +207,7 @@ struct DatePickerProps {
     format: Option<String>,
     value_format: Option<String>,
     time_format: Option<TimeFormat>,
+    shortcuts: Vec<DatePickerShortcut>,
     default_value: Option<SharedString>,
     start_placeholder: Option<SharedString>,
     end_placeholder: Option<SharedString>,
@@ -182,6 +234,7 @@ impl Default for DatePickerProps {
             format: None,
             value_format: None,
             time_format: None,
+            shortcuts: Vec::new(),
             default_value: None,
             start_placeholder: None,
             end_placeholder: None,
@@ -783,6 +836,44 @@ impl DatePickerState {
         }
     }
 
+    fn apply_shortcut(&mut self, shortcut: DatePickerShortcut, window: &mut Window, cx: &mut App) {
+        if self.props.disabled || self.props.readonly {
+            return;
+        }
+        let (start, end) = shortcut.bounds();
+        if self
+            .props
+            .disabled_date
+            .as_ref()
+            .is_some_and(|disabled| disabled(start) || disabled(end))
+        {
+            return;
+        }
+        self.left_date = start;
+        if self.props.picker_type.is_range() {
+            self.range_start = Some(start);
+            self.range_end = Some(end);
+            self.selecting_end = false;
+            self.emit_range(
+                Some(self.format_bound(start)),
+                Some(self.format_bound(end)),
+                window,
+                cx,
+            );
+        } else if self.props.picker_type.is_multiple() {
+            let start = self.format_bound(start);
+            let values = if start == self.format_bound(end) {
+                vec![start]
+            } else {
+                vec![start, self.format_bound(end)]
+            };
+            self.emit_multiple(values, window, cx);
+        } else {
+            self.emit_single(Some(self.format_bound(start)), window, cx);
+        }
+        self.set_open(false, window, cx);
+    }
+
     fn clear(&mut self, window: &mut Window, cx: &mut App) {
         if self.props.picker_type.is_range() {
             self.emit_range(None, None, window, cx);
@@ -896,6 +987,7 @@ pub struct DatePicker {
     format: Option<String>,
     value_format: Option<String>,
     time_format: Option<TimeFormat>,
+    shortcuts: Vec<DatePickerShortcut>,
     default_value: Option<SharedString>,
     unlink_panels: bool,
     single_panel: bool,
@@ -941,6 +1033,7 @@ impl Default for DatePicker {
             format: None,
             value_format: None,
             time_format: None,
+            shortcuts: Vec::new(),
             default_value: None,
             unlink_panels: false,
             single_panel: false,
@@ -1090,6 +1183,18 @@ impl DatePicker {
         self
     }
 
+    /// Adds a quick date choice to the panel sidebar.
+    pub fn shortcut(mut self, shortcut: DatePickerShortcut) -> Self {
+        self.shortcuts.push(shortcut);
+        self
+    }
+
+    /// Adds several quick date choices to the panel sidebar.
+    pub fn shortcuts(mut self, shortcuts: impl IntoIterator<Item = DatePickerShortcut>) -> Self {
+        self.shortcuts.extend(shortcuts);
+        self
+    }
+
     pub fn default_value(mut self, value: impl Into<SharedString>) -> Self {
         self.default_value = Some(value.into());
         self
@@ -1235,6 +1340,7 @@ impl RenderOnce for DatePicker {
             format,
             value_format,
             time_format,
+            shortcuts,
             default_value,
             unlink_panels,
             single_panel,
@@ -1262,6 +1368,7 @@ impl RenderOnce for DatePicker {
             format,
             value_format,
             time_format,
+            shortcuts,
             default_value,
             start_placeholder,
             end_placeholder,
@@ -1424,7 +1531,67 @@ impl RenderOnce for DatePicker {
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .occlude();
-            let mut dates = div().flex().child(render_panel(
+            let mut dates = div().flex();
+            if !props.shortcuts.is_empty() {
+                let mut sidebar = div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(id.clone()),
+                        "shortcuts".into(),
+                    ))
+                    .w(px(110.))
+                    .flex_none()
+                    .flex_col()
+                    .pt(px(6.))
+                    .border_r_1()
+                    .border_color(rgb(theme.border_lighter()));
+                for (index, shortcut) in props.shortcuts.iter().cloned().enumerate() {
+                    let text = shortcut.text.clone();
+                    let aria = shortcut.text.clone();
+                    let state = state.clone();
+                    let accent = props.active_color.unwrap_or(theme.colors().brand);
+                    sidebar = sidebar.child(
+                        div()
+                            .id(ElementId::NamedChild(
+                                Arc::new(id.clone()),
+                                format!("shortcut-{index}").into(),
+                            ))
+                            .debug_selector(move || format!("date-picker-shortcut-{index}"))
+                            .w_full()
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .px(px(12.))
+                            .text_size(px(14.))
+                            .text_color(rgb(theme.regular_text()))
+                            .cursor_pointer()
+                            .focusable()
+                            .tab_stop(true)
+                            .role(gpui::Role::Button)
+                            .aria_label(aria)
+                            .hover(move |style| style.text_color(accent))
+                            .focus_visible(move |style| {
+                                style.shadow(vec![gpui::BoxShadow {
+                                    color: accent,
+                                    offset: point(px(0.), px(0.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(1.),
+                                    inset: true,
+                                }])
+                            })
+                            .on_click(move |_, window, cx| {
+                                let shortcut = shortcut.clone();
+                                state.update(cx, |state, cx| {
+                                    state.apply_shortcut(shortcut, window, cx)
+                                });
+                                window.refresh();
+                                cx.stop_propagation();
+                            })
+                            .child(text),
+                    );
+                }
+                dates = dates.child(sidebar);
+            }
+            dates = dates.child(render_panel(
                 state.clone(),
                 PanelSide::Left,
                 id.clone(),
@@ -2691,6 +2858,130 @@ mod tests {
             });
             state.update(cx, |state, cx| state.confirm(window, cx));
             assert!(!state.read(cx).open);
+        });
+        assert_eq!(
+            *changes.borrow(),
+            [Some(SharedString::from("2026-11-28 09:30:15"))]
+        );
+    }
+
+    #[gpui::test]
+    fn shortcuts_emit_single_date_and_close(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            state.update(cx, |state, cx| {
+                state.apply_shortcut(
+                    DatePickerShortcut::date(
+                        "Month start",
+                        NaiveDate::from_ymd_opt(2026, 11, 1).unwrap_or_default(),
+                    ),
+                    window,
+                    cx,
+                );
+            });
+            assert!(!state.read(cx).open);
+        });
+        assert_eq!(*changes.borrow(), [Some(SharedString::from("2026-11-01"))]);
+    }
+
+    #[gpui::test]
+    fn shortcuts_sort_ranges_and_preserve_datetime_time(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let ranges = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (range_harness, range_view) = cx.add_window_view({
+            let ranges = ranges.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::DateRange;
+                    state.handlers.onrangechange = Some(Rc::new({
+                        let ranges = ranges.clone();
+                        move |start, end, _, _| ranges.borrow_mut().push((start, end))
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        range_view.update(|window, cx| {
+            let state = range_harness.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                state.apply_shortcut(
+                    DatePickerShortcut::range(
+                        "Last week",
+                        NaiveDate::from_ymd_opt(2026, 11, 28).unwrap_or_default(),
+                        NaiveDate::from_ymd_opt(2026, 11, 21).unwrap_or_default(),
+                    ),
+                    window,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            *ranges.borrow(),
+            [(
+                Some(SharedString::from("2026-11-21")),
+                Some(SharedString::from("2026-11-28"))
+            )]
+        );
+
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (datetime_harness, datetime_view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::DateTime;
+                    state.time = chrono::NaiveTime::from_hms_opt(9, 30, 15).unwrap();
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        datetime_view.update(|window, cx| {
+            let state = datetime_harness.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                state.apply_shortcut(
+                    DatePickerShortcut::date(
+                        "Today",
+                        NaiveDate::from_ymd_opt(2026, 11, 28).unwrap_or_default(),
+                    ),
+                    window,
+                    cx,
+                );
+            });
         });
         assert_eq!(
             *changes.borrow(),

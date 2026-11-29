@@ -1,5 +1,6 @@
+use chrono::NaiveDate;
 use gpui::{Context, Div, SharedString, div, prelude::*, px};
-use gpui_el::{DatePickerType, TimeFormat, el_button, el_date_picker, el_icon};
+use gpui_el::{DatePickerShortcut, DatePickerType, TimeFormat, el_button, el_date_picker, el_icon};
 
 use crate::{Gallery, copy::Copy, demo::row};
 
@@ -38,6 +39,11 @@ pub(crate) fn range_value(state: &State) -> (&Option<SharedString>, &Option<Shar
     (&state.range.0, &state.range.1)
 }
 
+#[cfg(test)]
+pub(crate) fn basic_value(state: &State) -> &Option<SharedString> {
+    &state.basic
+}
+
 impl Gallery {
     pub(crate) fn date_pickers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
         let view = cx.entity();
@@ -63,11 +69,23 @@ impl Gallery {
             div()
                 .w(px(240.))
                 .debug_selector(|| "date-picker-basic".into())
-                .child(field(
-                    0,
-                    "date-picker-basic".into(),
-                    self.date_picker.basic.clone(),
-                )),
+                .child(
+                    field(
+                        0,
+                        "date-picker-basic".into(),
+                        self.date_picker.basic.clone(),
+                    )
+                    .shortcuts([
+                        DatePickerShortcut::date(
+                            "Today",
+                            NaiveDate::from_ymd_opt(2026, 11, 28).unwrap_or_default(),
+                        ),
+                        DatePickerShortcut::date(
+                            "Month start",
+                            NaiveDate::from_ymd_opt(2026, 11, 1).unwrap_or_default(),
+                        ),
+                    ]),
+                ),
         );
         let datetime = row().child(
             div().w(px(280.)).child(
@@ -237,7 +255,7 @@ impl Gallery {
                 cx,
                 "date-picker-basic",
                 &s.date_picker_basic,
-                || "el_date_picker().value(Some(\"2026-11-28\".into()));".into(),
+                || "el_date_picker()\n    .value(Some(\"2026-11-28\".into()))\n    .shortcut(DatePickerShortcut::date(\"Today\", NaiveDate::from_ymd_opt(2026, 11, 28).unwrap()));".into(),
                 basic.into_any_element(),
             ))
             .child(self.section(

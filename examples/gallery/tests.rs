@@ -633,6 +633,18 @@ fn gallery_date_picker_switches_views_and_range_selects(cx: &mut gpui::TestAppCo
     assert!(view.debug_bounds("date-picker-month-label-left").is_some());
     view.simulate_keystrokes("escape");
 
+    view.simulate_click(basic.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let shortcut = view
+        .debug_bounds("date-picker-shortcut-1")
+        .expect("date picker shortcut");
+    view.simulate_click(shortcut.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        view.debug_bounds("date-picker-panel").is_none(),
+        "shortcut should close the date panel"
+    );
+
     let range = view
         .debug_bounds("date-picker-range")
         .expect("gallery date range bounds");
@@ -658,6 +670,12 @@ fn gallery_date_picker_switches_views_and_range_selects(cx: &mut gpui::TestAppCo
             Some("2026-11-04")
         );
         assert_eq!(end.as_ref().map(|value| value.as_ref()), Some("2026-11-29"));
+        assert_eq!(
+            pages::date_picker::basic_value(&gallery.date_picker)
+                .as_ref()
+                .map(|value| value.as_ref()),
+            Some("2026-11-01")
+        );
     });
 }
 

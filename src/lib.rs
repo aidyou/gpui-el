@@ -278,7 +278,9 @@ pub use checkbox::{
     el_checkbox_group,
 };
 pub use color_picker::{ColorFormat, ColorPicker, el_color_picker};
-pub use date_picker::{DatePicker, DatePickerType, el_date_picker};
+pub use date_picker::{
+    DatePicker, DatePickerShortcut, DatePickerShortcutValue, DatePickerType, el_date_picker,
+};
 pub use dialog::{Dialog, el_dialog};
 pub use drawer::{Drawer, DrawerDirection, DrawerSize, el_drawer};
 pub use dropdown::{Dropdown, DropdownItem, DropdownTrigger, el_dropdown};
