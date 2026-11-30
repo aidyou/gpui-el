@@ -4,6 +4,21 @@
 //! `dialog.scss`: a controlled modal surface with title/body/footer regions,
 //! backdrop and Escape closing, focus entry/restoration, and basic dragging.
 //!
+//! Desktop default: a modal dialog presents as a sheet attached to the top of
+//! the client area instead of a centered floating card. The sheet keeps the
+//! Element Plus content contract but separates chrome from content: a compact
+//! title row, an unpadded content region, and a dedicated action bar. The
+//! default web scrim is reduced to a light window veil, and the sheet only
+//! casts a downward shadow because its top edge meets the window chrome.
+//! Explicit placement requests (`draggable`, `align_center`, `top`) keep the
+//! movable floating-card presentation; [`DialogPresentation::Floating`] forces
+//! it as well.
+//!
+//! Keyboard: Escape requests close, Tab/Shift+Tab stay inside the panel, the
+//! close button is a normal tab stop, and `Cmd+Enter`/`Ctrl+Enter` requests
+//! confirmation through [`Dialog::onconfirm`]. Plain Enter/Space activates the
+//! focused control through GPUI's native button semantics.
+//!
 //! Accessibility: the panel is exposed as [`gpui::Role::Dialog`] with a name,
 //! and modal input/focus containment is enforced natively. This GPUI version
 //! has no accesskit "modal" flag, so assistive technology sees a dialog role
@@ -24,18 +39,42 @@ type AsyncBeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> DialogCloseFuture>;
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type BeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
+/// How a dialog occupies the window.
+///
+/// `Auto` is the desktop default: modal tasks use a top-attached sheet,
+/// non-modal dialogs stay movable floating panels. Explicit placement options
+/// keep the floating-card form so hosts can still reproduce the Element Plus
+/// web geometry when they need it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DialogPresentation {
+    /// Sheets for modal tasks, floating cards when the dialog is non-modal or
+    /// asks for explicit window placement.
+    #[default]
+    Auto,
+    /// A top-attached sheet. The panel meets the top edge, keeps square upper
+    /// corners, and uses a reduced window veil. Ignored while `fullscreen`.
+    Sheet,
+    /// The Element Plus centered/top-offset floating card. Use this for
+    /// movable utility panels or when the web geometry is required.
+    Floating,
+}
+
 /// An Element Plus dialog.
 #[derive(IntoElement)]
 #[must_use]
 pub struct Dialog {
     id: ElementId,
     open: bool,
+    presentation: DialogPresentation,
     title: Option<SharedString>,
     header: Option<AnyElement>,
     content: AnyElement,
     footer: Option<AnyElement>,
     width: Option<f32>,
     top: Option<f32>,
+    inset: Option<f32>,
+    chrome_inset: Option<f32>,
+    backdrop_radius: Option<f32>,
     fullscreen: bool,
     align_center: bool,
     center: bool,
@@ -49,6 +88,7 @@ pub struct Dialog {
     before_close: Option<BeforeClose>,
     async_before_close: Option<AsyncBeforeClose>,
     onopen: Option<Handler>,
+    onconfirm: Option<Handler>,
     onclose: Option<Handler>,
     onopened: Option<Handler>,
     onclosing: Option<Handler>,
@@ -68,12 +108,16 @@ impl Default for Dialog {
         Self {
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             open: false,
+            presentation: DialogPresentation::Auto,
             title: None,
             header: None,
             content: div().into_any_element(),
             footer: None,
             width: None,
             top: None,
+            inset: None,
+            chrome_inset: None,
+            backdrop_radius: None,
             fullscreen: false,
             align_center: false,
             center: false,
@@ -87,6 +131,7 @@ impl Default for Dialog {
             before_close: None,
             async_before_close: None,
             onopen: None,
+            onconfirm: None,
             onclose: None,
             onopened: None,
             onclosing: None,
@@ -105,6 +150,26 @@ impl Dialog {
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self
+    }
+
+    /// Chooses how the dialog occupies the window.
+    ///
+    /// The default [`DialogPresentation::Auto`] keeps modal tasks as
+    /// top-attached sheets and moves movable/dock-style cases back to the
+    /// floating card.
+    pub fn presentation(mut self, presentation: DialogPresentation) -> Self {
+        self.presentation = presentation;
+        self
+    }
+
+    /// Presents this dialog as a top-attached sheet, even when it is non-modal.
+    pub fn sheet(self) -> Self {
+        self.presentation(DialogPresentation::Sheet)
+    }
+
+    /// Presents this dialog as the Element Plus floating card.
+    pub fn floating(self) -> Self {
+        self.presentation(DialogPresentation::Floating)
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -139,6 +204,30 @@ impl Dialog {
 
     pub fn top(mut self, top: f32) -> Self {
         self.top = Some(top.max(0.));
+        self
+    }
+
+    /// Sets the window shadow/client gutter used by the host.
+    ///
+    /// When set, the overlay fills its parent content area and this gutter is
+    /// subtracted from the window viewport. Pass [`crate::WINDOW_SHADOW_SIZE`]
+    /// when the dialog is mounted inside a [`crate::WindowFrame`]; pass `0`
+    /// when the host already fills the window.
+    pub fn inset(mut self, inset: f32) -> Self {
+        self.inset = Some(inset.max(0.));
+        self
+    }
+
+    /// Reserves host-drawn chrome above a sheet, such as a custom titlebar.
+    /// Floating cards and fullscreen dialogs ignore it.
+    pub fn chrome_inset(mut self, inset: f32) -> Self {
+        self.chrome_inset = Some(inset.max(0.));
+        self
+    }
+
+    /// Rounds the backdrop to match a rounded host window surface.
+    pub fn backdrop_radius(mut self, radius: f32) -> Self {
+        self.backdrop_radius = Some(radius.max(0.));
         self
     }
 
@@ -205,6 +294,16 @@ impl Dialog {
 
     pub fn onopen(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.onopen = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs on `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux), giving the
+    /// primary action a keyboard path while focus is anywhere in the dialog.
+    ///
+    /// The handler owns the result, including closing the dialog; a multiline
+    /// editor keeps plain Enter for text input.
+    pub fn onconfirm(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.onconfirm = Some(Rc::new(handler));
         self
     }
 
@@ -583,13 +682,22 @@ impl RenderOnce for Dialog {
             before_async: self.async_before_close,
             handler: self.onclose,
         };
+        let confirm = self.onconfirm.clone();
         let locale = Locale::current(cx);
         let viewport = window.viewport_size();
-        let inset = window
-            .client_inset()
-            .unwrap_or_default()
+        let inset = self
+            .inset
+            .map(px)
+            .unwrap_or_else(|| window.client_inset().unwrap_or_default())
             .max(px(0.))
             .min(viewport.width.min(viewport.height) * 0.5);
+        // When the host already wraps content in a frame, this overlay lives
+        // inside the frame's inset content area. Fill that parent and subtract
+        // the shadow gutter from the viewport instead of applying the inset
+        // a second time.
+        let fill_parent = self.inset.is_some();
+        let content_left = if fill_parent { px(0.) } else { inset };
+        let content_top = if fill_parent { px(0.) } else { inset };
         let available_width = (viewport.width - inset * 2.).max(px(0.));
         let available_height = (viewport.height - inset * 2.).max(px(0.));
         let gutter = px(16.)
@@ -598,16 +706,35 @@ impl RenderOnce for Dialog {
         let padding = px(16.)
             .min(available_width * 0.12)
             .min(available_height * 0.12);
+        // A modal task is a window-attached sheet by default. Movable or
+        // explicitly placed dialogs keep the Element Plus floating card.
+        let sheet = !self.fullscreen
+            && match self.presentation {
+                DialogPresentation::Sheet => true,
+                DialogPresentation::Floating => false,
+                DialogPresentation::Auto => {
+                    self.modal && !self.draggable && !self.align_center && self.top.is_none()
+                }
+            };
+        let sheet_chrome = if sheet {
+            px(self.chrome_inset.unwrap_or(0.).max(0.))
+        } else {
+            px(0.)
+        };
         let width = if self.fullscreen {
             available_width
         } else {
             self.width
                 .map(px)
-                .unwrap_or(available_width * 0.5)
+                .unwrap_or(if sheet {
+                    px(tokens::sheet::DEFAULT_WIDTH)
+                } else {
+                    available_width * 0.5
+                })
                 .max(px(160.).min(available_width))
                 .min(available_width - gutter * 2.)
         };
-        let top = if self.fullscreen || self.align_center {
+        let top = if self.fullscreen || sheet || self.align_center {
             px(0.)
         } else {
             self.top
@@ -617,6 +744,8 @@ impl RenderOnce for Dialog {
         };
         let max_height = if self.fullscreen {
             available_height
+        } else if sheet {
+            (available_height - gutter - sheet_chrome).max(px(0.))
         } else {
             (available_height - top - gutter * if self.align_center { 2. } else { 1. }).max(px(0.))
         };
@@ -630,9 +759,12 @@ impl RenderOnce for Dialog {
             .accessibility_label
             .or_else(|| self.title.clone().filter(|title| !title.is_empty()));
         let scroll = state.read(cx).scroll.clone();
-        let draggable = self.draggable && !self.fullscreen;
+        let draggable = self.draggable && !self.fullscreen && !sheet;
         let has_title_bar =
             self.header.is_some() || self.title.is_some() || self.show_close || draggable;
+        // Sheets slide down from the attached edge; floating cards keep the
+        // Element Plus 20 px rise.
+        let enter_offset = if sheet { px(12.) } else { px(20.) };
         // Only the newest modal traps Tab and swallows keys; an older modal
         // behind it must let the focused one handle traversal first.
         let owns_keys = state
@@ -650,21 +782,39 @@ impl RenderOnce for Dialog {
             .w(width)
             .max_h(max_height)
             .when(self.fullscreen, |el| el.h(available_height))
-            .px(padding)
-            .pb(padding)
-            .when(!has_title_bar, |el| el.pt(padding))
+            .when(sheet, |el| el.px(px(0.)).pt(px(0.)).pb(px(0.)))
+            .when(!sheet, |el| {
+                el.px(padding)
+                    .pb(padding)
+                    .when(!has_title_bar, |el| el.pt(padding))
+            })
             .rounded(if self.fullscreen {
+                px(self.backdrop_radius.unwrap_or(0.))
+            } else if sheet {
                 px(0.)
             } else {
-                px(crate::tokens::radius::BASE)
+                px(tokens::radius::BASE)
             })
-            .bg(rgb(theme.background()))
-            .shadow(theme.overlay_shadow())
+            .when(self.fullscreen, |el| el.overflow_hidden())
+            .when(sheet, |el| {
+                el.rounded_bl(px(tokens::radius::SHEET))
+                    .rounded_br(px(tokens::radius::SHEET))
+            })
+            .bg(rgb(if sheet {
+                theme.overlay_background()
+            } else {
+                theme.background()
+            }))
+            .shadow(if sheet {
+                theme.sheet_shadow()
+            } else {
+                theme.overlay_shadow()
+            })
             .text_color(rgb(theme.primary_text()))
             .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .opacity(progress)
             .left(offset.x)
-            .top(offset.y - px(20.) * (1. - progress))
+            .top(offset.y - enter_offset * (1. - progress))
             .track_focus(&focus)
             .tab_index(isize::MAX)
             .tab_group()
@@ -700,9 +850,21 @@ impl RenderOnce for Dialog {
             })
             .on_key_down({
                 let close = close.clone();
+                let confirm = confirm.clone();
                 let panel = focus.clone();
                 move |event, window, cx| {
-                    if event.keystroke.key == "escape" && !window.default_prevented() {
+                    let confirm_shortcut = event.keystroke.key == "enter"
+                        && (event.keystroke.modifiers.platform
+                            || event.keystroke.modifiers.control)
+                        && !event.keystroke.modifiers.alt
+                        && !event.keystroke.modifiers.shift;
+                    if owns_keys && self.open && confirm_shortcut && !window.default_prevented() {
+                        if let Some(handler) = &confirm {
+                            handler(window, cx);
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    } else if event.keystroke.key == "escape" && !window.default_prevented() {
                         if self.close_on_press_escape {
                             close.run(window, cx);
                         }
@@ -735,13 +897,24 @@ impl RenderOnce for Dialog {
             );
         if has_title_bar {
             // Keep the close icon on the title centerline and the margin
-            // below the bar outside its drag hitbox.
-            // Compact desktop title bar: a 24 px title line or 28 px close
-            // target, centered in a 40 px row. Custom headers can grow it.
-            let row_height = px(40.).min(max_height);
+            // below the bar outside its drag hitbox. The sheet title row is
+            // window chrome: a compact leading title with a trailing close
+            // control, separated from content by a hairline rather than by
+            // card padding.
+            let row_height = px(if sheet {
+                tokens::sheet::TITLE_HEIGHT
+            } else {
+                40.
+            })
+            .min(max_height);
+            let horizontal_inset = if sheet {
+                px(tokens::sheet::PADDING_X)
+            } else {
+                padding
+            };
             let close_size = px(tokens::control_height::DEFAULT)
                 .min(row_height)
-                .min((width - padding * 2.).max(px(0.)));
+                .min((width - horizontal_inset * 2.).max(px(0.)));
             let title_bar = div()
                 .id(child_id("title"))
                 .debug_selector(|| "dialog-title".into())
@@ -749,9 +922,14 @@ impl RenderOnce for Dialog {
                 .flex_none()
                 .items_center()
                 .min_h(row_height)
-                .mx(-padding)
-                .px(padding)
-                .mb(px(8.).min(padding))
+                .when(sheet, |el| {
+                    el.px(horizontal_inset)
+                        .border_b_1()
+                        .border_color(rgb(theme.border_lighter()))
+                })
+                .when(!sheet, |el| {
+                    el.mx(-padding).px(padding).mb(px(8.).min(padding))
+                })
                 .when(draggable && self.open, |el| {
                     let state = state.clone();
                     el.cursor_move()
@@ -779,14 +957,23 @@ impl RenderOnce for Dialog {
                 title
                     .debug_selector(|| "dialog-title-text".into())
                     .when(self.center, |el| el.text_center())
-                    .text_size(px(18.))
-                    .line_height(px(24.))
+                    .when(sheet, |el| {
+                        el.text_size(px(tokens::font_size::MEDIUM))
+                            .line_height(px(20.))
+                            .font_weight(tokens::FONT_WEIGHT_PRIMARY)
+                    })
+                    .when(!sheet, |el| el.text_size(px(18.)).line_height(px(24.)))
                     .truncate()
                     .when_some(self.title, |el, title| el.child(title))
             };
             panel = panel.child(title_bar.child(title).when(self.show_close, |el| {
-                let primary = theme.colors().brand;
+                let accent = if sheet {
+                    theme.colors().focus
+                } else {
+                    theme.colors().brand
+                };
                 let pressed = rgb(theme.fill(crate::theme::Fill::Light));
+                let primary_text = rgb(theme.primary_text());
                 el.child(
                     div()
                         .id(child_id("close"))
@@ -796,7 +983,7 @@ impl RenderOnce for Dialog {
                         .focusable()
                         .tab_stop(true)
                         .occlude()
-                        .cursor_pointer()
+                        .when(!sheet, |el| el.cursor_pointer())
                         .flex()
                         .flex_none()
                         .items_center()
@@ -804,18 +991,25 @@ impl RenderOnce for Dialog {
                         .size(close_size)
                         .rounded(px(tokens::radius::SMALL))
                         .text_color(rgb(theme.secondary_text()))
-                        .hover(move |style| style.text_color(primary))
+                        .when(sheet, |el| {
+                            el.hover(move |style| style.text_color(primary_text).bg(pressed))
+                        })
+                        .when(!sheet, |el| el.hover(move |style| style.text_color(accent)))
                         .active(move |style| style.bg(pressed))
                         .focus_visible(move |style| {
-                            style.text_color(primary).shadow(vec![gpui::BoxShadow {
-                                color: primary,
+                            style.text_color(accent).shadow(vec![gpui::BoxShadow {
+                                color: accent,
                                 offset: Point::default(),
                                 blur_radius: px(0.),
                                 spread_radius: px(1.),
                                 inset: true,
                             }])
                         })
-                        .child(el_icon("close").size(f32::from(close_size.min(px(16.)))))
+                        .child(el_icon("close").size(f32::from(close_size.min(px(if sheet {
+                            14.
+                        } else {
+                            16.
+                        })))))
                         .on_click({
                             let close = close.clone();
                             move |event, window, cx| {
@@ -838,7 +1032,12 @@ impl RenderOnce for Dialog {
                 .overflow_scroll()
                 .track_scroll(&state.read(cx).scroll)
                 .on_scroll(|_, _, cx| cx.stop_propagation())
-                .text_size(px(14.))
+                .when(sheet, |el| {
+                    el.px(px(tokens::sheet::PADDING_X))
+                        .py(px(tokens::sheet::BODY_PADDING_Y))
+                })
+                .text_size(px(if sheet { tokens::font_size::BASE } else { 14. }))
+                .line_height(px(if sheet { 20. } else { 22. }))
                 .text_color(rgb(theme.regular_text()))
                 .whitespace_normal()
                 .child(self.content),
@@ -850,7 +1049,13 @@ impl RenderOnce for Dialog {
                     .debug_selector(|| "dialog-footer".into())
                     .flex_none()
                     .min_w_0()
-                    .pt(padding)
+                    .when(sheet, |el| {
+                        el.px(px(tokens::sheet::PADDING_X))
+                            .py(px(tokens::sheet::FOOTER_PADDING_Y))
+                            .border_t_1()
+                            .border_color(rgb(theme.border_lighter()))
+                    })
+                    .when(!sheet, |el| el.pt(padding))
                     .max_h((max_height * 0.45).max(px(32.)).min(max_height))
                     .overflow_scroll()
                     .on_scroll(|_, _, cx| cx.stop_propagation())
@@ -890,8 +1095,11 @@ impl RenderOnce for Dialog {
             .map(|ticket| layer_registry.read(cx).modal_priority(ticket))
             .unwrap_or_else(layers::default_modal_priority);
         let client = Bounds::new(
-            point(inset, inset),
-            gpui::size(available_width, available_height),
+            point(content_left, content_top + sheet_chrome),
+            gpui::size(
+                available_width,
+                (available_height - sheet_chrome).max(px(0.)),
+            ),
         );
         let overlay = div()
             .id(child_id("overlay"))
@@ -899,18 +1107,26 @@ impl RenderOnce for Dialog {
             .absolute()
             .left_0()
             .top_0()
-            .w(viewport.width)
-            .h(viewport.height)
+            .when(fill_parent, |el| el.size_full())
+            .when(!fill_parent, |el| el.w(viewport.width).h(viewport.height))
             .when(self.modal, |overlay| {
                 overlay.child(
                     div()
                         .id(child_id("backdrop"))
                         .absolute()
                         .inset_0()
+                        .when_some(self.backdrop_radius, |el, radius| {
+                            el.rounded(px(radius))
+                        })
                         .occlude()
                         .on_scroll(|_, _, cx| cx.stop_propagation())
                         .when(self.show_backdrop, |el| {
-                            el.bg(Theme::modal_mask()).opacity(progress)
+                            el.bg(if sheet {
+                                theme.sheet_mask()
+                            } else {
+                                Theme::modal_mask()
+                            })
+                            .opacity(progress)
                         })
                         .on_mouse_down(MouseButton::Left, {
                             let state = state.clone();
@@ -944,10 +1160,10 @@ impl RenderOnce for Dialog {
             .child(
                 div()
                     .absolute()
-                    .left(inset)
-                    .top(inset)
+                    .left(content_left)
+                    .top(content_top + sheet_chrome)
                     .w(available_width)
-                    .h(available_height)
+                    .h((available_height - sheet_chrome).max(px(0.)))
                     .flex()
                     .justify_center()
                     .when(!self.fullscreen && self.align_center, |el| {
@@ -1299,5 +1515,111 @@ mod tests {
             harness.open = false;
             cx.notify();
         });
+    }
+
+    #[gpui::test]
+    fn modal_dialog_is_a_top_sheet_with_keyboard_confirm_and_close(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Harness {
+            floating: bool,
+            confirms: Rc<Cell<usize>>,
+            closes: Rc<Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let confirms = self.confirms.clone();
+                let closes = self.closes.clone();
+                div().size_full().child(
+                    el_dialog()
+                        .id("desktop-sheet")
+                        .open(true)
+                        .presentation(if self.floating {
+                            DialogPresentation::Floating
+                        } else {
+                            DialogPresentation::Auto
+                        })
+                        .title("Desktop sheet")
+                        .child("Body")
+                        .footer(el_button().id("sheet-ok").label("OK"))
+                        .onconfirm(move |_, _| confirms.set(confirms.get() + 1))
+                        .onclose(move |_, _| closes.set(closes.get() + 1)),
+                )
+            }
+        }
+        let confirms = Rc::new(Cell::new(0));
+        let closes = Rc::new(Cell::new(0));
+        let (host, view) = cx.add_window_view(|_, _| Harness {
+            floating: false,
+            confirms: confirms.clone(),
+            closes: closes.clone(),
+        });
+        view.simulate_resize(gpui::size(px(900.), px(700.)));
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.update(|window, cx| window.draw(cx).clear(cx))
+        };
+        let press = |view: &mut gpui::VisualTestContext, key: &str| {
+            let keystroke = view.update(|_, cx| {
+                gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap()
+            });
+            view.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            view.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+        draw(view);
+        let overlay = view.debug_bounds("dialog-overlay").unwrap();
+        let panel = view.debug_bounds("dialog-panel").unwrap();
+        let title = view.debug_bounds("dialog-title").unwrap();
+        let close = view.debug_bounds("dialog-close").unwrap();
+        assert_eq!(panel.top(), overlay.top(), "sheet attaches to the top");
+        assert_eq!(panel.size.width, px(560.), "sheet uses the desktop width");
+        assert!(
+            panel.left() > overlay.left(),
+            "sheet is centered, not full-width"
+        );
+        assert_eq!(title.size.height, px(44.), "compact sheet title row");
+        assert_eq!(
+            close.size,
+            gpui::size(px(28.), px(28.)),
+            "close keeps a desktop hit target"
+        );
+
+        // Cmd+Enter / Ctrl+Enter confirms from anywhere in the dialog.
+        press(view, "ctrl-enter");
+        assert_eq!(confirms.get(), 1);
+        assert_eq!(closes.get(), 0);
+
+        // Tab traversal reaches the close control; Enter activates it. The
+        // footer action is also in the ring, so allow a bounded number of
+        // forward moves instead of assuming a single tab.
+        for _ in 0..3 {
+            if closes.get() > 0 {
+                break;
+            }
+            view.simulate_keystrokes("tab");
+            press(view, "enter");
+        }
+        assert_eq!(closes.get(), 1);
+
+        // Explicit floating keeps the Element Plus card geometry.
+        host.update(view, |host, cx| {
+            host.floating = true;
+            cx.notify();
+        });
+        draw(view);
+        let overlay = view.debug_bounds("dialog-overlay").unwrap();
+        let panel = view.debug_bounds("dialog-panel").unwrap();
+        let title = view.debug_bounds("dialog-title").unwrap();
+        assert!(
+            panel.top() > overlay.top(),
+            "floating card keeps its top offset"
+        );
+        assert_eq!(title.size.height, px(40.), "floating card keeps 40 px row");
     }
 }

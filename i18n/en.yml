@@ -144,3 +144,9 @@ form:
   required: "{label} is required"
   min: "{label} must be at least {min} characters"
   max: "{label} must be at most {max} characters"
+
+titlebar:
+  minimize: Minimize window
+  maximize: Maximize window
+  restore: Restore window
+  close: Close window

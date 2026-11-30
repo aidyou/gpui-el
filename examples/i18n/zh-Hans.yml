@@ -28,13 +28,14 @@ infinite_scroll_intro: 在接近滚动边界时加载更多数据，支持禁用
 table_intro: 用条纹、边框、固定表头和状态色展示类型化的行列数据。
 tag_intro: 用标签标记内容，或用可选择标签切换选中状态。
 menu_intro: 试用嵌套菜单、可折叠侧栏和横向菜单。
+titlebar_intro: 用左/中/右插槽构建自绘窗口标题栏，支持平台原生控件、拖动、双击缩放、圆角与明暗玻璃材质。
 breadcrumb_intro: 用分隔符、图标分隔符与链接项显示当前页面位置。
 dropdown_intro: 用悬停/点击/右键切换命令菜单，支持尺寸、分裂按钮与键盘导航。
 steps_intro: 用水平/垂直步骤、状态、描述、图标与连接线进度引导流程。
 tabs_intro: 用线条/卡片/边框卡片/胶囊样式、四向定位、键盘导航与可编辑标签页切换相关内容。
 loading_intro: 在指定区域显示加载提示，不影响窗口内其他区域的操作。
 alert_intro: 用语义类型、可选图标、描述与关闭操作显示重要的行内反馈。
-dialog_intro: 用标题、内容、页脚、遮罩、Esc 关闭与可选拖动呈现聚焦的模态内容。
+dialog_intro: 模态任务默认呈现为顶部贴附 sheet，使用紧凑标题行、内容区、动作栏与轻遮罩，并支持 Esc 关闭；需要时可切换为可拖动的浮动卡片。
 drawer_intro: 从任意方向打开贴边模态面板，可配置尺寸、标题与页脚。
 message_intro: 显示短暂语义反馈，支持位置、分组、朴素样式以及自动或手动关闭。
 notification_intro: 在角落显示通知，支持标题/正文、点击关闭回调、悬停暂停与倒计时进度。
@@ -108,9 +109,6 @@ tabs_second: 第二项
 tabs_second_content: 第二个标签页内容
 tabs_disabled: 禁用
 tabs_disabled_content: 禁用标签页内容
-window_minimize: 最小化窗口
-window_zoom: 最大化或还原窗口
-window_close: 关闭窗口
 language: English
 dark: 切换深色主题
 light: 切换浅色主题
@@ -144,6 +142,13 @@ infinite_scroll_page: InfiniteScroll 无限滚动
 table_page: Table 表格
 tag_page: Tag 标签
 menu_page: Menu 菜单
+titlebar_page: TitleBar 标题栏
+titlebar_demo: 交互式标题栏
+titlebar_open: 打开标题栏窗口
+titlebar_demo_note: 在窗口内拖动标题栏、双击缩放、使用平台控件，并切换透明/不透明、圆角/直角、插槽、控件与拖动。
+titlebar_left: 工作区
+titlebar_center: 居中
+titlebar_right: 工具
 breadcrumb_page: Breadcrumb 面包屑
 dropdown_page: Dropdown 下拉菜单
 steps_page: Steps 步骤条
@@ -622,6 +627,10 @@ dialog_long: 长确认内容
 dialog_long_body: 请在确认前阅读本段内容。正文可以独立滚动，标题、关闭按钮和底部操作始终可用。
 dialog_cancel: 取消
 dialog_confirm: 确定
+dialog_native_window: 原生对话框窗口
+dialog_open_native: 打开原生窗口
+dialog_native_result: "上次结果："
+dialog_native_body: "这是由平台拥有的真正 WindowKind::Dialog 窗口，不是窗口内浮层。"
 drawer_basic: 四个方向
 drawer_no_header: 无标题栏
 drawer_open: 打开抽屉

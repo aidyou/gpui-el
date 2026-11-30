@@ -52,6 +52,7 @@ struct Messages {
     calendar: CalendarMessages,
     tour: TourMessages,
     infinite_scroll: InfiniteScrollMessages,
+    titlebar: TitlebarMessages,
 }
 
 #[derive(Deserialize)]
@@ -332,6 +333,15 @@ struct PopconfirmMessages {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TitlebarMessages {
+    minimize: String,
+    maximize: String,
+    restore: String,
+    close: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FormMessages {
     submit: String,
     reset: String,
@@ -545,6 +555,12 @@ impl Messages {
                 label: "Infinite scroll".into(),
                 loading: "Loading more…".into(),
                 finished: "No more data".into(),
+            },
+            titlebar: TitlebarMessages {
+                minimize: "Minimize window".into(),
+                maximize: "Maximize window".into(),
+                restore: "Restore window".into(),
+                close: "Close window".into(),
             },
         }
     }
@@ -858,6 +874,18 @@ impl Locale {
     pub(crate) fn popconfirm_cancel(self) -> &'static str {
         &self.messages().popconfirm.cancel
     }
+    pub(crate) fn titlebar_minimize(self) -> &'static str {
+        &self.messages().titlebar.minimize
+    }
+    pub(crate) fn titlebar_maximize(self) -> &'static str {
+        &self.messages().titlebar.maximize
+    }
+    pub(crate) fn titlebar_restore(self) -> &'static str {
+        &self.messages().titlebar.restore
+    }
+    pub(crate) fn titlebar_close(self) -> &'static str {
+        &self.messages().titlebar.close
+    }
     pub(crate) fn form_submit(self) -> &'static str {
         &self.messages().form.submit
     }
@@ -1004,6 +1032,8 @@ mod tests {
         assert_eq!(Locale::SimplifiedChinese.popconfirm_confirm(), "确定");
         assert_eq!(Locale::default().popconfirm_cancel(), "Cancel");
         assert_eq!(Locale::SimplifiedChinese.popconfirm_cancel(), "取消");
+        assert_eq!(Locale::default().titlebar_close(), "Close window");
+        assert_eq!(Locale::SimplifiedChinese.titlebar_close(), "关闭窗口");
         assert_eq!(Locale::default().form_submit(), "Submit");
         assert_eq!(Locale::SimplifiedChinese.form_reset(), "重置");
         assert_eq!(Locale::default().form_required(), "{label} is required");

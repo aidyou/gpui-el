@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
 use gpui_el::{
-    Column, FormHandle, FormRule, FormValidateTrigger, Table, TableRowSelection, el_button,
-    el_dialog, el_form, el_form_item, el_input,
+    Column, FormHandle, FormRule, FormValidateTrigger, Table, TableRowSelection, WINDOW_SHADOW_SIZE,
+    el_button, el_dialog, el_form, el_form_item, el_input, tokens,
 };
 
 use crate::{Gallery, copy::Copy};
@@ -288,6 +288,13 @@ impl Gallery {
         el_dialog()
             .id("scenario-dialog")
             .open(self.scenario.nested_open)
+            .inset(if cfg!(target_os = "linux") {
+                WINDOW_SHADOW_SIZE
+            } else {
+                0.
+            })
+            .chrome_inset(tokens::titlebar::HEIGHT)
+            .backdrop_radius(tokens::radius::WINDOW as f32)
             .title(s.scenario_nested.as_str())
             .child(form_box)
             .footer(

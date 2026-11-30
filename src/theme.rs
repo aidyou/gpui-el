@@ -397,6 +397,31 @@ impl Theme {
         ]
     }
 
+    /// Downward elevation for a top-attached sheet. Unlike the floating-card
+    /// stack there is no upward halo: the attached edge is square and only the
+    /// free bottom and sides cast a shadow.
+    pub(crate) fn sheet_shadow(&self) -> Vec<BoxShadow> {
+        let edge = Hsla::from(rgb(if self.dark { WHITE } else { 0 })).opacity(if self.dark {
+            0.12
+        } else {
+            0.08
+        });
+        let contact = Hsla::from(rgb(0)).opacity(if self.dark { 0.42 } else { 0.10 });
+        let ambient = Hsla::from(rgb(0)).opacity(if self.dark { 0.50 } else { 0.14 });
+        let layer = |color: Hsla, offset_y: f32, blur: f32, spread: f32| BoxShadow {
+            color,
+            offset: point(px(0.), px(offset_y)),
+            blur_radius: px(blur),
+            spread_radius: px(spread),
+            inset: false,
+        };
+        vec![
+            layer(edge, 0., 0., 0.5),
+            layer(contact, 2., 8., 0.),
+            layer(ambient, 10., 28., -4.),
+        ]
+    }
+
     /// Theme Chalk `--el-box-shadow-light`, used by Card and other compact
     /// elevated surfaces rather than the stronger floating-menu stack.
     pub(crate) fn shadow_light(&self) -> Vec<BoxShadow> {
@@ -422,6 +447,13 @@ impl Theme {
     /// Theme Chalk `--el-overlay-color-lighter`: the default modal scrim.
     pub(crate) fn modal_mask() -> Hsla {
         Hsla::from(rgb(0)).opacity(0.5)
+    }
+
+    /// A sheet dims the parent window just enough to separate the transient
+    /// task from editable content. The web modal scrim at 50% reads as a page
+    /// takeover, not as a window-attached sheet.
+    pub(crate) fn sheet_mask(&self) -> Hsla {
+        Hsla::from(rgb(0)).opacity(if self.dark { 0.42 } else { 0.16 })
     }
 
     pub(crate) fn motion_reduced(cx: &App) -> bool {
@@ -586,6 +618,12 @@ pub mod tokens {
     pub mod radius {
         pub const SMALL: f32 = 3.;
         pub const BASE: f32 = 5.;
+        /// Bottom corners of a top-attached sheet. The top edge stays square
+        /// because it meets the window chrome.
+        pub const SHEET: f32 = 12.;
+        /// Client-decorated window corner radius, shared by the window surface
+        /// and its titlebar.
+        pub const WINDOW: f32 = 10.;
         /// Upstream `round`; used by Button. There is no global `large` key.
         pub const ROUND: f32 = 20.;
 
@@ -611,6 +649,27 @@ pub mod tokens {
         pub const MEDIUM: f32 = 15.;
         pub const LARGE: f32 = 17.;
         pub const EXTRA_LARGE: f32 = 20.;
+    }
+
+    /// Sheet chrome. Native sheets use a compact title row and a dedicated
+    /// action bar instead of the web dialog's title/body/footer stack inside
+    /// one padded card.
+    pub mod sheet {
+        pub const TITLE_HEIGHT: f32 = 44.;
+        pub const PADDING_X: f32 = 20.;
+        pub const BODY_PADDING_Y: f32 = 16.;
+        pub const FOOTER_PADDING_Y: f32 = 12.;
+        pub const DEFAULT_WIDTH: f32 = 560.;
+    }
+
+    /// Custom titlebar metrics. Windows and KDE window buttons are 35–46 px
+    /// wide; this keeps a compact 40 px bar with 35 px controls.
+    pub mod titlebar {
+        pub const HEIGHT: f32 = 40.;
+        pub const CONTROL_WIDTH: f32 = 35.;
+        pub const PADDING_X: f32 = 12.;
+        /// Space reserved for the native macOS traffic lights.
+        pub const MACOS_CONTROLS_INSET: f32 = 80.;
     }
 }
 

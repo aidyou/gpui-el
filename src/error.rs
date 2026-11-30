@@ -13,11 +13,17 @@ use std::fmt;
 pub enum Error {
     /// The platform text system rejected font bytes.
     Font(Box<dyn std::error::Error + Send + Sync>),
+    /// The platform rejected a window creation request.
+    Window(Box<dyn std::error::Error + Send + Sync>),
 }
 
 impl Error {
     pub(crate) fn font(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         Self::Font(error.into())
+    }
+
+    pub(crate) fn window(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self::Window(error.into())
     }
 }
 
@@ -25,6 +31,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Font(error) => write!(f, "the text system rejected the font: {error}"),
+            Self::Window(error) => write!(f, "the platform rejected the window: {error}"),
         }
     }
 }
@@ -32,7 +39,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Font(error) => Some(error.as_ref()),
+            Self::Font(error) | Self::Window(error) => Some(error.as_ref()),
         }
     }
 }

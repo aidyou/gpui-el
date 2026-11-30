@@ -1,5 +1,8 @@
-use gpui::{AnyElement, Context, Div, div, prelude::*, px};
-use gpui_el::{el_button, el_dialog};
+use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, rgb};
+use gpui_el::{
+    DialogPresentation, DialogWindowResult, DialogWindowState, WINDOW_SHADOW_SIZE, el_button,
+    el_dialog, el_dialog_window, tokens,
+};
 
 use crate::{Gallery, copy::Copy};
 
@@ -10,6 +13,9 @@ pub(crate) struct State {
     pub(crate) fullscreen: bool,
     pub(crate) align_center: bool,
     pub(crate) modal: bool,
+    pub(crate) floating: bool,
+    pub(crate) native_result: Option<DialogWindowResult>,
+    pub(crate) native_error: Option<SharedString>,
     long: bool,
 }
 
@@ -25,6 +31,8 @@ enum Demo {
 
 impl Gallery {
     pub(crate) fn dialogs(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+        let muted = rgb(if self.dark { 0x8d9095 } else { 0x909399 });
+        let danger = rgb(if self.dark { 0xf89898 } else { 0xf56c6c });
         let open = |id: &'static str, label: &str, primary: bool, demo: Demo| {
             let mut button = el_button().id(id).label(label);
             if primary {
@@ -36,6 +44,7 @@ impl Gallery {
                 this.dialog.fullscreen = matches!(demo, Demo::Fullscreen);
                 this.dialog.align_center = matches!(demo, Demo::Centered);
                 this.dialog.modal = !matches!(demo, Demo::Modeless);
+                this.dialog.floating = matches!(demo, Demo::Centered);
                 this.dialog.long = matches!(demo, Demo::Long | Demo::Fullscreen);
                 cx.notify();
             }))
@@ -50,7 +59,7 @@ impl Gallery {
                     "dialog-basic",
                     &s.dialog_basic,
                     || {
-                        "el_dialog().open(open).title(\"Confirm\").child(\"Body\").footer(actions);"
+                        "el_dialog().open(open).title(\"Confirm\").child(\"Body\").footer(actions);\n// modal tasks default to a top-attached sheet"
                             .into()
                     },
                     div()
@@ -82,7 +91,7 @@ impl Gallery {
                     cx,
                     "dialog-options",
                     &s.dialog_options,
-                    || "el_dialog().fullscreen(true).align_center(true).modal(false);".into(),
+                    || "el_dialog().sheet(); el_dialog().floating(); el_dialog().fullscreen(true).align_center(true).modal(false);".into(),
                     div()
                         .flex()
                         .flex_wrap()
@@ -107,6 +116,109 @@ impl Gallery {
                         )),
                 ),
             )
+            .child(
+                self.section(
+                    cx,
+                    "dialog-native-window",
+                    &s.dialog_native_window,
+                    || {
+                        "let state = cx.new(|_| DialogWindowState::default());\nel_dialog_window(state).modal(modal).title(\"Confirm\").message(body).open(cx, window)?;"
+                            .into()
+                    },
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(8.))
+                                .child(
+                                    el_button()
+                                        .id("dialog-open-native")
+                                        .primary()
+                                        .label(s.dialog_open_native.as_str())
+                                        .onclick(cx.listener(move |this, _, window, cx| {
+                                            this.open_native_dialog(true, s, window, cx)
+                                        })),
+                                )
+                                .child(
+                                    el_button()
+                                        .id("dialog-open-native-modeless")
+                                        .label(format!(
+                                            "{} · {}",
+                                            s.dialog_open_native, s.dialog_modeless
+                                        ))
+                                        .onclick(cx.listener(move |this, _, window, cx| {
+                                            this.open_native_dialog(false, s, window, cx)
+                                        })),
+                                ),
+                        )
+                        .when_some(self.dialog.native_result, |el, result| {
+                            let outcome = match result {
+                                DialogWindowResult::Confirmed => s.dialog_confirm.as_str(),
+                                DialogWindowResult::Cancelled => s.dialog_cancel.as_str(),
+                                DialogWindowResult::Pending => "-",
+                            };
+                            el.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(muted)
+                                    .child(format!("{} {}", s.dialog_native_result, outcome)),
+                            )
+                        })
+                        .when_some(self.dialog.native_error.clone(), |el, error| {
+                            el.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(danger)
+                                    .child(error),
+                            )
+                        }),
+                ),
+            )
+    }
+
+    fn open_native_dialog(
+        &mut self,
+        modal: bool,
+        s: &'static Copy,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog.native_error = None;
+        let state = cx.new(|_| DialogWindowState::default());
+        let confirm_state = state.clone();
+        let cancel_state = state.clone();
+        let gallery = cx.entity();
+        let confirm_gallery = gallery.clone();
+        let cancel_gallery = gallery;
+        let result = el_dialog_window(state)
+            .modal(modal)
+            .title(s.dialog_title.as_str())
+            .message(s.dialog_native_body.as_str())
+            .confirm_text(s.dialog_confirm.as_str())
+            .cancel_text(s.dialog_cancel.as_str())
+            .onconfirm(move |_, cx| {
+                let result = confirm_state.read(cx).result;
+                confirm_gallery.update(cx, |this, cx| {
+                    this.dialog.native_result = Some(result);
+                    cx.notify();
+                });
+            })
+            .oncancel(move |_, cx| {
+                let result = cancel_state.read(cx).result;
+                cancel_gallery.update(cx, |this, cx| {
+                    this.dialog.native_result = Some(result);
+                    cx.notify();
+                });
+            })
+            .open(cx, window);
+        if let Err(error) = result {
+            self.dialog.native_error = Some(format!("{error}").into());
+            cx.notify();
+        }
     }
 
     pub(crate) fn dialog_overlay(&self, s: &'static Copy, cx: &Context<Self>) -> AnyElement {
@@ -114,6 +226,18 @@ impl Gallery {
         el_dialog()
             .id("dialog-demo")
             .open(self.dialog.open)
+            .inset(if cfg!(target_os = "linux") {
+                WINDOW_SHADOW_SIZE
+            } else {
+                0.
+            })
+            .chrome_inset(tokens::titlebar::HEIGHT)
+            .backdrop_radius(tokens::radius::WINDOW as f32)
+            .presentation(if self.dialog.floating {
+                DialogPresentation::Floating
+            } else {
+                DialogPresentation::Auto
+            })
             .title(s.dialog_title.as_str())
             .draggable(self.dialog.draggable)
             .fullscreen(self.dialog.fullscreen)

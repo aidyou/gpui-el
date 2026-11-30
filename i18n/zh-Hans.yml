@@ -144,3 +144,9 @@ form:
   required: "请填写{label}"
   min: "{label}至少需要 {min} 个字符"
   max: "{label}最多需要 {max} 个字符"
+
+titlebar:
+  minimize: 最小化窗口
+  maximize: 最大化窗口
+  restore: 还原窗口
+  close: 关闭窗口

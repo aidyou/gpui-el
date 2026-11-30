@@ -28,13 +28,14 @@ infinite_scroll_intro: Load more data near the scroll boundary with disabled, lo
 table_intro: Present typed rows and columns with stripes, borders, a fixed header, and status colors.
 tag_intro: Mark content with tags, or toggle a selection with check tags.
 menu_intro: Navigate with nested entries, collapsible sidebars, and horizontal menus.
+titlebar_intro: Build custom window chrome with left, center, and right slots, native platform controls, dragging, double-click zoom, rounded corners, and a light/dark glass material.
 breadcrumb_intro: Show the current page location with separators, icon separators, and link items.
 dropdown_intro: Toggle a menu of commands with hover/click/contextmenu, sizes, split buttons, and keyboard navigation.
 steps_intro: Guide a process with horizontal/vertical steps, statuses, descriptions, icons, and connector progress.
 tabs_intro: Switch related content with line/card/border-card/pill styles, four positions, keyboard navigation, and editable panes.
 loading_intro: Show progress over a specific region without blocking the rest of the window.
 alert_intro: Display important inline feedback with semantic types, optional icons, descriptions, and dismiss actions.
-dialog_intro: Present focused modal content with a title, body, footer, backdrop, Escape closing, and optional dragging.
+dialog_intro: Present modal tasks as a top-attached sheet with a compact title row, content, action bar, light window veil, and Escape closing. Switch to the draggable floating card when needed.
 drawer_intro: Open an edge-anchored modal panel from any direction with configurable size and header/footer content.
 message_intro: Show transient semantic feedback with placement, grouping, plain style, and automatic or manual closing.
 notification_intro: Show corner notifications with title/message, click and close callbacks, hover pause, and countdown progress.
@@ -108,9 +109,6 @@ tabs_second: Second
 tabs_second_content: Second tab content
 tabs_disabled: Disabled
 tabs_disabled_content: Disabled tab content
-window_minimize: Minimize window
-window_zoom: Maximize or restore window
-window_close: Close window
 language: 简体中文
 dark: Switch to dark theme
 light: Switch to light theme
@@ -144,6 +142,13 @@ infinite_scroll_page: InfiniteScroll
 table_page: Table
 tag_page: Tag
 menu_page: Menu
+titlebar_page: TitleBar
+titlebar_demo: Interactive titlebar
+titlebar_open: Open titlebar window
+titlebar_demo_note: Drag the bar, double-click to zoom, use platform controls, and switch transparent/opaque, rounded/square, slots, controls, and dragging.
+titlebar_left: Workspace
+titlebar_center: Center
+titlebar_right: Tools
 breadcrumb_page: Breadcrumb
 dropdown_page: Dropdown
 steps_page: Steps
@@ -622,6 +627,10 @@ dialog_long: Long confirmation text
 dialog_long_body: Review the details before continuing. Only the body scrolls, so the actions stay available while you read.
 dialog_cancel: Cancel
 dialog_confirm: Confirm
+dialog_native_window: Native dialog window
+dialog_open_native: Open native window
+dialog_native_result: "Last result:"
+dialog_native_body: "This is a real WindowKind::Dialog owned by the platform, not an in-window overlay."
 drawer_basic: Four directions
 drawer_no_header: Without header
 drawer_open: Open drawer

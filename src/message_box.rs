@@ -4,16 +4,36 @@
 //! `onclose`. Background clicks and Escape report cancellation through
 //! `onclose`; confirmation and cancellation buttons stop at the message box.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, Context, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
+    Window, WindowHandle, div, prelude::*, px, rgb,
 };
 
-use crate::{Locale, Theme, el_button, el_dialog, el_icon};
+use crate::{
+    DialogWindowState, DialogWindowView, Locale, Result, Theme, el_button, el_dialog,
+    el_dialog_window, el_icon,
+};
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Focus handles for the built-in action row. They are created as keyed state
+/// so the confirm button can receive initial focus and the dialog can restore
+/// focus predictably after closing.
+struct MessageBoxFocus {
+    confirm: FocusHandle,
+    cancel: FocusHandle,
+}
+
+impl MessageBoxFocus {
+    fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            confirm: cx.focus_handle().tab_stop(true),
+            cancel: cx.focus_handle().tab_stop(true),
+        }
+    }
+}
 
 /// Message box severity, controlling the leading icon and accent color.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -54,6 +74,9 @@ pub struct MessageBox {
     confirm_text: Option<SharedString>,
     cancel_text: Option<SharedString>,
     show_cancel: bool,
+    inset: Option<f32>,
+    chrome_inset: Option<f32>,
+    backdrop_radius: Option<f32>,
     dedicated_footer: Option<AnyElement>,
     onconfirm: Option<Handler>,
     oncancel: Option<Handler>,
@@ -71,6 +94,9 @@ impl Default for MessageBox {
             confirm_text: None,
             cancel_text: None,
             show_cancel: true,
+            inset: None,
+            chrome_inset: None,
+            backdrop_radius: None,
             dedicated_footer: None,
             onconfirm: None,
             oncancel: None,
@@ -124,6 +150,24 @@ impl MessageBox {
         self
     }
 
+    /// Sets the host window shadow/client gutter forwarded to Dialog.
+    pub fn inset(mut self, inset: f32) -> Self {
+        self.inset = Some(inset.max(0.));
+        self
+    }
+
+    /// Reserves host-drawn chrome above the sheet.
+    pub fn chrome_inset(mut self, inset: f32) -> Self {
+        self.chrome_inset = Some(inset.max(0.));
+        self
+    }
+
+    /// Rounds the backdrop to match a rounded host window surface.
+    pub fn backdrop_radius(mut self, radius: f32) -> Self {
+        self.backdrop_radius = Some(radius.max(0.));
+        self
+    }
+
     /// Replaces the built-in confirm/cancel row.
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.dedicated_footer = Some(footer.into_any_element());
@@ -145,13 +189,72 @@ impl MessageBox {
         self.onclose = Some(Rc::new(handler));
         self
     }
+
+    /// Opens this message box as a native [`DialogWindow`](crate::DialogWindow).
+    ///
+    /// The native presentation uses the platform dialog window (a sheet on
+    /// macOS), the built-in Cancel/Confirm row, and the shared
+    /// [`DialogWindowState`](crate::DialogWindowState) entity for its result.
+    /// Escape reports through `onclose`; a custom `footer` is ignored because
+    /// the native prototype owns its action row.
+    pub fn open_window(
+        self,
+        cx: &mut App,
+        parent: &Window,
+    ) -> Result<WindowHandle<DialogWindowView>> {
+        let locale = Locale::current(cx);
+        let title = self
+            .title
+            .unwrap_or_else(|| locale.popconfirm_confirm().into());
+        let confirm_text = self
+            .confirm_text
+            .unwrap_or_else(|| locale.popconfirm_confirm().into());
+        let cancel_text = self
+            .cancel_text
+            .unwrap_or_else(|| locale.popconfirm_cancel().into());
+        let state = cx.new(|_| DialogWindowState::default());
+        let onconfirm = self.onconfirm;
+        let oncancel = self.oncancel;
+        let onclose = self.onclose;
+        el_dialog_window(state)
+            .title(title)
+            .message(self.message)
+            .confirm_text(confirm_text)
+            .cancel_text(cancel_text)
+            .show_cancel(self.show_cancel)
+            .onconfirm(move |window, cx| {
+                if let Some(handler) = &onconfirm {
+                    handler(window, cx);
+                }
+            })
+            .oncancel(move |window, cx| {
+                if let Some(handler) = &oncancel {
+                    handler(window, cx);
+                }
+            })
+            .ondismiss(move |window, cx| {
+                if let Some(handler) = &onclose {
+                    handler(window, cx);
+                }
+            })
+            .open(cx, parent)
+    }
 }
 
 impl RenderOnce for MessageBox {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let colors = theme.colors();
         let locale = Locale::current(cx);
+        let focus = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(self.id.clone()), "focus".into()),
+            cx,
+            MessageBoxFocus::new,
+        );
+        let (confirm_focus, cancel_focus) = {
+            let focus = focus.read(cx);
+            (focus.confirm.clone(), focus.cancel.clone())
+        };
         let accent = match self.kind {
             MessageBoxKind::Info => colors.info,
             MessageBoxKind::Success => colors.success,
@@ -172,71 +275,97 @@ impl RenderOnce for MessageBox {
                     .text_color(rgb(theme.regular_text()))
                     .child(self.message),
             );
-        let footer = self.dedicated_footer.unwrap_or_else(|| {
-            let confirm = self
-                .confirm_text
-                .unwrap_or_else(|| locale.popconfirm_confirm().into());
-            let cancel = self
-                .cancel_text
-                .unwrap_or_else(|| locale.popconfirm_cancel().into());
-            let onconfirm = self.onconfirm;
-            let oncancel = self.oncancel;
-            let mut row = div().flex().justify_end().gap(px(8.)).child(
-                el_button()
-                    .id(ElementId::NamedChild(
-                        std::sync::Arc::new(self.id.clone()),
-                        "confirm".into(),
-                    ))
-                    .primary()
-                    .label(confirm)
-                    .onclick(move |_, window, cx| {
-                        if let Some(handler) = &onconfirm {
-                            handler(window, cx);
-                        }
-                        cx.stop_propagation();
-                    }),
-            );
-            if self.show_cancel {
+        let confirm_action = self.onconfirm;
+        let cancel_action = self.oncancel;
+        let footer_confirm = confirm_action.clone();
+        let footer_cancel = cancel_action;
+        let footer_confirm_focus = confirm_focus.clone();
+        let confirm_id = ElementId::NamedChild(Arc::new(self.id.clone()), "confirm".into());
+        let cancel_id = ElementId::NamedChild(Arc::new(self.id.clone()), "cancel".into());
+        let show_cancel = self.show_cancel;
+        let confirm_text = self
+            .confirm_text
+            .unwrap_or_else(|| locale.popconfirm_confirm().into());
+        let cancel_text = self
+            .cancel_text
+            .unwrap_or_else(|| locale.popconfirm_cancel().into());
+        let footer = self.dedicated_footer.unwrap_or_else(move || {
+            let mut row = div().flex().justify_end().gap(px(8.));
+            // Desktop action order: secondary/cancel on the left, the
+            // default action on the right. The default action receives
+            // initial focus, so Enter confirms unless the user tabs away.
+            if show_cancel {
                 row = row.child(
                     el_button()
-                        .id(ElementId::NamedChild(
-                            std::sync::Arc::new(self.id.clone()),
-                            "cancel".into(),
-                        ))
-                        .label(cancel)
+                        .id(cancel_id)
+                        .focus_handle(cancel_focus)
+                        .label(cancel_text)
                         .onclick(move |_, window, cx| {
-                            if let Some(handler) = &oncancel {
+                            if let Some(handler) = &footer_cancel {
                                 handler(window, cx);
                             }
                             cx.stop_propagation();
                         }),
                 );
             }
-            row.into_any_element()
+            row.child(
+                el_button()
+                    .id(confirm_id)
+                    .focus_handle(footer_confirm_focus.clone())
+                    .primary()
+                    .label(confirm_text)
+                    .onclick(move |_, window, cx| {
+                        if let Some(handler) = &footer_confirm {
+                            handler(window, cx);
+                        }
+                        cx.stop_propagation();
+                    }),
+            )
+            .into_any_element()
         });
         let close = self.onclose;
-        el_dialog()
+        let dialog = el_dialog()
             .id(self.id.clone())
             .open(self.open)
+            .sheet()
             .width(420.)
             .show_close(false)
+            .initial_focus(confirm_focus)
             .title(
                 self.title
                     .unwrap_or_else(|| locale.popconfirm_confirm().into()),
             )
             .child(content)
             .footer(footer)
-            .onclose(move |window, cx| {
-                if let Some(handler) = &close {
+            .onconfirm(move |window, cx| {
+                if let Some(handler) = &confirm_action {
                     handler(window, cx);
                 }
-            })
+            });
+        let dialog = match self.inset {
+            Some(inset) => dialog.inset(inset),
+            None => dialog,
+        };
+        let dialog = match self.chrome_inset {
+            Some(inset) => dialog.chrome_inset(inset),
+            None => dialog,
+        };
+        let dialog = match self.backdrop_radius {
+            Some(radius) => dialog.backdrop_radius(radius),
+            None => dialog,
+        };
+        dialog.onclose(move |window, cx| {
+            if let Some(handler) = &close {
+                handler(window, cx);
+            }
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     #[test]
     fn message_box_defaults_and_overrides_are_independent() {
@@ -250,5 +379,70 @@ mod tests {
         assert_eq!(message.kind, MessageBoxKind::Warning);
         assert_eq!(message.confirm_text.as_deref(), Some("Go"));
         assert!(!message.show_cancel);
+    }
+
+    #[gpui::test]
+    fn confirm_is_the_initial_focus_and_cancel_and_close_stay_keyboard_reachable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Harness {
+            open: bool,
+            confirms: Rc<Cell<usize>>,
+            cancels: Rc<Cell<usize>>,
+            closes: Rc<Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let confirms = self.confirms.clone();
+                let cancels = self.cancels.clone();
+                let closes = self.closes.clone();
+                div().size_full().child(
+                    el_message_box()
+                        .id("keyboard-message-box")
+                        .open(self.open)
+                        .title("Delete file")
+                        .message("This cannot be undone.")
+                        .onconfirm(move |_, _| confirms.set(confirms.get() + 1))
+                        .oncancel(move |_, _| cancels.set(cancels.get() + 1))
+                        .onclose(move |_, _| closes.set(closes.get() + 1)),
+                )
+            }
+        }
+        let confirms = Rc::new(Cell::new(0));
+        let cancels = Rc::new(Cell::new(0));
+        let closes = Rc::new(Cell::new(0));
+        let (_host, view) = cx.add_window_view(|_, _| Harness {
+            open: true,
+            confirms: confirms.clone(),
+            cancels: cancels.clone(),
+            closes: closes.clone(),
+        });
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.update(|window, cx| window.draw(cx).clear(cx))
+        };
+        let press = |view: &mut gpui::VisualTestContext, key: &str| {
+            let keystroke = view.update(|_, cx| {
+                gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap()
+            });
+            view.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            view.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+        draw(view);
+        press(view, "enter");
+        assert_eq!(confirms.get(), 1, "Enter activates the default action");
+        view.simulate_keystrokes("shift-tab");
+        press(view, "enter");
+        assert_eq!(cancels.get(), 1, "Shift+Tab reaches Cancel");
+        press(view, "escape");
+        assert_eq!(closes.get(), 1, "Escape dismisses through onclose");
+        assert_eq!(confirms.get(), 1, "no duplicate confirm on close");
     }
 }

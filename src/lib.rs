@@ -230,6 +230,7 @@ mod color_picker;
 mod date_picker;
 mod descriptions;
 mod dialog;
+mod dialog_window;
 mod drawer;
 mod dropdown;
 mod empty;
@@ -275,12 +276,14 @@ mod text;
 mod theme;
 mod time_picker;
 mod timeline;
+mod titlebar;
 mod tooltip;
 mod tour;
 mod transfer;
 mod transition;
 mod tree;
 mod tree_select;
+mod window_frame;
 
 pub use alert::{Alert, el_alert};
 pub use auto_complete::{AutoComplete, AutoCompleteOption, el_auto_complete};
@@ -314,7 +317,10 @@ pub use descriptions::{
     Descriptions, DescriptionsAlign, DescriptionsDirection, DescriptionsItem, DescriptionsSize,
     el_descriptions, el_descriptions_item,
 };
-pub use dialog::{Dialog, el_dialog};
+pub use dialog::{Dialog, DialogPresentation, el_dialog};
+pub use dialog_window::{
+    DialogWindow, DialogWindowResult, DialogWindowState, DialogWindowView, el_dialog_window,
+};
 pub use drawer::{Drawer, DrawerDirection, DrawerSize, el_drawer};
 pub use dropdown::{Dropdown, DropdownItem, DropdownTrigger, el_dropdown};
 pub use empty::{Empty, el_empty};
@@ -385,12 +391,14 @@ pub use timeline::{
     Timeline, TimelineItem, TimelineMode, TimelineNodeSize, TimelineNodeType,
     TimelineTimestampPlacement, el_timeline, el_timeline_item,
 };
+pub use titlebar::{TitleBar, el_titlebar};
 pub use tooltip::{Tooltip, TooltipEffect, TooltipTrigger, el_tooltip};
 pub use tour::{Tour, TourStep, TourType, el_tour, el_tour_step};
 pub use transfer::{Transfer, TransferDirection, TransferItem, TransferTargetOrder, el_transfer};
 pub use transition::{Transition, TransitionEffect, el_transition};
 pub use tree::{Tree, TreeNode, el_tree};
 pub use tree_select::{TreeSelect, TreeSelectValue, el_tree_select};
+pub use window_frame::{WINDOW_SHADOW_SIZE, WindowFrame, el_window_frame};
 
 /// Sets the defaults for one GPUI application. Individual controls may still
 /// override their icon source. Register custom fonts before opening windows.

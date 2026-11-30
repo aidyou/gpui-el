@@ -75,6 +75,12 @@ const BUTTON: &[Row] = &[
         "文字或自定义内容；自定义内容优先。",
     ),
     (
+        "focus_handle",
+        "FocusHandle · local",
+        "Track a host-owned focus handle so a parent surface can focus this button on open, as message boxes do for their default action.",
+        "跟踪宿主提供的焦点句柄，便于父级在打开时聚焦该按钮；消息框的默认操作即使用此能力。",
+    ),
+    (
         "icon, loading_icon",
         "IntoElement · — / Loading",
         "Leading icon, and an optional replacement for the loading spinner.",
@@ -2896,6 +2902,18 @@ const MESSAGE_BOX: &[Row] = &[
         "Customize the action labels or replace the footer entirely.",
         "自定义操作文字或完全替换页脚。",
     ),
+    (
+        "inset, chrome_inset, backdrop_radius",
+        "f32 · window shadow gutter / host chrome / 0",
+        "Forward host-framed shadow gutter, titlebar height, and rounded backdrop settings to the composed Dialog.",
+        "把宿主窗口框的阴影 gutter、标题栏高度与遮罩圆角设置传给内部 Dialog。",
+    ),
+    (
+        "open_window",
+        "&mut App, &Window",
+        "Open the message box as a native DialogWindow (a sheet on macOS). Uses the built-in action row and reports Escape through onclose.",
+        "将消息框作为原生 DialogWindow 打开（macOS 为 sheet）。使用内置操作栏，Escape 通过 onclose 报告。",
+    ),
 ];
 const MESSAGE_BOX_EVENTS: &[Row] = &[
     (
@@ -3644,12 +3662,68 @@ const ALERT_EVENTS: &[Row] = &[(
     "The close control hides the alert and reports the action.",
     "关闭控件隐藏提示并报告操作。",
 )];
+const TITLEBAR: &[Row] = &[
+    (
+        "el_titlebar(), TitleBar::new, id, left, center, right",
+        "ElementId / IntoElement",
+        "Build custom window chrome with draggable left/center slots and a protected right tool slot. The component follows light and dark themes.",
+        "构建自绘窗口标题栏，提供可拖动的左/中插槽与受保护的右侧工具插槽；组件跟随明暗主题。",
+    ),
+    (
+        "TitleBar::height, show_controls, draggable, window_radius, glass",
+        "f32 / bool / u32 · 40 / true / true / 10 / false",
+        "Set the bar height, platform controls, drag behavior, integer top-corner radius (`0` keeps native square corners), and translucent material. Glass needs a blurred window background and transparent host surface behind the bar; macOS ignores the radius.",
+        "设置高度、平台控件、拖动行为、整数顶部圆角（`0` 保留原生方角）与半透明材质。玻璃效果需要模糊窗口背景和标题栏后方的透明宿主表面；macOS 忽略圆角值。",
+    ),
+    (
+        "TitleBar::window_options, onclose",
+        "WindowOptions / Fn(&ClickEvent, &mut Window, &mut App)",
+        "Get compatible transparent-titlebar options and replace the close action where the component draws its own close button.",
+        "获取兼容的透明标题栏选项，并在组件自绘关闭按钮时替换关闭动作。",
+    ),
+    (
+        "el_window_frame(), WindowFrame, child, radius, shadow_size",
+        "IntoElement / u32 / f32 · 10 / 20 px",
+        "Wrap a Linux client-decorated window root with a rounded border and CSD shadow gutter; passes through on macOS/Windows where the system owns the shadow.",
+        "为 Linux 客户端装饰窗口根节点增加圆角边框与 CSD 阴影 gutter；macOS/Windows 由系统阴影接管，直接透传。",
+    ),
+];
+const TITLEBAR_EVENTS: &[Row] = &[(
+    "onclose",
+    "&ClickEvent, &mut Window, &mut App",
+    "Replaces the close action for the component-drawn close control; Windows and macOS keep their native window controls.",
+    "替换组件自绘关闭控件的关闭动作；Windows 与 macOS 保留原生窗口控件。",
+)];
 const DIALOG: &[Row] = &[
     (
         "el_dialog(), Dialog::new, id, open",
         "ElementId / bool · call site / false",
         "Create a controlled dialog and mount it at the window root.",
         "创建受控对话框，并挂载到窗口根级。",
+    ),
+    (
+        "presentation, sheet, floating",
+        "DialogPresentation · Auto",
+        "Auto presents modal tasks as a top-attached sheet; `sheet`/`floating` force either form. Explicit draggable, align_center, or top keeps the floating card.",
+        "Auto 让模态任务使用顶部贴附 sheet；`sheet`/`floating` 强制指定形态。显式 draggable、align_center 或 top 仍使用浮动卡片。",
+    ),
+    (
+        "el_dialog_window(state), DialogWindowState, DialogWindowResult",
+        "Entity<DialogWindowState> / Pending, Confirmed, Cancelled",
+        "Open a real WindowKind::Dialog owned by the platform and share its outcome through an entity. macOS uses a sheet; Windows and Linux use an owned modal window.",
+        "打开由平台拥有的真正 WindowKind::Dialog，并通过 entity 共享结果。macOS 使用 sheet；Windows 与 Linux 使用 owned 模态窗口。",
+    ),
+    (
+        "DialogWindow::title, message, confirm_text, cancel_text, show_cancel, size",
+        "SharedString / f32 · localized / true / 460×220",
+        "Set the native window content, localized action labels, and requested content size.",
+        "设置原生窗口内容、本地化操作文字与请求的内容尺寸。",
+    ),
+    (
+        "DialogWindow::titlebar, modal, onconfirm, oncancel, ondismiss, open",
+        "bool · true / Fn(&mut Window, &mut App) / &mut App, &Window",
+        "Choose the custom TitleBar (default) or the platform titlebar, choose modal (`WindowKind::Dialog`) or modeless (`WindowKind::Floating`), register result callbacks, and open from an active parent.",
+        "选择自绘 TitleBar（默认）或平台标题栏，选择模态（`WindowKind::Dialog`）或无模态（`WindowKind::Floating`），注册结果回调，并从活动父窗口打开。",
     ),
     (
         "resizable, onresize",
@@ -3665,9 +3739,15 @@ const DIALOG: &[Row] = &[
     ),
     (
         "width, top, fullscreen, align_center, center",
-        "f32 / f32 / bool · 50% / 15vh / false",
-        "Control geometry and header/footer alignment.",
-        "控制几何与页眉/页脚对齐。",
+        "f32 / f32 / bool · sheet 560 px / 15% / false",
+        "Control geometry and header/footer alignment. A sheet defaults to 560 px; a floating card keeps the Element Plus 50% width and top offset.",
+        "控制几何与页眉/页脚对齐。sheet 默认 560 px；浮动卡片保留 Element Plus 的 50% 宽度与顶部偏移。",
+    ),
+    (
+        "inset, chrome_inset, backdrop_radius",
+        "f32 · window shadow gutter / host chrome / 0",
+        "Tell Dialog about the host shadow gutter and custom titlebar height, and round the backdrop to match a rounded window surface.",
+        "告知 Dialog 宿主阴影 gutter 与自定义标题栏高度，并让遮罩圆角匹配圆角窗口表面。",
     ),
     (
         "modal, show_backdrop, close_on_click_modal, close_on_press_escape, show_close",
@@ -3700,6 +3780,24 @@ const DIALOG_EVENTS: &[Row] = &[
         "&mut Window, &mut App",
         "Opening starts / settles.",
         "开始打开／打开完成。",
+    ),
+    (
+        "onconfirm",
+        "&mut Window, &mut App",
+        "Cmd+Enter (macOS) or Ctrl+Enter (Windows/Linux) requests the primary action; the host closes the dialog.",
+        "macOS 的 Cmd+Enter 或 Windows/Linux 的 Ctrl+Enter 请求主操作；由宿主关闭对话框。",
+    ),
+    (
+        "onconfirm, oncancel (DialogWindow)",
+        "&mut Window, &mut App",
+        "Runs before the native window closes; the shared state entity already holds Confirmed or Cancelled.",
+        "在原生窗口关闭前执行；共享状态 entity 已写入 Confirmed 或 Cancelled。",
+    ),
+    (
+        "onclose (TitleBar), ondismiss (DialogWindow)",
+        "&ClickEvent, &mut Window, &mut App / &mut Window, &mut App",
+        "Replace the custom window close action, or report Escape/dismiss separately from the Cancel button.",
+        "替换自绘窗口关闭动作，或将 Escape/关闭与取消按钮分开报告。",
     ),
     (
         "onclose",
@@ -4223,6 +4321,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::Table => (TABLE, TABLE_EVENTS),
         Page::Tag => (TAG, TAG_EVENTS),
         Page::Menu => (MENU, MENU_EVENTS),
+        Page::TitleBar => (TITLEBAR, TITLEBAR_EVENTS),
         Page::Breadcrumb => (BREADCRUMB, &[]),
         Page::Dropdown => (DROPDOWN, DROPDOWN_EVENTS),
         Page::Steps => (STEPS, STEPS_EVENTS),

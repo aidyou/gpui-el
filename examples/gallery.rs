@@ -2,12 +2,13 @@ use std::{borrow::Cow, collections::HashSet};
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Div, Entity, IntoElement, MouseButton, Render,
-    ResizeEdge, Stateful, TitlebarOptions, Window, WindowAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, div, prelude::*, px, rgb, size,
+    ResizeEdge, Stateful, TitlebarOptions, Window, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use gpui_el::{
     Direction, IconPack, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState,
-    Theme, el_aside, el_container, el_init, el_main, el_menu, el_menu_item, el_sub_menu, tokens,
+    Theme, el_aside, el_container, el_init, el_main, el_menu, el_menu_item, el_sub_menu,
+    el_window_frame, tokens,
 };
 
 #[path = "gallery/api.rs"]
@@ -39,9 +40,6 @@ struct Gallery {
     dark: bool,
     high_contrast: bool,
     reduced_motion: bool,
-    /// Press origin of a title-bar drag, used to tell a drag from a double
-    /// click before the compositor takes over the pointer.
-    caption_press: Option<gpui::Point<gpui::Pixels>>,
     page: Page,
     expanded: HashSet<&'static str>,
     button: pages::button::State,
@@ -144,6 +142,7 @@ enum Page {
     Table,
     Tag,
     Menu,
+    TitleBar,
     Breadcrumb,
     Dropdown,
     Pagination,
@@ -183,7 +182,7 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 64] = [
+    const ALL: [Self; 65] = [
         Self::Init,
         Self::Button,
         Self::Calendar,
@@ -212,6 +211,7 @@ impl Page {
         Self::Table,
         Self::Tag,
         Self::Menu,
+        Self::TitleBar,
         Self::Breadcrumb,
         Self::Dropdown,
         Self::Pagination,
@@ -280,6 +280,7 @@ impl Page {
             Self::Table => &s.table_intro,
             Self::Tag => &s.tag_intro,
             Self::Menu => &s.menu_intro,
+            Self::TitleBar => &s.titlebar_intro,
             Self::Breadcrumb => &s.breadcrumb_intro,
             Self::Dropdown => &s.dropdown_intro,
             Self::Pagination => &s.pagination_intro,
@@ -349,6 +350,7 @@ impl Page {
             Self::Table => "table",
             Self::Tag => "tag",
             Self::Menu => "menu",
+            Self::TitleBar => "titlebar",
             Self::Breadcrumb => "breadcrumb",
             Self::Dropdown => "dropdown",
             Self::Pagination => "pagination",
@@ -418,6 +420,7 @@ impl Page {
             Self::Table => &s.table_page,
             Self::Tag => &s.tag_page,
             Self::Menu => &s.menu_page,
+            Self::TitleBar => &s.titlebar_page,
             Self::Breadcrumb => &s.breadcrumb_page,
             Self::Dropdown => &s.dropdown_page,
             Self::Pagination => &s.pagination_page,
@@ -498,6 +501,7 @@ impl Page {
                 "el-menu-item",
                 "el-menu-item-group",
             ],
+            Self::TitleBar => &[],
             Self::Breadcrumb => &["el-breadcrumb", "el-breadcrumb-item"],
             Self::Dropdown => &["el-dropdown"],
             Self::Pagination => &["el-pagination"],
@@ -659,6 +663,7 @@ impl Render for Gallery {
                                     el_sub_menu("navigation", s.navigation.as_str())
                                         .icon(nav_glyph(nav_icon::NAVIGATION))
                                         .entry(item(Page::Menu))
+                                        .entry(item(Page::TitleBar))
                                         .entry(item(Page::Breadcrumb))
                                         .entry(item(Page::Dropdown))
                                         .entry(item(Page::Pagination))
@@ -736,6 +741,7 @@ impl Render for Gallery {
             Page::Table => self.tables(s, cx),
             Page::Tag => self.tags(s, cx),
             Page::Menu => self.menus(s, cx),
+            Page::TitleBar => self.titlebars(s, cx),
             Page::Breadcrumb => self.breadcrumbs(s, cx),
             Page::Dropdown => self.dropdowns(s, cx),
             Page::Pagination => self.paginations(s, cx),
@@ -807,7 +813,7 @@ impl Render for Gallery {
                     .text_color(secondary)
                     .child(page.description(s)),
             );
-        div()
+        let gallery = div()
             .id("gallery")
             .tab_group()
             .relative()
@@ -817,30 +823,37 @@ impl Render for Gallery {
             .bg(rgb(if self.dark { 0x141414 } else { 0xffffff }))
             .text_color(rgb(if self.dark { 0xe5eaf3 } else { 0x303133 }))
             .text_size(px(tokens::font_size::BASE))
-            .child(self.titlebar(window, cx, s, locale))
+            .child(self.titlebar(s, cx, locale))
             .child(
-                el_container()
-                    .direction(if narrow {
-                        Direction::Vertical
-                    } else {
-                        Direction::Horizontal
-                    })
-                    .child(nav)
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .bg(rgb(if self.dark { 0x141414 } else { 0xffffff }))
                     .child(
-                        el_main()
-                            .id(("gallery-page", page as u32))
-                            .padding(if narrow { 20. } else { 36. })
+                        el_container()
+                            .direction(if narrow {
+                                Direction::Vertical
+                            } else {
+                                Direction::Horizontal
+                            })
+                            .child(nav)
                             .child(
-                                div()
-                                    .w_full()
-                                    .max_w(px(760.))
-                                    .mx_auto()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(28.))
-                                    .child(heading)
-                                    .child(content)
-                                    .child(api::render(page, locale)),
+                                el_main()
+                                    .id(("gallery-page", page as u32))
+                                    .padding(if narrow { 20. } else { 36. })
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(px(760.))
+                                            .mx_auto()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(28.))
+                                            .child(heading)
+                                            .child(content)
+                                            .child(api::render(page, locale)),
+                                    ),
                             ),
                     ),
             )
@@ -853,7 +866,8 @@ impl Render for Gallery {
             })
             .child(self.message_overlay(cx))
             .child(self.notification_overlay(cx))
-            .children(resize_handles(window))
+            .children(resize_handles(window));
+        el_window_frame().child(gallery)
     }
 }
 
@@ -974,11 +988,16 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(640.), px(480.))),
+                    window_background: if cfg!(target_os = "linux") {
+                        WindowBackgroundAppearance::Transparent
+                    } else {
+                        WindowBackgroundAppearance::Opaque
+                    },
                     app_id: Some("gpui-el-gallery".into()),
                     titlebar: Some(TitlebarOptions {
                         title: Some("gpui-el component".into()),
                         appears_transparent: true,
-                        traffic_light_position: Some(gpui::point(px(12.), px(20.))),
+                        traffic_light_position: Some(gpui::point(px(12.), px(14.))),
                     }),
                     window_decorations: if cfg!(target_os = "macos") {
                         None

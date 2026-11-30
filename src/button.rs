@@ -8,8 +8,8 @@
 mod style;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, RenderOnce, SharedString,
-    StyleRefinement, Window, div, prelude::*, px, rgb,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, IntoElement, MouseButton,
+    RenderOnce, SharedString, StyleRefinement, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{Direction, Locale, Theme, loading::inline_spinner, theme::Mask, tokens};
@@ -35,6 +35,7 @@ pub fn el_button() -> Button {
 #[must_use]
 pub struct Button {
     id: Option<ElementId>,
+    focus_handle: Option<FocusHandle>,
     label: Option<SharedString>,
     accessibility_label: Option<SharedString>,
     content: Option<AnyElement>,
@@ -142,6 +143,15 @@ impl Button {
     /// Names icon-only and custom-content buttons for assistive technology.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Tracks a host-owned focus handle instead of creating a local one.
+    ///
+    /// Use this when a parent surface must open with focus on a specific
+    /// button, such as the primary action of a message box.
+    pub fn focus_handle(mut self, focus_handle: FocusHandle) -> Self {
+        self.focus_handle = Some(focus_handle);
         self
     }
 
@@ -413,6 +423,9 @@ impl RenderOnce for Button {
         };
         let root = root
             .id(id)
+            .when_some(self.focus_handle.as_ref(), |el, focus| {
+                el.track_focus(focus)
+            })
             .role(gpui::Role::Button)
             .when_some(accessibility_label, |el, label| el.aria_label(label))
             .when(loading, |el| {
@@ -420,6 +433,10 @@ impl RenderOnce for Button {
             });
         if blocked {
             return root
+                .on_mouse_down(MouseButton::Left, |_, window: &mut Window, _| {
+                    // A titlebar press must not turn into a window move.
+                    window.prevent_default();
+                })
                 .when(disabled, |el| el.cursor_not_allowed())
                 .into_any_element();
         }
@@ -429,6 +446,12 @@ impl RenderOnce for Button {
             .hover(move |s| paint(s, palette.hover))
             .focusable()
             .tab_stop(true)
+            .on_mouse_down(MouseButton::Left, |_, window: &mut Window, _| {
+                // Keep a titlebar press on the control instead of starting a
+                // window move. GPUI's focus listener runs first, so this does
+                // not prevent the button from taking focus.
+                window.prevent_default();
+            })
             .active(move |s| paint(s, palette.active))
             .focus_visible(move |s| {
                 s.shadow(vec![gpui::BoxShadow {
@@ -549,5 +572,44 @@ mod tests {
             view.simulate_event(gpui::KeyUpEvent { keystroke });
         }
         assert_eq!(count.get(), 3);
+    }
+
+    #[gpui::test]
+    fn host_owned_focus_handle_keeps_keyboard_activation(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            focus: gpui::FocusHandle,
+            count: std::rc::Rc<std::cell::Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let count = self.count.clone();
+                let button = Button::new("host-focus")
+                    .focus_handle(self.focus.clone())
+                    .label("Activate")
+                    .onclick(move |_, _, _| count.set(count.get() + 1));
+                div().size_full().child(button)
+            }
+        }
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (host, view) = cx.add_window_view(|_, cx| Harness {
+            focus: cx.focus_handle().tab_stop(true),
+            count: count.clone(),
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let focus = host.read_with(view, |host, _| host.focus.clone());
+        view.update(|window, cx| {
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let enter = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        assert_eq!(count.get(), 1);
     }
 }

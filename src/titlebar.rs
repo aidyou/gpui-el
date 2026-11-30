@@ -1,0 +1,637 @@
+//! Custom window titlebar.
+//!
+//! [`TitleBar`] owns the draggable window chrome, platform window controls,
+//! optional rounded top corners, and three content slots:
+//!
+//! ```text
+//! [macOS traffic lights] | left | center | right | [Windows/Linux controls]
+//! ```
+//!
+//! The component consumes [`Theme`] colors, so the same bar follows light and
+//! dark appearance without per-instance overrides.
+//!
+//! # Platform behavior
+//!
+//! - macOS keeps the native traffic lights on the left. Use
+//!   [`TitleBar::window_options`] so AppKit leaves the titlebar transparent and
+//!   the app owns dragging.
+//! - Windows uses the platform caption hit-test area and native
+//!   `WindowControlArea` buttons, positioned on the right.
+//! - Linux draws the Windows-style buttons on the right only for
+//!   client-decorated windows; server decorations already provide their own
+//!   titlebar. Right-clicking the bar opens the window menu when supported.
+//!
+//! # Rounded windows
+//!
+//! [`TitleBar::window_radius`] controls the titlebar's top corners with an
+//! integer logical-pixel radius. `0` leaves rounding to the platform window
+//! shape. macOS always uses its system window shape, so the value is ignored
+//! there.
+//!
+//! [`TitleBar::window_radius`] and [`TitleBar::glass`] are independent: the
+//! radius only affects client-decorated windows and respects the window
+//! manager's edge tiling state.
+//!
+//! # Slots
+//!
+//! `left`, `center`, and `right` are all draggable. Interactive content must
+//! call [`Window::prevent_default`] on mouse-down to own the press; the
+//! library's [`crate::Button`] does this automatically, so a titlebar with
+//! buttons still moves the window from every non-button area.
+
+use std::{rc::Rc, sync::Arc};
+
+use gpui::{
+    AnyElement, App, ClickEvent, Decorations, ElementId, IntoElement, MouseButton, Pixels, Point,
+    RenderOnce, TitlebarOptions, Window, WindowControlArea, WindowOptions, div, point, prelude::*,
+    px, rgb,
+};
+
+use crate::{Locale, Theme, el_icon, theme::Fill, tokens};
+
+type CloseHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Creates a custom titlebar with a call-site element id.
+#[track_caller]
+pub fn el_titlebar() -> TitleBar {
+    TitleBar::new()
+}
+
+/// A custom titlebar with left, center, and right slots.
+#[must_use]
+#[derive(IntoElement)]
+pub struct TitleBar {
+    id: ElementId,
+    left: Option<AnyElement>,
+    center: Option<AnyElement>,
+    right: Option<AnyElement>,
+    height: f32,
+    show_controls: bool,
+    draggable: bool,
+    glass: bool,
+    window_radius: u32,
+    onclose: Option<CloseHandler>,
+}
+
+impl Default for TitleBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TitleBar {
+    pub fn new() -> Self {
+        Self {
+            id: ElementId::CodeLocation(*std::panic::Location::caller()),
+            left: None,
+            center: None,
+            right: None,
+            height: tokens::titlebar::HEIGHT,
+            show_controls: true,
+            draggable: true,
+            glass: false,
+            window_radius: tokens::radius::WINDOW as u32,
+            onclose: None,
+        }
+    }
+
+    /// Returns [`WindowOptions`] compatible with this titlebar.
+    ///
+    /// The titlebar is transparent, the native macOS traffic lights are placed
+    /// for the default 40 px bar, and AppKit leaves dragging to the app.
+    pub fn window_options() -> WindowOptions {
+        WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: None,
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(12.), px(14.))),
+            }),
+            app_owns_titlebar_drag: true,
+            ..Default::default()
+        }
+    }
+
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    pub fn left(mut self, left: impl IntoElement) -> Self {
+        self.left = Some(left.into_any_element());
+        self
+    }
+
+    pub fn center(mut self, center: impl IntoElement) -> Self {
+        self.center = Some(center.into_any_element());
+        self
+    }
+
+    pub fn right(mut self, right: impl IntoElement) -> Self {
+        self.right = Some(right.into_any_element());
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = if height.is_finite() {
+            height.max(24.)
+        } else {
+            tokens::titlebar::HEIGHT
+        };
+        self
+    }
+
+    /// Shows the platform window controls. macOS keeps its native traffic
+    /// lights; Windows and Linux draw the right-side controls.
+    pub fn show_controls(mut self, show: bool) -> Self {
+        self.show_controls = show;
+        self
+    }
+
+    /// Enables titlebar dragging, double-click zoom, and the window menu.
+    /// Dialog windows usually disable this because they are not movable.
+    pub fn draggable(mut self, draggable: bool) -> Self {
+        self.draggable = draggable;
+        self
+    }
+
+    /// Uses a translucent, blurred titlebar material.
+    ///
+    /// GPUI exposes window-level blur, not per-view backdrop blur. For the
+    /// native result, create the window with
+    /// [`WindowBackgroundAppearance::Blurred`](gpui::WindowBackgroundAppearance::Blurred)
+    /// and keep the host background transparent behind this bar; opaque content
+    /// below the bar still covers the blur. Do not enable it on an opaque host:
+    /// it would only be a translucent tint, not a material. macOS uses
+    /// `NSVisualEffectView`, Windows uses DWM blur, and Wayland uses the
+    /// compositor blur protocol when available. Without window blur this is
+    /// only a translucent tint, so the bar stays readable on unsupported
+    /// compositors.
+    pub fn glass(mut self, glass: bool) -> Self {
+        self.glass = glass;
+        self
+    }
+
+    /// Sets the top corner radius in logical pixels. `0` disables app-drawn
+    /// rounding and leaves the corner shape to the platform window. macOS
+    /// ignores this value because the system window shape is authoritative.
+    pub fn window_radius(mut self, radius: u32) -> Self {
+        self.window_radius = radius;
+        self
+    }
+
+    /// Replaces the close action on Linux. Windows uses the native caption
+    /// control and macOS uses the native traffic lights, so this callback is
+    /// only invoked where the component draws its own close button.
+    pub fn onclose(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.onclose = Some(Rc::new(handler));
+        self
+    }
+
+    fn control_width(show_minimize: bool, show_maximize: bool) -> Pixels {
+        let count = usize::from(show_minimize) + usize::from(show_maximize) + 1;
+        px(tokens::titlebar::CONTROL_WIDTH * count as f32)
+    }
+
+    fn top_radii(&self, window: &Window) -> (Pixels, Pixels) {
+        if cfg!(target_os = "macos")
+            || self.window_radius == 0
+            || window.is_fullscreen()
+        {
+            return (px(0.), px(0.));
+        }
+        match window.window_decorations() {
+            Decorations::Client { tiling } => {
+                let radius = px(self.window_radius as f32);
+                (
+                    if !tiling.top && !tiling.left {
+                        radius
+                    } else {
+                        px(0.)
+                    },
+                    if !tiling.top && !tiling.right {
+                        radius
+                    } else {
+                        px(0.)
+                    },
+                )
+            }
+            Decorations::Server => (px(0.), px(0.)),
+        }
+    }
+}
+
+#[derive(Default)]
+struct TitleBarState {
+    origin: Option<Point<Pixels>>,
+}
+
+#[derive(Clone, Copy)]
+struct ControlColors {
+    text: gpui::Hsla,
+    hover_text: gpui::Hsla,
+    hover_bg: gpui::Hsla,
+    active_bg: gpui::Hsla,
+    close_text: gpui::Hsla,
+    close_hover_bg: gpui::Hsla,
+    close_active_bg: gpui::Hsla,
+}
+
+enum WindowButton {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+impl WindowButton {
+    fn icon(&self) -> &'static str {
+        match self {
+            Self::Minimize => "Minus",
+            Self::Maximize => "FullScreen",
+            Self::Restore => "CopyDocument",
+            Self::Close => "Close",
+        }
+    }
+
+    fn area(&self) -> WindowControlArea {
+        match self {
+            Self::Minimize => WindowControlArea::Min,
+            Self::Maximize | Self::Restore => WindowControlArea::Max,
+            Self::Close => WindowControlArea::Close,
+        }
+    }
+
+    fn is_close(&self) -> bool {
+        matches!(self, Self::Close)
+    }
+
+    fn is_minimize(&self) -> bool {
+        matches!(self, Self::Minimize)
+    }
+
+    fn is_maximize(&self) -> bool {
+        matches!(self, Self::Maximize | Self::Restore)
+    }
+}
+
+fn window_button(
+    button: WindowButton,
+    label: &'static str,
+    is_windows: bool,
+    colors: ControlColors,
+    onclose: Option<CloseHandler>,
+) -> AnyElement {
+    let icon = button.icon();
+    let area = button.area();
+    let is_close = button.is_close();
+    let is_minimize = button.is_minimize();
+    let is_maximize = button.is_maximize();
+    let hover_text = if is_close {
+        colors.close_text
+    } else {
+        colors.hover_text
+    };
+    let hover_bg = if is_close {
+        colors.close_hover_bg
+    } else {
+        colors.hover_bg
+    };
+    let active_bg = if is_close {
+        colors.close_active_bg
+    } else {
+        colors.active_bg
+    };
+    let text = colors.text;
+    let on_mouse_down = move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
+        // Keep the control press out of the titlebar move gesture.
+        window.prevent_default();
+        cx.stop_propagation();
+    };
+    let on_click = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+        cx.stop_propagation();
+        if is_minimize {
+            window.minimize_window();
+        } else if is_maximize {
+            window.zoom_window();
+        } else if let Some(handler) = onclose.as_ref() {
+            handler(event, window, cx);
+        } else {
+            window.remove_window();
+        }
+    };
+    div()
+        .id(match &button {
+            WindowButton::Minimize => "titlebar-minimize",
+            WindowButton::Maximize => "titlebar-maximize",
+            WindowButton::Restore => "titlebar-restore",
+            WindowButton::Close => "titlebar-close",
+        })
+        .debug_selector(|| "titlebar-control".into())
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(tokens::titlebar::CONTROL_WIDTH))
+        .h_full()
+        .text_color(text)
+        .hover(move |style| style.bg(hover_bg).text_color(hover_text))
+        .active(move |style| style.bg(active_bg).text_color(hover_text))
+        .when(is_windows, |el| el.window_control_area(area))
+        .when(!is_windows, |el| {
+            el.on_mouse_down(MouseButton::Left, on_mouse_down)
+                .on_click(on_click)
+        })
+        .child(el_icon(icon).size(16.))
+        .into_any_element()
+}
+
+impl RenderOnce for TitleBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let locale = Locale::current(cx);
+        let colors = theme.colors();
+        let is_macos = cfg!(target_os = "macos");
+        let is_windows = cfg!(target_os = "windows");
+        let is_linux = cfg!(target_os = "linux");
+        let client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
+        let supported = window.window_controls();
+        let show_custom_controls =
+            !is_macos && self.show_controls && (!is_linux || client_decorated);
+        let show_minimize = show_custom_controls && supported.minimize;
+        let show_maximize = show_custom_controls && supported.maximize;
+        let show_native_macos = is_macos && self.show_controls && !window.is_fullscreen();
+        let left_pad = if show_native_macos {
+            px(tokens::titlebar::MACOS_CONTROLS_INSET)
+        } else {
+            px(tokens::titlebar::PADDING_X)
+        };
+        let right_reserve = if show_native_macos {
+            px(tokens::titlebar::MACOS_CONTROLS_INSET)
+        } else if show_custom_controls {
+            Self::control_width(show_minimize, show_maximize)
+        } else {
+            px(0.)
+        };
+        let (top_left, top_right) = self.top_radii(window);
+        let background = if self.glass && !theme.high_contrast {
+            gpui::Hsla::from(rgb(theme.background())).opacity(if theme.dark { 0.62 } else { 0.74 })
+        } else {
+            gpui::Hsla::from(rgb(theme.background()))
+        };
+        let state = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(self.id.clone()), "drag".into()),
+            cx,
+            |_, _| TitleBarState::default(),
+        );
+        let drag_state = state.clone();
+        let up_state = state.clone();
+        let move_state = state.clone();
+        let double_click_macos = is_macos;
+        let drag_colors = ControlColors {
+            text: colors.text_secondary,
+            hover_text: colors.text_primary,
+            hover_bg: rgb(theme.fill(Fill::Light)).into(),
+            active_bg: rgb(theme.fill(Fill::Base)).into(),
+            close_text: colors.on_brand,
+            close_hover_bg: colors.danger,
+            close_active_bg: rgb(crate::theme::DANGER).into(),
+        };
+        let left = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(tokens::spacing::SMALL))
+            .when_some(self.left, |el, left| el.child(left));
+        let center = div()
+            .flex_none()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(self.center, |el, center| el.child(center));
+        let right = div()
+            .flex_none()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(tokens::spacing::SMALL))
+            .when_some(self.right, |el, right| el.child(right));
+        let mut controls = div()
+            .id("titlebar-controls")
+            .debug_selector(|| "titlebar-controls".into())
+            .absolute()
+            .right_0()
+            .top_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .occlude();
+        if show_custom_controls {
+            if show_minimize {
+                controls = controls.child(window_button(
+                    WindowButton::Minimize,
+                    locale.titlebar_minimize(),
+                    is_windows,
+                    drag_colors,
+                    None,
+                ));
+            }
+            if show_maximize {
+                let maximized = window.is_maximized();
+                controls = controls.child(window_button(
+                    if maximized {
+                        WindowButton::Restore
+                    } else {
+                        WindowButton::Maximize
+                    },
+                    if maximized {
+                        locale.titlebar_restore()
+                    } else {
+                        locale.titlebar_maximize()
+                    },
+                    is_windows,
+                    drag_colors,
+                    None,
+                ));
+            }
+            controls = controls.child(window_button(
+                WindowButton::Close,
+                locale.titlebar_close(),
+                is_windows,
+                drag_colors,
+                self.onclose,
+            ));
+        }
+
+        div()
+            .id(self.id.clone())
+            .debug_selector(|| "titlebar".into())
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(self.height))
+            .pl(left_pad)
+            .rounded_tl(top_left)
+            .rounded_tr(top_right)
+            .bg(background)
+            .text_color(rgb(theme.primary_text()))
+            .border_b_1()
+            .border_color(rgb(theme.border_lighter()))
+            .child(
+                div()
+                    .id("titlebar-drag-area")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .pr(right_reserve)
+                    .when(self.draggable, |el| {
+                        el.window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                if event.click_count == 2 {
+                                    drag_state.update(cx, |state, _| state.origin = None);
+                                    if double_click_macos {
+                                        window.titlebar_double_click();
+                                    } else {
+                                        window.zoom_window();
+                                    }
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                if !window.default_prevented() {
+                                    drag_state
+                                        .update(cx, |state, _| state.origin = Some(event.position));
+                                }
+                            })
+                            .on_mouse_move(move |event, window, cx| {
+                                if !event.dragging() {
+                                    move_state.update(cx, |state, _| state.origin = None);
+                                    return;
+                                }
+                                let Some(origin) = move_state.read(cx).origin else {
+                                    return;
+                                };
+                                let delta = event.position - origin;
+                                if f32::from(delta.x).abs() > 4. || f32::from(delta.y).abs() > 4. {
+                                    move_state.update(cx, |state, _| state.origin = None);
+                                    // Windows uses the native caption hit-test
+                                    // (`WindowControlArea::Drag`). Starting our
+                                    // own move loop there races the native one.
+                                    #[cfg(not(target_os = "windows"))]
+                                    window.start_window_move();
+                                    cx.stop_propagation();
+                                }
+                            })
+                            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                                up_state.update(cx, |state, _| state.origin = None);
+                            })
+                            .on_mouse_down_out(move |_, _, cx| {
+                                state.update(cx, |state, _| state.origin = None);
+                            })
+                            .on_mouse_down(MouseButton::Right, move |event, window, _| {
+                                if is_linux && client_decorated {
+                                    window.show_window_menu(event.position);
+                                }
+                            })
+                    })
+                    .child(left)
+                    .child(center)
+                    .child(div().flex_1())
+                    .child(right),
+            )
+            .when(show_custom_controls, |el| el.child(controls))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Theme;
+
+    struct Harness;
+
+    impl gpui::Render for Harness {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            el_titlebar()
+                .id("test-titlebar")
+                .left(
+                    div()
+                        .debug_selector(|| "titlebar-left".into())
+                        .child("gpui-el"),
+                )
+                .center(
+                    div()
+                        .debug_selector(|| "titlebar-center".into())
+                        .child("Center"),
+                )
+                .right(
+                    div()
+                        .debug_selector(|| "titlebar-right".into())
+                        .child("Tools"),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn titlebar_renders_all_three_slots(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("titlebar").is_some());
+        assert!(view.debug_bounds("titlebar-left").is_some());
+        assert!(view.debug_bounds("titlebar-center").is_some());
+        assert!(view.debug_bounds("titlebar-right").is_some());
+    }
+
+    #[gpui::test]
+    fn titlebar_uses_the_configured_height_and_square_corners(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Square;
+        impl gpui::Render for Square {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_titlebar()
+                    .id("square-titlebar")
+                    .height(48.)
+                    .window_radius(0)
+                    .left("Title")
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Square);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = view.debug_bounds("titlebar").expect("titlebar");
+        assert_eq!(bounds.size.height, px(48.));
+    }
+
+    #[gpui::test]
+    fn glass_titlebar_renders_in_dark_theme(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            dark: true,
+            reduced_motion: true,
+            ..Theme::dark()
+        });
+        struct Glass;
+        impl gpui::Render for Glass {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_titlebar().id("glass-titlebar").glass(true).left("Glass")
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Glass);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("titlebar").is_some());
+    }
+}

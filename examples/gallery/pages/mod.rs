@@ -56,6 +56,7 @@ pub(super) mod tag;
 pub(super) mod text;
 pub(super) mod time_picker;
 pub(super) mod timeline;
+pub(super) mod titlebar;
 pub(super) mod tooltip;
 pub(super) mod tour;
 pub(super) mod transfer;
