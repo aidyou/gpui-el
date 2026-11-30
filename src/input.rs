@@ -1413,6 +1413,7 @@ impl gpui::InputHandler for InputHandlerImpl {
 
 impl RenderOnce for Input {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let locale = crate::Locale::current(cx);
         let Input {
             id,
             value: prop_value,
@@ -1629,9 +1630,13 @@ impl RenderOnce for Input {
             suffix_items.push(
                 div()
                     .id(ElementId::NamedChild(Arc::new(id.clone()), "clear".into()))
+                    .w(px(20.))
+                    .h(px(20.))
                     .flex()
                     .items_center()
-                    .cursor_pointer()
+                    .justify_center()
+                    .role(gpui::Role::Button)
+                    .aria_label(locale.input_clear())
                     .child(el_icon("circle-close").size(size.font_size()))
                     .text_color(icon_color)
                     .hover(|style| style.text_color(rgb(theme.secondary_text())))
@@ -1683,9 +1688,17 @@ impl RenderOnce for Input {
                         Arc::new(id.clone()),
                         "password".into(),
                     ))
+                    .w(px(20.))
+                    .h(px(20.))
                     .flex()
                     .items_center()
-                    .cursor_pointer()
+                    .justify_center()
+                    .role(gpui::Role::Button)
+                    .aria_label(if visible {
+                        locale.input_hide_password()
+                    } else {
+                        locale.input_show_password()
+                    })
                     .child(el_icon(if visible { "view" } else { "hide" }).size(size.font_size()))
                     .text_color(icon_color)
                     .hover(|style| style.text_color(rgb(theme.secondary_text())))

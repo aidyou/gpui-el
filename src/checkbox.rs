@@ -401,7 +401,6 @@ impl RenderOnce for Checkbox {
         let checked = self.checked;
         if let Some(handler) = self.onchange {
             root = root
-                .cursor_pointer()
                 .focusable()
                 .tab_stop(true)
                 // Upstream outlines the box with the primary color while the

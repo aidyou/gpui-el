@@ -9,7 +9,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    App, ElementId, FocusHandle, Hsla, IntoElement, RenderOnce, SharedString, Window, div,
+    App, ElementId, FocusHandle, Hsla, IntoElement, RenderOnce, SharedString, Toggled, Window, div,
     prelude::*, px, rgb,
 };
 
@@ -171,10 +171,30 @@ impl RenderOnce for CapsuleSegments {
         let track_border = rgb(theme.border(false));
         let track_bg = rgb(theme.fill(crate::theme::Fill::Base));
         let hover_bg = rgb(theme.fill(crate::theme::Fill::Light));
-        let primary: Hsla = active_color.unwrap_or(theme.colors().brand);
-        let on_primary = theme.colors().on_brand;
+        let mac_inactive = cfg!(target_os = "macos") && !window.is_window_active();
+        let primary: Hsla = if mac_inactive {
+            theme.colors().inactive_accent
+        } else {
+            active_color.unwrap_or(theme.colors().brand)
+        };
+        let on_primary = if mac_inactive {
+            theme.colors().inactive_on_accent
+        } else {
+            theme.colors().on_brand
+        };
         let regular: Hsla = rgb(theme.regular_text()).into();
         let disabled_color: Hsla = rgb(theme.disabled_text()).into();
+        let values: Vec<SharedString> = options.iter().map(|option| option.value.clone()).collect();
+        let selected_index = selected
+            .as_ref()
+            .and_then(|value| values.iter().position(|candidate| candidate == value));
+        let roving_index = selected_index
+            .unwrap_or(0)
+            .min(values.len().saturating_sub(1));
+        let key_focuses = state.read(cx).focuses.clone();
+        let key_values = values.clone();
+        let key_selected = selected.clone();
+        let key_handler = onselect.clone();
         let mut track = div()
             .id(id.clone())
             .min_w_0()
@@ -185,7 +205,39 @@ impl RenderOnce for CapsuleSegments {
             .rounded(px(height / 2.))
             .border_1()
             .border_color(track_border)
-            .bg(track_bg);
+            .bg(track_bg)
+            .role(gpui::Role::RadioGroup)
+            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                if disabled || key_focuses.is_empty() || key_values.is_empty() {
+                    return;
+                }
+                let current = key_selected
+                    .as_ref()
+                    .and_then(|value| key_values.iter().position(|candidate| candidate == value))
+                    .unwrap_or(0);
+                let next = match event.keystroke.key.as_str() {
+                    "left" | "up" => (current + key_values.len() - 1) % key_values.len(),
+                    "right" | "down" => (current + 1) % key_values.len(),
+                    "home" => 0,
+                    "end" => key_values.len() - 1,
+                    _ => return,
+                };
+                let Some(focus) = key_focuses.get(next).cloned() else {
+                    return;
+                };
+                focus.focus(window, cx);
+                let Some(value) = key_values.get(next).cloned() else {
+                    return;
+                };
+                if key_selected.as_ref() != Some(&value)
+                    && let Some(handler) = key_handler.as_ref()
+                {
+                    handler(value, window, cx);
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                window.refresh();
+            });
         if let Some(label) = accessibility_label {
             track = track.aria_label(label);
         }
@@ -224,15 +276,17 @@ impl RenderOnce for CapsuleSegments {
                     regular
                 })
                 .track_focus(&focus)
-                .tab_stop(!disabled)
-                .aria_selected(is_selected)
+                .tab_stop(!disabled && index == roving_index)
+                .role(gpui::Role::RadioButton)
+                .aria_toggled(if is_selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .aria_label(option.label.clone())
                 .child(div().text_size(px(font_size)).child(option.label))
-                .when(disabled, |el| el.cursor_not_allowed())
-                .when(!disabled, |el| {
-                    el.cursor_pointer().when(!is_selected, |el| {
-                        el.hover(|style| style.bg(hover_bg).text_color(primary))
-                    })
+                .when(!disabled && !is_selected, |el| {
+                    el.hover(|style| style.bg(hover_bg).text_color(primary))
                 })
                 .when(is_selected && !disabled, |el| el.bg(primary))
                 .when(focused && !disabled, |el| el.border_color(primary));

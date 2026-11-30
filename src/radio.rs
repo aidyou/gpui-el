@@ -18,7 +18,7 @@ use gpui::{
 
 use crate::{Direction, Theme, theme::Fill, tokens};
 
-type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App)>;
+type ChangeHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type GroupChangeHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 /// Radio sizes map to `$radio-height` and `$radio-font-size`.
@@ -118,6 +118,9 @@ pub struct Radio {
     /// The selected dot, independent of the filled circle; white by default.
     mark_color: Option<Hsla>,
     onchange: Option<ChangeHandler>,
+    /// Assigned by a containing group so arrow keys can move focus.
+    group_focus: Option<gpui::FocusHandle>,
+    group_tab_stop: Option<bool>,
 }
 
 impl Radio {
@@ -222,7 +225,7 @@ impl Radio {
     /// not switch it elsewhere, like upstream.
     #[track_caller]
     pub fn onchange(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.onchange = Some(Box::new(handler));
+        self.onchange = Some(Rc::new(handler));
         self.ensure_id();
         self
     }
@@ -377,11 +380,14 @@ impl RenderOnce for Radio {
             return root.cursor_not_allowed().into_any_element();
         }
         let checked = self.checked;
+        let group_focus = self.group_focus.clone();
+        let group_tab_stop = self.group_tab_stop.unwrap_or(true);
         if let Some(handler) = self.onchange {
             root = root
-                .cursor_pointer()
-                .focusable()
-                .tab_stop(true)
+                .when_some(group_focus.clone(), |el, focus| {
+                    el.track_focus(&focus).tab_stop(group_tab_stop)
+                })
+                .when(group_focus.is_none(), |el| el.focusable().tab_stop(true))
                 // Upstream outlines the input with the primary color while the
                 // hidden input is focused; the native equivalent is a focus
                 // ring on the radio itself.
@@ -609,7 +615,7 @@ impl RadioGroup {
                 && let Some(value) = value
             {
                 let child_handler = radio.onchange.take();
-                radio.onchange = Some(Box::new(move |_, window, cx| {
+                radio.onchange = Some(Rc::new(move |_, window, cx| {
                     if let Some(child_handler) = &child_handler {
                         child_handler(true, window, cx);
                     }
@@ -626,16 +632,105 @@ impl RadioGroup {
 }
 
 impl RenderOnce for RadioGroup {
-    fn render(mut self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let direction = self.direction.unwrap_or(Direction::Horizontal);
         let gap = self.gap.unwrap_or(30.);
         self.apply_defaults();
-        let group = div()
+        let selected_index = self
+            .radios
+            .iter()
+            .position(|radio| radio.checked)
+            .or_else(|| self.radios.iter().position(|radio| !radio.disabled));
+        let handles = self.id.as_ref().map_or_else(Vec::new, |id| {
+            let state = window.use_keyed_state((id.clone(), "radio-focus"), cx, |_, _| {
+                Vec::<gpui::FocusHandle>::new()
+            });
+            state.update(cx, |handles, cx| {
+                while handles.len() < self.radios.len() {
+                    handles.push(cx.focus_handle());
+                }
+                handles.truncate(self.radios.len());
+            });
+            state.read(cx).clone()
+        });
+        let roving = selected_index.unwrap_or(0);
+        for (index, radio) in self.radios.iter_mut().enumerate() {
+            radio.group_focus = handles.get(index).cloned();
+            radio.group_tab_stop = Some(index == roving);
+        }
+        let members: Vec<(bool, Option<ChangeHandler>)> = self
+            .radios
+            .iter()
+            .map(|radio| (radio.disabled, radio.onchange.clone()))
+            .collect();
+        let key_handles = handles.clone();
+        let key_members = members.clone();
+        let current = selected_index.unwrap_or(0);
+        let mut group = div()
             .flex()
             .flex_none()
             .when(direction == Direction::Vertical, |el| el.flex_col())
             .gap(px(gap))
             .children(self.radios);
+        if !handles.is_empty() && handles.len() > 1 {
+            group = group.on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                let len = key_members.len();
+                let next = match event.keystroke.key.as_str() {
+                    "left" | "up" => {
+                        let mut target = current;
+                        for _ in 0..len {
+                            target = (target + len - 1) % len;
+                            if key_members
+                                .get(target)
+                                .is_some_and(|(disabled, _)| !disabled)
+                            {
+                                break;
+                            }
+                        }
+                        Some(target)
+                    }
+                    "right" | "down" => {
+                        let mut target = current;
+                        for _ in 0..len {
+                            target = (target + 1) % len;
+                            if key_members
+                                .get(target)
+                                .is_some_and(|(disabled, _)| !disabled)
+                            {
+                                break;
+                            }
+                        }
+                        Some(target)
+                    }
+                    "home" => (0..len).find(|index| {
+                        key_members
+                            .get(*index)
+                            .is_some_and(|(disabled, _)| !disabled)
+                    }),
+                    "end" => (0..len).rev().find(|index| {
+                        key_members
+                            .get(*index)
+                            .is_some_and(|(disabled, _)| !disabled)
+                    }),
+                    _ => None,
+                };
+                let Some(next) = next else {
+                    return;
+                };
+                let Some(focus) = key_handles.get(next).cloned() else {
+                    return;
+                };
+                focus.focus(window, cx);
+                if next != current
+                    && let Some((_, Some(handler))) = key_members.get(next)
+                {
+                    handler(true, window, cx);
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                window.refresh();
+            });
+        }
         // The accessibility role and label need an element ID, which the
         // `el_radio_group` constructor always supplies.
         match self.id {
@@ -769,6 +864,17 @@ mod tests {
         assert_eq!(
             selected.borrow().as_ref().map(|value| value.as_ref()),
             Some("b")
+        );
+        let down = view
+            .update(|_, cx| gpui::Keystroke::parse_with_os("down", cx.platform_info().os).unwrap());
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: down,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        assert_eq!(
+            selected.borrow().as_ref().map(|value| value.as_ref()),
+            Some("a")
         );
     }
 

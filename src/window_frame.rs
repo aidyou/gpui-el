@@ -104,7 +104,7 @@ impl RenderOnce for WindowFrame {
             px(self.shadow_size)
         };
         window.set_client_inset(shadow);
-        window.set_client_corner_radii(radii.clone());
+        window.set_client_corner_radii(radii);
 
         let shadow_color = Hsla::from(rgb(0)).opacity(if theme.dark { 0.45 } else { 0.18 });
         let shadow_layers = vec![

@@ -471,6 +471,59 @@ impl RenderOnce for Scrollbar {
             );
 
         if show_thumbs {
+            let make_track = |axis: Axis, geometry: Thumb| {
+                let handle = handle.clone();
+                let state = state.clone();
+                let sink = sink.clone();
+                div()
+                    .id((
+                        id.clone(),
+                        if axis == Axis::Vertical {
+                            "track-v"
+                        } else {
+                            "track-h"
+                        },
+                    ))
+                    .occlude()
+                    .when(axis == Axis::Vertical, |el| {
+                        el.top_0().bottom_0().right_0().w(px(16.))
+                    })
+                    .when(axis == Axis::Horizontal, |el| {
+                        el.left_0().right_0().bottom_0().h(px(16.))
+                    })
+                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                        let bounds = handle.bounds();
+                        let local = event.position - bounds.origin;
+                        let axis_position = if axis == Axis::Vertical {
+                            f32::from(local.y)
+                        } else {
+                            f32::from(local.x)
+                        };
+                        let viewport = handle.bounds().size;
+                        let page = if axis == Axis::Vertical {
+                            f32::from(viewport.height)
+                        } else {
+                            f32::from(viewport.width)
+                        };
+                        let forward = axis_position > geometry.position + geometry.length / 2.;
+                        let offset = handle.offset();
+                        let next = if axis == Axis::Vertical {
+                            if forward {
+                                offset - gpui::point(px(0.), px(page))
+                            } else {
+                                offset + gpui::point(px(0.), px(page))
+                            }
+                        } else if forward {
+                            offset - gpui::point(px(page), px(0.))
+                        } else {
+                            offset + gpui::point(px(page), px(0.))
+                        };
+                        handle.set_offset(next);
+                        sink.deliver(&state, &handle, window, cx);
+                        cx.stop_propagation();
+                        window.refresh();
+                    })
+            };
             let make_thumb = |axis: Axis, geometry: Thumb| {
                 let state = state.clone();
                 let start_offset = position;
@@ -479,7 +532,6 @@ impl RenderOnce for Scrollbar {
                     .absolute()
                     .bg(thumb_idle)
                     .rounded(px(RADIUS))
-                    .cursor_pointer()
                     .hover(move |style| style.bg(thumb_hover))
                     .when(axis == Axis::Vertical, |el| {
                         el.top(px(geometry.position))
@@ -510,6 +562,7 @@ impl RenderOnce for Scrollbar {
                 position.y,
                 min_size,
             ) {
+                root = root.child(make_track(Axis::Vertical, geometry));
                 root = root.child(make_thumb(Axis::Vertical, geometry));
             }
             if let Some(geometry) = thumb(
@@ -518,6 +571,7 @@ impl RenderOnce for Scrollbar {
                 position.x,
                 min_size,
             ) {
+                root = root.child(make_track(Axis::Horizontal, geometry));
                 root = root.child(make_thumb(Axis::Horizontal, geometry));
             }
         }

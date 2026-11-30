@@ -3,12 +3,17 @@
 //! Follows `popconfirm.md`, `components/popconfirm/src`, and Theme Chalk
 //! `popconfirm.scss`: a click-triggered light popover with a warning icon,
 //! title, cancel/confirm actions, and automatic close after either action.
+//!
+//! Native differences: Enter/Space on a focused trigger opens the popup and
+//! moves focus to the confirm action; closing restores the previous focus.
+//! The popup content sizes itself between 180 and 320 px unless
+//! [`Popconfirm::width`] sets a fixed width.
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    rgb,
+    AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 
 use crate::{
@@ -31,7 +36,7 @@ pub struct Popconfirm {
     cancel_type: ButtonType,
     icon_color: Option<u32>,
     hide_icon: bool,
-    width: f32,
+    width: Option<f32>,
     placement: PopupPlacement,
     effect: TooltipEffect,
     visible: Option<bool>,
@@ -60,7 +65,7 @@ impl Default for Popconfirm {
             cancel_type: ButtonType::Default,
             icon_color: None,
             hide_icon: false,
-            width: 150.,
+            width: None,
             placement: PopupPlacement::Bottom,
             effect: TooltipEffect::Light,
             visible: None,
@@ -123,8 +128,11 @@ impl Popconfirm {
         self
     }
 
+    /// Sets a fixed popup width in logical pixels, clamped to the 150 px
+    /// minimum. Without this call the popup content sizes itself between
+    /// 180 and 320 px.
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width.max(150.);
+        self.width = Some(width.max(150.));
         self
     }
 
@@ -169,9 +177,26 @@ impl Popconfirm {
     }
 }
 
-#[derive(Default)]
 struct PopconfirmState {
     open: bool,
+    /// Last value seen by `render`, used to run focus entry/restoration only
+    /// when the popup actually transitions.
+    last_visible: bool,
+    /// Focus owner before the popup opened; restored after any close path.
+    previous_focus: Option<gpui::WeakFocusHandle>,
+    /// Stable handle so keyboard opening can move focus to the safe action.
+    confirm_focus: FocusHandle,
+}
+
+impl PopconfirmState {
+    fn new(cx: &mut gpui::Context<Self>) -> Self {
+        Self {
+            open: false,
+            last_visible: false,
+            previous_focus: None,
+            confirm_focus: cx.focus_handle(),
+        }
+    }
 }
 
 fn button_with_type(mut button: Button, kind: ButtonType) -> Button {
@@ -183,16 +208,47 @@ fn button_with_type(mut button: Button, kind: ButtonType) -> Button {
         ButtonType::Danger => button.danger(),
         ButtonType::Info => button.info(),
     };
-    button.small()
+    button
 }
 
 impl RenderOnce for Popconfirm {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| PopconfirmState::default());
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| PopconfirmState::new(cx));
         let open = self.visible.unwrap_or_else(|| state.read(cx).open);
         if self.visible.is_some() && state.read(cx).open != open {
             state.update(cx, |state, _| state.open = open);
         }
+        if open != state.read(cx).last_visible {
+            if open {
+                let previous = window.focused(cx).map(|focus| focus.downgrade());
+                let confirm_focus = state.read(cx).confirm_focus.clone();
+                state.update(cx, |state, _| {
+                    state.last_visible = true;
+                    state.previous_focus = previous;
+                });
+                window.defer(cx, move |window, cx| {
+                    if confirm_focus.is_rendered(window) {
+                        confirm_focus.focus(window, cx);
+                    }
+                });
+            } else {
+                let previous = state.update(cx, |state, _| {
+                    state.last_visible = false;
+                    state.previous_focus.take()
+                });
+                if let Some(previous) = previous {
+                    window.defer(cx, move |window, cx| {
+                        if let Some(previous) = previous.upgrade()
+                            && previous.is_rendered(window)
+                        {
+                            previous.focus(window, cx);
+                        }
+                    });
+                }
+            }
+        }
+        let auto_width = self.width.is_none();
+        let confirm_focus = state.read(cx).confirm_focus.clone();
         let locale = Locale::current(cx);
         let confirm_text = self
             .confirm_text
@@ -218,6 +274,17 @@ impl RenderOnce for Popconfirm {
             .debug_selector(|| "popconfirm-content".into())
             .flex()
             .flex_col()
+            .when(auto_width, |el| el.min_w(px(180.)).max_w(px(320.)))
+            .on_key_down({
+                let state = state.clone();
+                move |event, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        state.update(cx, |state, _| state.open = false);
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                }
+            })
             .child(main)
             .child(
                 div()
@@ -259,6 +326,7 @@ impl RenderOnce for Popconfirm {
                                     .label(confirm_text),
                                 self.confirm_type,
                             )
+                            .focus_handle(confirm_focus.clone())
                             .onclick({
                                 let state = state.clone();
                                 move |_, window, cx| {
@@ -282,10 +350,25 @@ impl RenderOnce for Popconfirm {
             .visible(open)
             .disabled(self.disabled)
             .offset(0.)
-            .width(self.width)
             .padding(12.)
             .shadow(true)
             .hide_after(self.hide_after)
+            .on_trigger_key_down({
+                let state = state.clone();
+                let disabled = self.disabled;
+                move |event, window, cx| {
+                    if disabled || !matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        return;
+                    }
+                    if state.read(cx).open {
+                        return;
+                    }
+                    state.update(cx, |state, _| state.open = true);
+                    window.prevent_default();
+                    window.refresh();
+                    cx.stop_propagation();
+                }
+            })
             .onshow({
                 let state = state.clone();
                 move |app| {
@@ -306,6 +389,9 @@ impl RenderOnce for Popconfirm {
                     app.refresh_windows();
                 }
             });
+        if let Some(width) = self.width {
+            tooltip = tooltip.width(width);
+        }
         if let Some(label) = self.accessibility_label {
             tooltip = tooltip.accessibility_label(label);
         }
@@ -373,5 +459,116 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(cancelled.get(), 1);
         assert!(view.debug_bounds("tooltip-popup").is_none());
+    }
+
+    #[gpui::test]
+    fn keyboard_opens_focuses_confirm_and_restores_the_trigger(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            focus: FocusHandle,
+            confirmed: Rc<Cell<usize>>,
+            trigger_clicks: Rc<Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let confirmed = self.confirmed.clone();
+                let trigger_clicks = self.trigger_clicks.clone();
+                div().size_full().child(
+                    el_popconfirm()
+                        .id("popconfirm-keyboard")
+                        .title("Delete this item?")
+                        .child(
+                            el_button()
+                                .id("trigger")
+                                .focus_handle(self.focus.clone())
+                                .label("Delete")
+                                .onclick(move |_, _, _| {
+                                    trigger_clicks.set(trigger_clicks.get() + 1);
+                                }),
+                        )
+                        .onconfirm(move |_, _| confirmed.set(confirmed.get() + 1)),
+                )
+            }
+        }
+
+        let confirmed = Rc::new(Cell::new(0));
+        let trigger_clicks = Rc::new(Cell::new(0));
+        let (host, view) = cx.add_window_view({
+            let confirmed = confirmed.clone();
+            let trigger_clicks = trigger_clicks.clone();
+            move |_, cx| Harness {
+                focus: cx.focus_handle().tab_stop(true),
+                confirmed,
+                trigger_clicks,
+            }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+
+        let focus = host.read_with(view, |harness, _| harness.focus.clone());
+        view.update(|window, cx| focus.focus(window, cx));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+
+        let enter = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(view.debug_bounds("tooltip-popup").is_some());
+
+        view.simulate_event(gpui::KeyUpEvent {
+            keystroke: enter.clone(),
+        });
+        view.run_until_parked();
+        assert_eq!(trigger_clicks.get(), 0);
+        assert_eq!(confirmed.get(), 0);
+
+        let escape = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("escape", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: escape,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(view.debug_bounds("tooltip-popup").is_none());
+        assert!(view.update(|window, _| focus.is_focused(window)));
+
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(view.debug_bounds("tooltip-popup").is_some());
+        assert!(!view.update(|window, _| focus.is_focused(window)));
+        view.simulate_event(gpui::KeyUpEvent {
+            keystroke: enter.clone(),
+        });
+        view.run_until_parked();
+        assert_eq!(confirmed.get(), 0);
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert_eq!(confirmed.get(), 1);
+        assert_eq!(trigger_clicks.get(), 0);
+        assert!(view.debug_bounds("tooltip-popup").is_none());
+        assert!(view.update(|window, _| focus.is_focused(window)));
     }
 }

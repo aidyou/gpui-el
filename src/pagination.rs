@@ -335,9 +335,7 @@ impl RenderOnce for Pagination {
                         .hover(move |style| style.border_color(primary).text_color(primary))
                         .focus_visible(move |style| style.border_color(primary).border_2())
                 })
-                .when(!enabled, |el| {
-                    el.cursor(gpui::CursorStyle::OperationNotAllowed)
-                })
+                .when(!enabled, |el| el.cursor(gpui::CursorStyle::Arrow))
                 .child(el_icon(if forward { "arrow-right" } else { "arrow-left" }).size(12.));
             if enabled {
                 let handler = onchange.clone();
@@ -452,11 +450,11 @@ impl RenderOnce for Pagination {
                                     .text_size(px(font_size))
                                     .aria_selected(active)
                                     .role(gpui::Role::Button)
-                                    .aria_label(format!("{} {page}", locale.pagination_page()));
+                                    .aria_label(format!("{} {page}", locale.pagination_page()))
+                                    .child(page.to_string());
                                 if !disabled && !active {
                                     let handler = onchange.clone();
                                     element = element
-                                        .cursor_pointer()
                                         .focusable()
                                         .tab_stop(true)
                                         .hover(move |style| {

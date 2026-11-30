@@ -48,8 +48,8 @@ pub enum CarouselIndicatorPosition {
 /// Indicator activation behavior.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CarouselTrigger {
-    #[default]
     Hover,
+    #[default]
     Click,
 }
 
@@ -60,10 +60,11 @@ struct CarouselState {
     transition_started: Option<Instant>,
     last_autoplay: Option<Instant>,
     hovered: bool,
+    focus: gpui::FocusHandle,
 }
 
 impl CarouselState {
-    fn new(active: usize) -> Self {
+    fn new(active: usize, focus: gpui::FocusHandle) -> Self {
         Self {
             active,
             shown: active as f32,
@@ -71,6 +72,7 @@ impl CarouselState {
             transition_started: None,
             last_autoplay: None,
             hovered: false,
+            focus,
         }
     }
 
@@ -298,8 +300,9 @@ impl RenderOnce for Carousel {
         let colors = theme.colors();
         let len = self.items.len();
         let initial = self.initial_index.min(len.saturating_sub(1));
-        let state =
-            window.use_keyed_state(self.id.clone(), cx, move |_, _| CarouselState::new(initial));
+        let state = window.use_keyed_state(self.id.clone(), cx, move |_, cx| {
+            CarouselState::new(initial, cx.focus_handle())
+        });
         if let Some(active) = self.active {
             let active = active.min(len.saturating_sub(1));
             if state.read(cx).active != active {
@@ -307,6 +310,7 @@ impl RenderOnce for Carousel {
             }
         }
         let hovered = state.read(cx).hovered;
+        let keyboard_focused = state.read(cx).focus.contains_focused(window, cx);
         let reduced = Theme::motion_reduced(cx);
         let mut shown = state.read(cx).shown;
         let mut transitioning = false;
@@ -336,7 +340,8 @@ impl RenderOnce for Carousel {
             && len > 1
             && !reduced
             && window.is_window_active()
-            && !(self.pause_on_hover && hovered);
+            && !(self.pause_on_hover && hovered)
+            && !keyboard_focused;
         if autoplay_active {
             let now = Instant::now();
             let elapsed = state
@@ -372,7 +377,43 @@ impl RenderOnce for Carousel {
             .relative()
             .w_full()
             .flex()
-            .flex_col();
+            .flex_col()
+            .track_focus(&state.read(cx).focus)
+            .tab_stop(true)
+            .focusable()
+            .on_key_down({
+                let state = state.clone();
+                let onchange = self.onchange.clone();
+                move |event: &gpui::KeyDownEvent, window, cx| {
+                    let key = event.keystroke.key.as_str();
+                    let forward = matches!(key, "right" | "down");
+                    let backward = matches!(key, "left" | "up");
+                    let target = if key == "home" {
+                        Some(0)
+                    } else if key == "end" {
+                        Some(len.saturating_sub(1))
+                    } else if forward || backward {
+                        let current = state.read(cx).active;
+                        Some(step_index(current, len, forward, self.loop_))
+                    } else {
+                        None
+                    };
+                    let Some(target) = target else {
+                        return;
+                    };
+                    let old = state.read(cx).active;
+                    if target == old {
+                        return;
+                    }
+                    state.update(cx, |state, _| state.set_active(target));
+                    if let Some(handler) = onchange.as_ref() {
+                        handler(target, old, window, cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            });
         let mut viewport = div()
             .id((self.id.clone(), "viewport"))
             .debug_selector(|| "carousel-viewport".into())
@@ -536,14 +577,10 @@ impl RenderOnce for Carousel {
                     .id((self.id.clone(), format!("indicator-{index}")))
                     .debug_selector(move || format!("carousel-indicator-{index}"))
                     .w(px(30.))
-                    .h(px(2.))
-                    .rounded(px(1.))
-                    .bg(if index == active {
-                        colors.brand
-                    } else {
-                        colors.text_secondary
-                    })
-                    .opacity(if index == active { 1. } else { 0.48 })
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .role(gpui::Role::Button)
                     .aria_label(
                         label
@@ -552,8 +589,19 @@ impl RenderOnce for Carousel {
                     )
                     .focusable()
                     .tab_stop(true)
-                    .cursor_pointer()
                     .focus_visible(move |style| style.border_color(colors.focus).border_2())
+                    .child(
+                        div()
+                            .w(px(24.))
+                            .h(px(2.))
+                            .rounded(px(1.))
+                            .bg(if index == active {
+                                colors.brand
+                            } else {
+                                colors.text_secondary
+                            })
+                            .opacity(if index == active { 1. } else { 0.48 }),
+                    )
                     .on_hover(move |hovered, window, cx| {
                         if *hovered && trigger == CarouselTrigger::Hover {
                             let old = hover_state.read(cx).active;

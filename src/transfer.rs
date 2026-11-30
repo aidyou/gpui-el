@@ -294,6 +294,8 @@ pub struct Transfer {
     left_empty: Option<AnyElement>,
     right_empty: Option<AnyElement>,
     item_render: Option<ItemRender>,
+    panel_width: f32,
+    panel_height: f32,
     onchange: Option<ChangeHandler>,
     onleftcheckchange: Option<CheckHandler>,
     onrightcheckchange: Option<CheckHandler>,
@@ -322,6 +324,8 @@ impl Default for Transfer {
             left_empty: None,
             right_empty: None,
             item_render: None,
+            panel_width: 200.,
+            panel_height: 246.,
             onchange: None,
             onleftcheckchange: None,
             onrightcheckchange: None,
@@ -332,6 +336,26 @@ impl Default for Transfer {
 impl Transfer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets each panel width in logical pixels.
+    pub fn panel_width(mut self, width: f32) -> Self {
+        self.panel_width = if width.is_finite() {
+            width.max(160.)
+        } else {
+            200.
+        };
+        self
+    }
+
+    /// Sets each panel list height in logical pixels.
+    pub fn panel_height(mut self, height: f32) -> Self {
+        self.panel_height = if height.is_finite() {
+            height.max(120.)
+        } else {
+            246.
+        };
+        self
     }
 
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
@@ -451,6 +475,8 @@ impl RenderOnce for Transfer {
             mut left_empty,
             mut right_empty,
             item_render,
+            panel_width,
+            panel_height,
             onchange,
             onleftcheckchange,
             onrightcheckchange,
@@ -497,7 +523,7 @@ impl RenderOnce for Transfer {
                     .all(|item| checked.contains(&item.key));
             let mut root = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), side.into()))
-                .w(px(200.))
+                .w(px(panel_width))
                 .flex_col()
                 .rounded(px(4.))
                 .border_1()
@@ -591,7 +617,7 @@ impl RenderOnce for Transfer {
                     format!("{side}-list").into(),
                 ))
                 .debug_selector(move || format!("transfer-{side}-list"))
-                .h(px(246.))
+                .h(px(panel_height))
                 .py(px(6.))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)

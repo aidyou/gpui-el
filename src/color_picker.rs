@@ -442,6 +442,30 @@ impl ColorPickerState {
         if self.props.disabled {
             return false;
         }
+        if self.open {
+            let (hue, saturation, value) = self.color.to_hsv();
+            let next = match key {
+                "left" => (hue - 0.01, saturation, value),
+                "right" => (hue + 0.01, saturation, value),
+                "up" => (hue, saturation, value + 0.01),
+                "down" => (hue, saturation, value - 0.01),
+                "pageup" => (hue, saturation + 0.05, value),
+                "pagedown" => (hue, saturation - 0.05, value),
+                _ => return self.key_fallback(key, window, cx),
+            };
+            self.color = Color::from_hsv(
+                next.0.rem_euclid(1.),
+                next.1.clamp(0., 1.),
+                next.2.clamp(0., 1.),
+                self.color.a,
+            );
+            self.update_color(self.color, window, cx);
+            return true;
+        }
+        self.key_fallback(key, window, cx)
+    }
+
+    fn key_fallback(&mut self, key: &str, window: &mut Window, cx: &mut App) -> bool {
         match key {
             "enter" | "space" => {
                 self.set_open(!self.open, window, cx);
@@ -1068,7 +1092,6 @@ impl RenderOnce for ColorPicker {
                                     inset: false,
                                 }])
                             })
-                            .cursor_pointer()
                             .on_click({
                                 let state = state.clone();
                                 move |_, window, cx| {

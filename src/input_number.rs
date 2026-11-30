@@ -967,7 +967,7 @@ impl RenderOnce for InputNumber {
                 .bg(control_bg)
                 .text_color(control_color)
                 .track_focus(&focus)
-                .tab_stop(!control_disabled)
+                .tab_stop(false)
                 .aria_label(label)
                 .child(icon.size(icon_size))
                 .when(control_disabled, |el| el.cursor_not_allowed())

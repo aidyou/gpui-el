@@ -490,7 +490,6 @@ impl RenderOnce for Tour {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .text_color(card_text)
                     .focusable()
                     .tab_stop(true)

@@ -1,8 +1,8 @@
 use std::f32::consts::TAU;
 
 use gpui::{
-    AnyElement, App, ElementId, Hsla, IntoElement, ParentElement, PathBuilder, RenderOnce,
-    SharedString, Window, canvas, div, point, prelude::*, px,
+    AnyElement, App, ElementId, FocusHandle, Hsla, IntoElement, ParentElement, PathBuilder,
+    RenderOnce, SharedString, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -57,8 +57,10 @@ impl LoadingMotion {
     }
 }
 
-/// Creates an inactive scoped mask. It blocks pointers, not keyboard focus.
-/// Assign a stable, sibling-unique ID when repeated at the same call site.
+/// Creates an inactive scoped mask. When activated and given a stable ID, the
+/// mask moves focus to itself, traps Tab, and restores the previous focus when
+/// it closes. Assign a stable, sibling-unique ID when repeated at the same
+/// call site.
 #[track_caller]
 pub fn el_loading() -> Loading {
     Loading::new(ElementId::CodeLocation(*std::panic::Location::caller()))
@@ -84,6 +86,22 @@ pub struct Loading {
 enum Indicator {
     Element(AnyElement),
     Icon(Icon),
+}
+
+struct LoadingState {
+    focus: FocusHandle,
+    last_active: bool,
+    previous_focus: Option<gpui::WeakFocusHandle>,
+}
+
+impl LoadingState {
+    fn new(cx: &mut gpui::Context<Self>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            last_active: false,
+            previous_focus: None,
+        }
+    }
 }
 
 impl Loading {
@@ -200,7 +218,42 @@ impl ParentElement for Loading {
 }
 
 impl RenderOnce for Loading {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = self.id.clone().map(|id| {
+            window.use_keyed_state((id, "loading-focus"), cx, |_, cx| LoadingState::new(cx))
+        });
+        if let Some(state) = &focus {
+            let last_active = state.read(cx).last_active;
+            if self.active != last_active {
+                if self.active {
+                    let previous = window.focused(cx).map(|focus| focus.downgrade());
+                    let mask_focus = state.read(cx).focus.clone();
+                    state.update(cx, |state, _| {
+                        state.last_active = true;
+                        state.previous_focus = previous;
+                    });
+                    window.defer(cx, move |window, cx| {
+                        if mask_focus.is_rendered(window) {
+                            mask_focus.focus(window, cx);
+                        }
+                    });
+                } else {
+                    let previous = state.update(cx, |state, _| {
+                        state.last_active = false;
+                        state.previous_focus.take()
+                    });
+                    if let Some(previous) = previous {
+                        window.defer(cx, move |window, cx| {
+                            if let Some(previous) = previous.upgrade()
+                                && previous.is_rendered(window)
+                            {
+                                previous.focus(window, cx);
+                            }
+                        });
+                    }
+                }
+            }
+        }
         let root = div()
             .relative()
             .when(self.fullscreen, |el| el.size_full())
@@ -240,37 +293,51 @@ impl RenderOnce for Loading {
             .clone()
             .unwrap_or_else(|| Locale::current(cx).button_loading().into());
         // Center the horizontal pair, or center the spinner with text beneath it.
-        finish(
-            root.child(
+        let mut mask = div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(background)
+            .id("loading-mask")
+            .role(gpui::Role::Status)
+            .aria_label(aria)
+            .text_color(color)
+            .child(
                 div()
                     .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(background)
-                    .id("loading-mask")
-                    .role(gpui::Role::Status)
-                    .aria_label(aria)
-                    .text_color(color)
-                    .child(
-                        div()
-                            .absolute()
-                            .when(self.horizontal, |el| {
-                                el.inset_0().justify_center().gap(px(8.)).px(px(8.))
-                            })
-                            .when(!self.horizontal, |el| {
-                                el.top(gpui::relative(0.5))
-                                    .mt(px(-size / 2.))
-                                    .flex_col()
-                                    .gap(px(3.))
-                            })
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .child(indicator)
-                            .children(text),
-                    ),
-            ),
-        )
+                    .when(self.horizontal, |el| {
+                        el.inset_0().justify_center().gap(px(8.)).px(px(8.))
+                    })
+                    .when(!self.horizontal, |el| {
+                        el.top(gpui::relative(0.5))
+                            .mt(px(-size / 2.))
+                            .flex_col()
+                            .gap(px(3.))
+                    })
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .child(indicator)
+                    .children(text),
+            );
+        if let Some(state) = &focus {
+            let mask_focus = state.read(cx).focus.clone();
+            mask = mask
+                .track_focus(&mask_focus)
+                .tab_stop(false)
+                .focusable()
+                .on_key_down({
+                    let mask_focus = mask_focus.clone();
+                    move |event, window, cx| {
+                        if event.keystroke.key == "tab" {
+                            mask_focus.focus(window, cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }
+                });
+        }
+        finish(root.child(mask))
     }
 }
 
@@ -547,5 +614,89 @@ mod tests {
         let loading = loading.v_text("below");
         assert!(!loading.horizontal);
         assert_eq!(loading.spinner, LoadingSpinner::Dots);
+    }
+
+    #[gpui::test]
+    fn active_mask_takes_and_restores_keyboard_focus(cx: &mut gpui::TestAppContext) {
+        use std::{cell::Cell, rc::Rc};
+
+        struct Harness {
+            active: Rc<Cell<bool>>,
+            focus: FocusHandle,
+            clicks: Rc<Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let clicks = self.clicks.clone();
+                div().w(px(400.)).h(px(200.)).child(
+                    el_loading()
+                        .id("loading-focus")
+                        .active(self.active.get())
+                        .child(
+                            div().size_full().child(
+                                crate::el_button()
+                                    .id("loading-under")
+                                    .focus_handle(self.focus.clone())
+                                    .label("Under")
+                                    .onclick(move |_, _, _| clicks.set(clicks.get() + 1)),
+                            ),
+                        ),
+                )
+            }
+        }
+
+        let active = Rc::new(Cell::new(false));
+        let clicks = Rc::new(Cell::new(0));
+        let (host, view) = cx.add_window_view({
+            let active = active.clone();
+            let clicks = clicks.clone();
+            move |_, cx| Harness {
+                active,
+                focus: cx.focus_handle().tab_stop(true),
+                clicks,
+            }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let focus = host.read_with(view, |harness, _| harness.focus.clone());
+        view.update(|window, cx| {
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(view.update(|window, _| focus.is_focused(window)));
+
+        host.update(view, |harness, cx| {
+            harness.active.set(true);
+            cx.notify();
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(!view.update(|window, _| focus.is_focused(window)));
+
+        let tab = view
+            .update(|_, cx| gpui::Keystroke::parse_with_os("tab", cx.platform_info().os).unwrap());
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: tab,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        let enter = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        assert_eq!(clicks.get(), 0);
+
+        host.update(view, |harness, cx| {
+            harness.active.set(false);
+            cx.notify();
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(view.update(|window, _| focus.is_focused(window)));
     }
 }

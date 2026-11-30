@@ -553,7 +553,6 @@ impl RenderOnce for Rate {
         }
         let exit_state = state.clone();
         root = root
-            .cursor_pointer()
             .focusable()
             .tab_stop(true)
             .on_mouse_exit(move |_, _, cx| {

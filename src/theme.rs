@@ -45,6 +45,13 @@ pub struct SemanticColors {
     pub surface: Hsla,
     pub surface_overlay: Hsla,
     pub surface_muted: Hsla,
+    /// Neutralized accent used when the window is not key/active. macOS turns
+    /// a primary button or switch track gray in an inactive window; Windows
+    /// and Linux may keep more of the accent, but the neutral pair is safe for
+    /// all three. Components opt in only while `window.is_window_active()` is
+    /// false.
+    pub inactive_accent: Hsla,
+    pub inactive_on_accent: Hsla,
     /// Inverted hint surface and foreground used by compact tooltips such as
     /// button/slider/table hints. Light themes use a dark hint; dark themes
     /// use a light one, so the pair stays readable without component-local
@@ -323,6 +330,8 @@ impl Theme {
                 .unwrap_or_else(|| rgb(self.background()).into()),
             surface_overlay: rgb(self.overlay_background()).into(),
             surface_muted: rgb(self.fill(Fill::Light)).into(),
+            inactive_accent: rgb(self.border(false)).into(),
+            inactive_on_accent: text_primary,
             inverse_surface: rgb(if self.dark {
                 if self.high_contrast { WHITE } else { 0xe5eaf3 }
             } else if self.high_contrast {
@@ -601,9 +610,9 @@ pub mod tokens {
     /// control with a 20 pt minimum; KDE Breeze tool buttons and inputs sit at
     /// 28 px as well.
     pub mod control_height {
-        pub const SMALL: f32 = 20.;
-        pub const DEFAULT: f32 = 28.;
-        pub const LARGE: f32 = 32.;
+        pub const SMALL: f32 = 24.;
+        pub const DEFAULT: f32 = 32.;
+        pub const LARGE: f32 = 40.;
     }
 
     /// Element Plus Space `SIZE_MAP` (`components/space/src/use-space.ts`).
@@ -706,6 +715,10 @@ mod tests {
         // documented baseline deviation the high-contrast path must fix.
         let baseline = SemanticColors::contrast_ratio(light.on_brand, light.brand);
         assert!(baseline < 3.0, "baseline contrast {baseline}");
+        assert!(
+            SemanticColors::contrast_ratio(light.inactive_on_accent, light.inactive_accent) >= 4.5,
+            "inactive accent contrast"
+        );
 
         let high = Theme::light().high_contrast(true).colors();
         assert!(high.high_contrast);

@@ -373,7 +373,6 @@ impl RenderOnce for Tag {
         if let Some(handler) = self.on_click {
             root = root
                 .role(gpui::Role::Button)
-                .cursor_pointer()
                 .focusable()
                 .tab_stop(true)
                 // Upstream gives the tag itself no focus style; a visible
@@ -418,7 +417,7 @@ fn close_button(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(metrics.icon_size))
+        .size(px(metrics.icon_size.max(20.)))
         .rounded_full()
         .text_color(rgb(palette.text))
         .child(Icon::named("close").size(metrics.close_icon))
@@ -436,7 +435,6 @@ fn close_button(
         .aria_label(locale.tag_close());
     if let Some(handler) = handler {
         button = button
-            .cursor_pointer()
             .focusable()
             .tab_stop(true)
             // Upstream stops the click on the close button so the tag's own
@@ -659,7 +657,6 @@ impl RenderOnce for CheckTag {
         if let Some(handler) = self.onchange {
             root = root
                 .role(gpui::Role::Button)
-                .cursor_pointer()
                 .focusable()
                 .tab_stop(true)
                 // Upstream exposes no focus or state semantics at all; the

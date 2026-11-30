@@ -831,7 +831,6 @@ impl RenderOnce for TreeSelect {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .cursor_pointer()
                             .child(
                                 el_icon(if expanded {
                                     "arrow-down"

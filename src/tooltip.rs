@@ -70,6 +70,11 @@ pub struct Tooltip {
     accessibility_label: Option<SharedString>,
     /// Focusable trigger/container for [`TooltipTrigger::Focus`].
     focus_handle: Option<FocusHandle>,
+    /// Focus target inside the popup. Click/context-menu popovers move focus
+    /// here; hover tooltips never steal focus.
+    content_focus: Option<FocusHandle>,
+    /// Opens on Enter/Space pressed in the trigger subtree.
+    activation: bool,
     onshow: Option<Handler>,
     onhide: Option<Handler>,
     /// Lets a menu-style owner open on a key pressed while the trigger has
@@ -91,7 +96,7 @@ impl Default for Tooltip {
             content: String::new().into_any_element(),
             placement: PopupPlacement::Bottom,
             fallback_placements: Vec::new(),
-            effect: TooltipEffect::Dark,
+            effect: TooltipEffect::Light,
             trigger: TooltipTrigger::Hover,
             visible: None,
             disabled: false,
@@ -99,14 +104,16 @@ impl Default for Tooltip {
             width: None,
             padding_x: 11.,
             padding_y: 5.,
-            show_arrow: true,
-            enterable: true,
-            shadow: false,
-            show_after: Duration::ZERO,
+            show_arrow: false,
+            enterable: false,
+            shadow: true,
+            show_after: Duration::from_millis(100),
             hide_after: Duration::from_millis(200),
             auto_close: Duration::ZERO,
             accessibility_label: None,
             focus_handle: None,
+            content_focus: None,
+            activation: false,
             onshow: None,
             onhide: None,
             on_trigger_key: None,
@@ -198,6 +205,12 @@ impl Tooltip {
         self
     }
 
+    /// Delay before a hover-triggered tooltip appears.
+    ///
+    /// Defaults to 100 ms and only applies to [`TooltipTrigger::Hover`];
+    /// click, focus, and context-menu triggers open immediately. Native macOS
+    /// tooltips feel effectively immediate, so keep this short, or pass
+    /// [`Duration::ZERO`] for no delay.
     pub fn show_after(mut self, delay: Duration) -> Self {
         self.show_after = delay;
         self
@@ -219,6 +232,19 @@ impl Tooltip {
 
     pub fn auto_close(mut self, duration: Duration) -> Self {
         self.auto_close = duration;
+        self
+    }
+
+    /// Moves focus into a click/context-menu popup when it opens, and restores
+    /// the previous focus when it closes. Hover tooltips never take focus.
+    pub(crate) fn content_focus(mut self, handle: FocusHandle) -> Self {
+        self.content_focus = Some(handle);
+        self
+    }
+
+    /// Opens on Enter/Space pressed inside the trigger subtree.
+    pub(crate) fn open_on_trigger_activation(mut self) -> Self {
+        self.activation = true;
         self
     }
 
@@ -257,6 +283,10 @@ struct TooltipState {
     show_task: Option<gpui::Task<()>>,
     hide_task: Option<gpui::Task<()>>,
     auto_task: Option<gpui::Task<()>>,
+    /// Open state seen by the last render, for one-shot focus movement.
+    last_open: bool,
+    /// Focus owner before a click/keyboard popup opened.
+    previous_focus: Option<gpui::WeakFocusHandle>,
     /// The modal layer this popup belongs to, captured when it opened.
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
@@ -377,6 +407,48 @@ impl RenderOnce for Tooltip {
             );
         }
         let open = state.read(cx).open && !self.disabled;
+        let should_focus_content = !self.disabled
+            && self.content_focus.is_some()
+            && matches!(
+                self.trigger,
+                TooltipTrigger::Click | TooltipTrigger::ContextMenu
+            );
+        let last_open = state.read(cx).last_open;
+        if open != last_open {
+            if open {
+                let previous = if should_focus_content {
+                    window.focused(cx).map(|focus| focus.downgrade())
+                } else {
+                    None
+                };
+                let content_focus = self.content_focus.clone();
+                state.update(cx, |state, _| {
+                    state.last_open = true;
+                    state.previous_focus = previous;
+                });
+                if should_focus_content && let Some(focus) = content_focus {
+                    window.defer(cx, move |window, cx| {
+                        if focus.is_rendered(window) {
+                            focus.focus(window, cx);
+                        }
+                    });
+                }
+            } else {
+                let previous = state.update(cx, |state, _| {
+                    state.last_open = false;
+                    state.previous_focus.take()
+                });
+                if let Some(previous) = previous {
+                    window.defer(cx, move |window, cx| {
+                        if let Some(previous) = previous.upgrade()
+                            && previous.is_rendered(window)
+                        {
+                            previous.focus(window, cx);
+                        }
+                    });
+                }
+            }
+        }
         let priority = layers::sync(window, cx, open, &state, |state| &state.layer);
         let theme = Theme::current(cx);
         let onhide = self.onhide.clone();
@@ -428,7 +500,35 @@ impl RenderOnce for Tooltip {
                 let state = state.clone();
                 let close = self.visible.is_none();
                 let trigger_key = self.on_trigger_key.clone();
+                let activation = self.activation && self.visible.is_none() && !self.disabled;
+                let context_menu = self.trigger == TooltipTrigger::ContextMenu
+                    && self.visible.is_none()
+                    && !self.disabled;
+                let auto_close = self.auto_close;
+                let onshow = self.onshow.clone();
+                let onhide = self.onhide.clone();
                 move |event, window, cx| {
+                    let context_key = event.keystroke.key == "contextmenu"
+                        || event.keystroke.key == "menu"
+                        || (event.keystroke.key == "f10" && event.keystroke.modifiers.shift);
+                    if (activation
+                        && !state.read(cx).open
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space"))
+                        || (context_menu && !state.read(cx).open && context_key)
+                    {
+                        apply_open(
+                            state.clone(),
+                            true,
+                            auto_close,
+                            onshow.clone(),
+                            onhide.clone(),
+                            cx,
+                        );
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        window.refresh();
+                        return;
+                    }
                     if let Some(handler) = &trigger_key {
                         handler(event, window, cx);
                     }
@@ -450,7 +550,7 @@ impl RenderOnce for Tooltip {
             if focused && !state.read(cx).open && self.visible.is_none() {
                 schedule_show(
                     state.clone(),
-                    self.show_after,
+                    Duration::ZERO,
                     self.auto_close,
                     self.onshow.clone(),
                     self.onhide.clone(),
@@ -511,7 +611,6 @@ impl RenderOnce for Tooltip {
                 }),
                 TooltipTrigger::Click => root.on_mouse_down(MouseButton::Left, {
                     let state = state.clone();
-                    let show_after = self.show_after;
                     let auto_close = self.auto_close;
                     let onshow = self.onshow.clone();
                     let onhide = self.onhide.clone();
@@ -528,7 +627,7 @@ impl RenderOnce for Tooltip {
                         } else {
                             schedule_show(
                                 state.clone(),
-                                show_after,
+                                Duration::ZERO,
                                 auto_close,
                                 onshow.clone(),
                                 onhide.clone(),
@@ -540,7 +639,6 @@ impl RenderOnce for Tooltip {
                 }),
                 TooltipTrigger::Focus if !has_focus_handle => root.on_key_down({
                     let state = state.clone();
-                    let show_after = self.show_after;
                     let auto_close = self.auto_close;
                     let onshow = self.onshow.clone();
                     let onhide = self.onhide.clone();
@@ -548,7 +646,7 @@ impl RenderOnce for Tooltip {
                         if matches!(event.keystroke.key.as_ref(), "enter" | "space") {
                             schedule_show(
                                 state.clone(),
-                                show_after,
+                                Duration::ZERO,
                                 auto_close,
                                 onshow.clone(),
                                 onhide.clone(),
@@ -561,14 +659,13 @@ impl RenderOnce for Tooltip {
                 TooltipTrigger::Focus => root,
                 TooltipTrigger::ContextMenu => root.on_mouse_down(MouseButton::Right, {
                     let state = state.clone();
-                    let show_after = self.show_after;
                     let auto_close = self.auto_close;
                     let onshow = self.onshow.clone();
                     let onhide = self.onhide.clone();
                     move |_, window, cx| {
                         schedule_show(
                             state.clone(),
-                            show_after,
+                            Duration::ZERO,
                             auto_close,
                             onshow.clone(),
                             onhide.clone(),
@@ -618,11 +715,12 @@ impl RenderOnce for Tooltip {
                     "popup".into(),
                 ))
                 .debug_selector(|| "tooltip-popup".into())
+                .role(gpui::Role::Tooltip)
                 .relative()
                 .flex()
                 .px(px(self.padding_x))
                 .py(px(self.padding_y))
-                .max_w(viewport.width - px(8.))
+                .max_w(px(320.).min(viewport.width - px(8.)))
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(border))
@@ -731,6 +829,15 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+    #[test]
+    fn hover_delay_defaults_to_100ms_and_remains_configurable() {
+        assert_eq!(Tooltip::default().show_after, Duration::from_millis(100));
+        assert_eq!(
+            Tooltip::default().show_after(Duration::ZERO).show_after,
+            Duration::ZERO
+        );
+    }
+
     #[gpui::test]
     fn hover_opens_and_delayed_hide_closes(cx: &mut gpui::TestAppContext) {
         struct Harness {
@@ -744,6 +851,7 @@ mod tests {
                 div().size_full().child(
                     el_tooltip()
                         .id("tooltip")
+                        .show_after(Duration::ZERO)
                         .content("Native tooltip")
                         .child(div().id("trigger").w(px(120.)).h(px(40.)))
                         .onshow(move |_| shown.set(shown.get() + 1))
@@ -786,6 +894,7 @@ mod tests {
                             .id("focus-tooltip")
                             .trigger(TooltipTrigger::Focus)
                             .focus_handle(self.trigger.clone())
+                            .show_after(Duration::ZERO)
                             .hide_after(Duration::ZERO)
                             .content("Focus tooltip")
                             .child(

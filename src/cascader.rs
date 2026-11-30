@@ -1122,7 +1122,6 @@ impl RenderOnce for Cascader {
                             .text_size(px(14.))
                             .whitespace_nowrap()
                             .truncate()
-                            .cursor_pointer()
                             .when(active, |el| {
                                 el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                             })

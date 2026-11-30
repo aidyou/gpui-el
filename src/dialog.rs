@@ -1115,9 +1115,7 @@ impl RenderOnce for Dialog {
                         .id(child_id("backdrop"))
                         .absolute()
                         .inset_0()
-                        .when_some(self.backdrop_radius, |el, radius| {
-                            el.rounded(px(radius))
-                        })
+                        .when_some(self.backdrop_radius, |el, radius| el.rounded(px(radius)))
                         .occlude()
                         .on_scroll(|_, _, cx| cx.stop_propagation())
                         .when(self.show_backdrop, |el| {
@@ -1586,7 +1584,7 @@ mod tests {
         assert_eq!(title.size.height, px(44.), "compact sheet title row");
         assert_eq!(
             close.size,
-            gpui::size(px(28.), px(28.)),
+            gpui::size(px(32.), px(32.)),
             "close keeps a desktop hit target"
         );
 

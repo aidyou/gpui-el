@@ -33,6 +33,22 @@ type LoadHandler = Rc<dyn Fn(&TreeNode, &mut Window, &mut App) -> Vec<TreeNode>>
 type MoveHandler = Rc<dyn Fn(&SharedString, &SharedString, &mut Window, &mut App)>;
 type FilterMethod = Rc<dyn Fn(&TreeNode, &str) -> bool>;
 
+struct TreeHint(SharedString);
+
+impl gpui::Render for TreeHint {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let colors = Theme::current(cx).colors();
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(tokens::radius::SMALL))
+            .bg(colors.inverse_surface)
+            .text_color(colors.inverse_text)
+            .text_size(px(tokens::font_size::SMALL))
+            .child(self.0.clone())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CheckState {
     Unchecked,
@@ -71,6 +87,7 @@ struct TreeState {
     loaded_children: BTreeMap<SharedString, Vec<TreeNode>>,
     loading: BTreeSet<SharedString>,
     query: String,
+    typeahead: String,
 }
 
 impl TreeState {
@@ -94,6 +111,7 @@ impl TreeState {
             loaded_children: BTreeMap::new(),
             loading: BTreeSet::new(),
             query: String::new(),
+            typeahead: String::new(),
         }
     }
 
@@ -258,7 +276,24 @@ impl TreeState {
                 self.select(row.node.value().clone());
                 return (true, None);
             }
-            _ => return (false, None),
+            _ => {
+                let Some(ch) = event.keystroke.key_char.as_deref().filter(|ch| {
+                    ch.chars().count() == 1 && !ch.chars().next().is_some_and(char::is_control)
+                }) else {
+                    self.typeahead.clear();
+                    return (false, None);
+                };
+                self.typeahead.push_str(ch);
+                let needle = self.typeahead.to_lowercase();
+                let target = rows.iter().find(|row| {
+                    !row.node.is_disabled() && row.node.label().to_lowercase().starts_with(&needle)
+                });
+                let Some(target) = target else {
+                    return (false, None);
+                };
+                self.active = Some(target.node.value().clone());
+                return (true, None);
+            }
         }
         (true, None)
     }
@@ -417,6 +452,16 @@ fn visible_window(rows_len: usize, offset: f32, max_height: f32) -> (usize, usiz
     let visible = (max_height / ROW_HEIGHT).ceil() as usize + 4;
     let first = ((offset / ROW_HEIGHT).floor().max(0.) as usize).saturating_sub(2);
     (first, (first + visible).min(rows_len))
+}
+
+fn reveal_row(scroll: &gpui::ScrollHandle, index: usize, viewport: f32) {
+    let top = index as f32 * ROW_HEIGHT;
+    let current = -f32::from(scroll.offset().y);
+    if top < current {
+        scroll.set_offset(gpui::point(px(0.), px(-top)));
+    } else if top + ROW_HEIGHT > current + viewport {
+        scroll.set_offset(gpui::point(px(0.), px(-(top + ROW_HEIGHT - viewport))));
+    }
 }
 
 fn can_move(nodes: &[TreeNode], dragged: &SharedString, target: &SharedString) -> bool {
@@ -705,7 +750,17 @@ impl RenderOnce for Tree {
         let scroll = state.read(cx).scroll.clone();
         let theme = Theme::current(cx);
         let colors = theme.colors();
-        let selected_bg = rgb(theme.tint(colors.brand_u32(), 9));
+        let mac_inactive = cfg!(target_os = "macos") && !window.is_window_active();
+        let selected_bg = if mac_inactive {
+            rgb(theme.fill(crate::theme::Fill::Base))
+        } else {
+            rgb(theme.tint(colors.brand_u32(), 9))
+        };
+        let selected_text = if mac_inactive {
+            colors.text_primary
+        } else {
+            colors.brand
+        };
         let hover_bg = rgb(theme.fill(crate::theme::Fill::Light));
         let max_height = self.height.unwrap_or(320.).max(ROW_HEIGHT);
         let virtualize = rows.len() > 50;
@@ -759,15 +814,19 @@ impl RenderOnce for Tree {
                 .text_size(px(14.))
                 .whitespace_nowrap()
                 .truncate()
-                .role(gpui::Role::ListItem)
+                .role(gpui::Role::TreeItem)
                 .aria_label(row.node.label().clone())
                 .aria_level(row.depth + 1)
                 .aria_selected(is_selected)
                 .when(has_children, |el| el.aria_expanded(is_open))
+                .tooltip({
+                    let label = row.node.label().clone();
+                    move |_, cx| cx.new(|_| TreeHint(label.clone())).into()
+                })
                 .text_color(if row.node.is_disabled() {
                     rgb(theme.disabled_text())
                 } else if is_selected {
-                    colors.brand.to_rgb()
+                    selected_text.to_rgb()
                 } else {
                     rgb(theme.regular_text())
                 })
@@ -872,7 +931,6 @@ impl RenderOnce for Tree {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .cursor_pointer()
                         .role(gpui::Role::Button)
                         .aria_label(row.node.label().clone())
                         .aria_expanded(is_open)
@@ -937,7 +995,7 @@ impl RenderOnce for Tree {
             .flex()
             .flex_col()
             .w_full()
-            .role(gpui::Role::List)
+            .role(gpui::Role::Tree)
             .when_some(self.accessibility_label, |el, label| el.aria_label(label))
             .track_focus(&focus)
             .tab_stop(true)
@@ -949,11 +1007,20 @@ impl RenderOnce for Tree {
                 let state = state.clone();
                 let handler = self.onselectionchange;
                 let expand_handler = self.onexpand;
+                let scroll = scroll.clone();
+                let viewport = max_height;
                 move |event: &KeyDownEvent, window, cx| {
                     let before = state.read(cx).selected.clone();
                     let (handled, expanded) = state.update(cx, |state, _| state.key(event));
                     if !handled {
                         return;
+                    }
+                    if let Some(active) = state.read(cx).active.clone() {
+                        let rows = state.read(cx).visible_rows();
+                        if let Some(index) = rows.iter().position(|row| row.node.value() == &active)
+                        {
+                            reveal_row(&scroll, index, viewport);
+                        }
                     }
                     if let Some((key, open)) = expanded {
                         if open {
@@ -1026,6 +1093,7 @@ mod tests {
             loaded_children: BTreeMap::new(),
             loading: BTreeSet::new(),
             query: String::new(),
+            typeahead: String::new(),
         };
         state.select(SharedString::from("src"));
         state.select(SharedString::from("readme"));
@@ -1065,6 +1133,7 @@ mod tests {
             loaded_children: BTreeMap::new(),
             loading: BTreeSet::new(),
             query: String::new(),
+            typeahead: String::new(),
         };
         assert!(state.toggle_check(SharedString::from("src")));
         assert_eq!(state.selected.len(), 3);

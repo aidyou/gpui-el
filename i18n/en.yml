@@ -88,6 +88,10 @@ pagination:
   jump: Go to
   go: Go
   total: "Total {total}"
+input:
+  clear: Clear input
+  show_password: Show password
+  hide_password: Hide password
 input_number:
   increase: Increase
   decrease: Decrease

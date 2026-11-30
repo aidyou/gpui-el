@@ -345,7 +345,17 @@ impl RenderOnce for Switch {
         let active_text = self.active_text.clone();
         let inactive_text = self.inactive_text.clone();
         let core_width = core_width(self.width, &metrics);
-        let on = self.active_color.unwrap_or(colors.brand);
+        let active_window = window.is_window_active() || !cfg!(target_os = "macos");
+        let on = if active_window {
+            self.active_color.unwrap_or(colors.brand)
+        } else {
+            colors.inactive_accent
+        };
+        let on_text = if active_window {
+            colors.on_brand
+        } else {
+            colors.inactive_on_accent
+        };
         let off = self
             .inactive_color
             .unwrap_or_else(|| rgb(theme.border(false)).into());
@@ -473,7 +483,7 @@ impl RenderOnce for Switch {
                     .flex()
                     .items_center()
                     .text_size(px(tokens::font_size::SMALL))
-                    .text_color(colors.on_brand)
+                    .text_color(on_text)
                     .when(self.checked, |el| el.left(px(metrics.content_padding)))
                     .when(!self.checked, |el| el.right(px(metrics.content_padding)))
                     .overflow_hidden()
@@ -534,7 +544,6 @@ impl RenderOnce for Switch {
         let inactive_value = self.inactive_value.unwrap_or_else(|| "false".into());
         if onchange.is_some() || onvaluechange.is_some() {
             root = root
-                .cursor_pointer()
                 .focusable()
                 .tab_stop(true)
                 // Upstream outlines the core with the on color while the

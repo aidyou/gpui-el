@@ -904,7 +904,6 @@ impl RenderOnce for AutoComplete {
                             Some(render) => render(option),
                             None => option.label.clone().into_any_element(),
                         })
-                        .cursor_pointer()
                         .when(active, |el| {
                             el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                         })

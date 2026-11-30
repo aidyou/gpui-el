@@ -25,6 +25,7 @@ pub type ImageFit = AvatarFit;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type SwitchHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type ViewerKeyHandler = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum ImageStatus {
@@ -44,6 +45,35 @@ struct ImageState {
     index: usize,
     scale: f32,
     focus: FocusHandle,
+    viewer_focus: FocusHandle,
+    viewer_scroll: gpui::ScrollHandle,
+    stage_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    pan_start: Option<(gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
+}
+
+impl ImageState {
+    fn new(
+        cx: &mut gpui::Context<Self>,
+        index: usize,
+        scale: f32,
+        focus: Option<FocusHandle>,
+    ) -> Self {
+        Self {
+            source_key: None,
+            status: ImageStatus::Loading,
+            started: false,
+            lazy_scheduled: false,
+            lazy_task: None,
+            show_viewer: false,
+            index,
+            scale,
+            focus: focus.unwrap_or_else(|| cx.focus_handle()),
+            viewer_focus: cx.focus_handle(),
+            viewer_scroll: gpui::ScrollHandle::new(),
+            stage_bounds: None,
+            pan_start: None,
+        }
+    }
 }
 
 /// Creates an Image with a stable call-site ID.
@@ -81,6 +111,7 @@ pub struct Image {
     onclose: Option<Handler>,
     onswitch: Option<SwitchHandler>,
     accessibility_label: Option<SharedString>,
+    focus_handle: Option<FocusHandle>,
 }
 
 impl Image {
@@ -113,11 +144,21 @@ impl Image {
             onclose: None,
             onswitch: None,
             accessibility_label: None,
+            focus_handle: None,
         }
     }
 
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    /// Uses a host-owned focus handle for the preview trigger.
+    ///
+    /// Without this the image creates its own handle. A host handle lets the
+    /// application restore or inspect focus around the preview viewer.
+    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.focus_handle = Some(focus);
         self
     }
 
@@ -408,16 +449,9 @@ impl RenderOnce for Image {
         let source_key = image_source_key(&source);
         let initial_index = self.initial_index;
         let initial_scale = self.clamp_scale(self.scale);
-        let state = window.use_keyed_state(self.id.clone(), cx, move |_, cx| ImageState {
-            source_key: None,
-            status: ImageStatus::Loading,
-            started: false,
-            lazy_scheduled: false,
-            lazy_task: None,
-            show_viewer: false,
-            index: initial_index,
-            scale: initial_scale,
-            focus: cx.focus_handle(),
+        let initial_focus = self.focus_handle.clone();
+        let state = window.use_keyed_state(self.id.clone(), cx, move |_, cx| {
+            ImageState::new(cx, initial_index, initial_scale, initial_focus)
         });
         if state.read(cx).source_key != Some(source_key) {
             state.update(cx, |state, _| {
@@ -448,6 +482,8 @@ impl RenderOnce for Image {
         }
         let show_image = !self.lazy || started;
         let accessible_name = self.accessible_name(locale);
+        let preview_state = state.clone();
+        let preview_onshow = self.onshow.clone();
         let mut root = div()
             .id(self.id.clone())
             .debug_selector(|| "image".into())
@@ -459,9 +495,16 @@ impl RenderOnce for Image {
             .when(self.preview, |el| {
                 el.track_focus(&state.read(cx).focus)
                     .tab_stop(true)
+                    .focusable()
                     .role(gpui::Role::Button)
-                    .cursor_pointer()
                     .focus_visible(move |style| style.border_color(colors.focus).border_2())
+                    .on_click(move |_: &ClickEvent, window, cx| {
+                        preview_state.update(cx, |state, _| state.show_viewer = true);
+                        if let Some(handler) = preview_onshow.as_ref() {
+                            handler(window, cx);
+                        }
+                        window.refresh();
+                    })
             })
             .when(!self.preview, |el| el.role(gpui::Role::Image))
             .aria_label(accessible_name);
@@ -511,27 +554,6 @@ impl RenderOnce for Image {
             }
         }
 
-        if self.preview {
-            let state = state.clone();
-            let onshow = self.onshow.clone();
-            root = root.child(
-                div()
-                    .id((self.id.clone(), "preview-trigger"))
-                    .debug_selector(|| "image-preview-trigger".into())
-                    .absolute()
-                    .inset_0()
-                    .bg(gpui::transparent_black())
-                    .cursor_pointer()
-                    .on_click(move |_: &ClickEvent, window, cx| {
-                        state.update(cx, |state, _| state.show_viewer = true);
-                        if let Some(handler) = onshow.as_ref() {
-                            handler(window, cx);
-                        }
-                        window.refresh();
-                    }),
-            );
-        }
-
         let mut preview_sources = self.preview_sources;
         if preview_sources.is_empty() {
             preview_sources.push(self.source.clone());
@@ -555,6 +577,82 @@ impl RenderOnce for Image {
             let zoom_rate = self.zoom_rate;
             let min_scale = self.min_scale.min(self.max_scale);
             let max_scale = self.min_scale.max(self.max_scale);
+            let viewer_focus = state.read(cx).viewer_focus.clone();
+            let viewer_scroll = state.read(cx).viewer_scroll.clone();
+            let viewer_keys: ViewerKeyHandler = {
+                let state = state.clone();
+                let onswitch = onswitch.clone();
+                let viewer_scroll = viewer_scroll.clone();
+                Rc::new(move |event, window, cx| {
+                    let handled = match event.keystroke.key.as_str() {
+                        "left" | "right" => {
+                            let current = state.read(cx).index;
+                            let target = next_index(
+                                current,
+                                preview_len,
+                                event.keystroke.key == "right",
+                                infinite,
+                            );
+                            if target == current {
+                                false
+                            } else {
+                                state.update(cx, |state, _| state.index = target);
+                                if let Some(handler) = onswitch.as_ref() {
+                                    handler(target, window, cx);
+                                }
+                                true
+                            }
+                        }
+                        "+" | "=" => {
+                            let old = state.read(cx).scale;
+                            let next = (old * zoom_rate).clamp(min_scale, max_scale);
+                            if let Some(stage) = state.read(cx).stage_bounds {
+                                let pointer = window.mouse_position();
+                                if stage.contains(&pointer) {
+                                    let local = pointer - stage.origin;
+                                    let ratio = next / old;
+                                    let offset = viewer_scroll.offset();
+                                    viewer_scroll.set_offset(gpui::point(
+                                        offset.x + local.x * (1. - ratio),
+                                        offset.y + local.y * (1. - ratio),
+                                    ));
+                                }
+                            }
+                            state.update(cx, |state, _| state.scale = next);
+                            true
+                        }
+                        "-" => {
+                            let old = state.read(cx).scale;
+                            let next = (old / zoom_rate).clamp(min_scale, max_scale);
+                            if let Some(stage) = state.read(cx).stage_bounds {
+                                let pointer = window.mouse_position();
+                                if stage.contains(&pointer) {
+                                    let local = pointer - stage.origin;
+                                    let ratio = next / old;
+                                    let offset = viewer_scroll.offset();
+                                    viewer_scroll.set_offset(gpui::point(
+                                        offset.x + local.x * (1. - ratio),
+                                        offset.y + local.y * (1. - ratio),
+                                    ));
+                                }
+                            }
+                            state.update(cx, |state, _| state.scale = next);
+                            true
+                        }
+                        "0" => {
+                            state.update(cx, |state, _| state.scale = 1.);
+                            true
+                        }
+                        _ => false,
+                    };
+                    if handled {
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                })
+            };
+            let content_keys = viewer_keys.clone();
+            let footer_keys = viewer_keys;
             let previous = el_button()
                 .id("image-preview-previous")
                 .small()
@@ -623,6 +721,7 @@ impl RenderOnce for Image {
                     .id((self.id.clone(), "preview"))
                     .open(true)
                     .fullscreen(true)
+                    .initial_focus(viewer_focus.clone())
                     .close_on_click_modal(self.hide_on_click_modal)
                     .close_on_press_escape(self.close_on_press_escape)
                     .accessibility_label(locale.image_preview())
@@ -634,13 +733,79 @@ impl RenderOnce for Image {
                             .items_center()
                             .justify_center()
                             .overflow_scroll()
+                            .track_scroll(&viewer_scroll)
+                            .cursor(gpui::CursorStyle::OpenHand)
+                            .track_focus(&viewer_focus)
+                            .tab_stop(false)
+                            .on_key_down(move |event, window, cx| content_keys(event, window, cx))
+                            .on_mouse_down(gpui::MouseButton::Left, {
+                                let state = state.clone();
+                                let viewer_scroll = viewer_scroll.clone();
+                                let viewer_focus = viewer_focus.clone();
+                                move |event, window, cx| {
+                                    viewer_focus.focus(window, cx);
+                                    state.update(cx, |state, _| {
+                                        state.pan_start =
+                                            Some((event.position, viewer_scroll.offset()));
+                                    });
+                                    cx.stop_propagation();
+                                }
+                            })
+                            .on_mouse_move({
+                                let state = state.clone();
+                                let viewer_scroll = viewer_scroll.clone();
+                                move |event, window, cx| {
+                                    if event.pressed_button != Some(gpui::MouseButton::Left) {
+                                        return;
+                                    }
+                                    let Some((start, offset)) = state.read(cx).pan_start else {
+                                        return;
+                                    };
+                                    let delta = event.position - start;
+                                    viewer_scroll.set_offset(gpui::point(
+                                        offset.x + delta.x,
+                                        offset.y + delta.y,
+                                    ));
+                                    window.refresh();
+                                    cx.stop_propagation();
+                                }
+                            })
+                            .on_mouse_up(gpui::MouseButton::Left, {
+                                let state = state.clone();
+                                move |_, _, cx| {
+                                    state.update(cx, |state, _| state.pan_start = None);
+                                    cx.stop_propagation();
+                                }
+                            })
                             .child(
-                                img(preview_source)
-                                    .id("image-preview-source")
+                                div()
+                                    .id((self.id.clone(), "preview-stage"))
+                                    .debug_selector(|| "image-preview-stage".into())
                                     .w(base_width * scale)
                                     .h(base_height * scale)
-                                    .object_fit(ObjectFit::Contain)
-                                    .with_fallback(move || locale.image_error().into_any_element()),
+                                    .child(
+                                        gpui::canvas(|_, _, _| {}, {
+                                            let state = state.clone();
+                                            move |bounds, _, _, cx| {
+                                                if state.read(cx).stage_bounds != Some(bounds) {
+                                                    state.update(cx, |state, _| {
+                                                        state.stage_bounds = Some(bounds);
+                                                    });
+                                                }
+                                            }
+                                        })
+                                        .absolute()
+                                        .inset_0(),
+                                    )
+                                    .child(
+                                        img(preview_source)
+                                            .id("image-preview-source")
+                                            .size_full()
+                                            .object_fit(ObjectFit::Contain)
+                                            .with_fallback(move || {
+                                                locale.image_error().into_any_element()
+                                            }),
+                                    ),
                             ),
                     )
                     .footer(
@@ -649,6 +814,7 @@ impl RenderOnce for Image {
                             .items_center()
                             .justify_center()
                             .gap(px(8.))
+                            .on_key_down(move |event, window, cx| footer_keys(event, window, cx))
                             .child(previous)
                             .child(
                                 div()
@@ -710,6 +876,7 @@ mod tests {
 
     struct Harness {
         source: ImageSource,
+        focus: FocusHandle,
         errors: Rc<Cell<usize>>,
         shows: Rc<Cell<usize>>,
         closes: Rc<Cell<usize>>,
@@ -725,6 +892,7 @@ mod tests {
             div().size_full().p(px(20.)).child(
                 el_image(self.source.clone())
                     .id("image-test")
+                    .focus_handle(self.focus.clone())
                     .width(160.)
                     .height(120.)
                     .alt("Demo")
@@ -747,7 +915,9 @@ mod tests {
         let source = ImageSource::Custom(Arc::new(|_: &mut Window, _: &mut App| {
             Some(Err(ImageCacheError::Asset("missing".into())))
         }));
-        let (_, view) = cx.add_window_view({
+        let focus = cx.update(|cx| cx.focus_handle().tab_stop(true));
+        let (host, view) = cx.add_window_view({
+            let focus = focus.clone();
             let errors = errors.clone();
             let shows = shows.clone();
             let closes = closes.clone();
@@ -756,6 +926,7 @@ mod tests {
                 cx.set_reduce_motion(true);
                 Harness {
                     source: source.clone(),
+                    focus,
                     errors,
                     shows,
                     closes,
@@ -781,5 +952,54 @@ mod tests {
             .expect("close preview button");
         view.simulate_click(close.center(), gpui::Modifiers::default());
         assert_eq!(closes.get(), 1);
+
+        let image_focus = host.read_with(view, |harness, _| harness.focus.clone());
+        view.update(|window, cx| {
+            image_focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let enter = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(shows.get(), 2);
+        assert!(view.debug_bounds("dialog-panel").is_some());
+
+        let right = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("right", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: right,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(*switches.borrow(), vec![1, 0]);
+
+        let before = view
+            .debug_bounds("image-preview-stage")
+            .expect("preview source")
+            .size
+            .width;
+        let plus = view
+            .update(|_, cx| gpui::Keystroke::parse_with_os("=", cx.platform_info().os).unwrap());
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: plus,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let after = view
+            .debug_bounds("image-preview-stage")
+            .expect("scaled preview source")
+            .size
+            .width;
+        assert!(after > before);
     }
 }

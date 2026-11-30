@@ -87,7 +87,6 @@ fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
         .aria_label(label);
     if enabled {
         element = element
-            .cursor_pointer()
             .focusable()
             .tab_stop(true)
             .hover(move |style| style.bg(hover_background))
@@ -588,7 +587,17 @@ impl RenderOnce for Tabs {
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let colors = theme.colors();
-        let accent: Hsla = self.active_color.unwrap_or(colors.brand);
+        let mac_inactive = cfg!(target_os = "macos") && !window.is_window_active();
+        let accent: Hsla = if mac_inactive {
+            colors.inactive_accent
+        } else {
+            self.active_color.unwrap_or(colors.brand)
+        };
+        let active_text: Hsla = if mac_inactive {
+            colors.inactive_on_accent
+        } else {
+            accent
+        };
         let inactive_text: Hsla = self.inactive_color.unwrap_or(colors.text_primary);
         let content_background: Hsla = self.content_background.unwrap_or(colors.surface_overlay);
         let standalone_content_background = if self.kind == TabsType::BorderCard {
@@ -596,12 +605,16 @@ impl RenderOnce for Tabs {
         } else {
             self.content_background
         };
-        let active_background: Hsla = self.active_background.unwrap_or_else(|| match self.kind {
-            TabsType::Card => colors.surface_muted,
-            TabsType::BorderCard => content_background,
-            TabsType::Pill => colors.surface_overlay,
-            TabsType::Default => gpui::transparent_black(),
-        });
+        let active_background: Hsla = if mac_inactive {
+            colors.surface_muted
+        } else {
+            self.active_background.unwrap_or_else(|| match self.kind {
+                TabsType::Card => colors.surface_muted,
+                TabsType::BorderCard => content_background,
+                TabsType::Pill => colors.surface_overlay,
+                TabsType::Default => gpui::transparent_black(),
+            })
+        };
         let header_background: Hsla = self.header_background.unwrap_or(colors.surface_muted);
         let border: Hsla = self.border_color.unwrap_or(colors.border_light);
         let container_border: Hsla = self.border_color.unwrap_or(colors.border);
@@ -779,7 +792,7 @@ impl RenderOnce for Tabs {
                 .text_color(if disabled {
                     rgb(theme.disabled_text()).into()
                 } else if active {
-                    accent
+                    active_text
                 } else {
                     inactive_text
                 })
@@ -867,6 +880,20 @@ impl RenderOnce for Tabs {
                         })
                         .focusable()
                         .tab_stop(true)
+                        .when(closable, |el| {
+                            let remove = remove.clone();
+                            let close_name = close_name.clone();
+                            el.on_key_down(move |event, window, cx| {
+                                if matches!(event.keystroke.key.as_str(), "delete" | "backspace") {
+                                    if let Some(handler) = remove.as_ref() {
+                                        handler(close_name.clone(), window, cx);
+                                    }
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    window.refresh();
+                                }
+                            })
+                        })
                         .on_click(move |_, window, cx| {
                             if let Some(handler) = tabclick.clone() {
                                 handler(click_name.clone(), window, cx);
@@ -883,13 +910,12 @@ impl RenderOnce for Tabs {
                             format!("close-{index}").into(),
                         ))
                         .debug_selector(move || format!("tab-close-{index}"))
-                        .w(px(14.))
-                        .h(px(14.))
+                        .w(px(20.))
+                        .h(px(20.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(7.))
-                        .cursor_pointer()
+                        .rounded(px(10.))
                         .role(gpui::Role::Button)
                         .aria_label(locale.tabs_close())
                         .hover(move |style| style.bg(close_hover).text_color(gpui::white()))
@@ -944,7 +970,6 @@ impl RenderOnce for Tabs {
                     .border_1()
                     .border_color(rgb(theme.border(false)))
                     .text_color(rgb(theme.primary_text()))
-                    .cursor_pointer()
                     .role(gpui::Role::Button)
                     .aria_label(locale.tabs_add())
                     .focusable()

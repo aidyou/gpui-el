@@ -177,10 +177,12 @@ impl RenderOnce for Alert {
             .flex()
             .items_center()
             .px(px(16.))
+            .when(self.closable, |el| el.pr(px(48.)))
             .py(px(8.))
             .rounded(px(4.))
             .bg(rgb(background))
             .text_color(rgb(foreground))
+            .role(gpui::Role::Alert)
             .when(self.center, |el| el.justify_center())
             .when_some(self.accessibility_label.clone(), |el, label| {
                 el.aria_label(label)

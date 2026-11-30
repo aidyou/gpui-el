@@ -6,8 +6,8 @@ use std::{
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, Hsla, IntoElement,
-    ParentElement, Pixels, RenderOnce, SharedString, Task, Window, anchored, deferred, div, point,
-    prelude::*, px, rgb,
+    ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString, Task, Window, anchored,
+    deferred, div, point, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -387,6 +387,7 @@ pub struct MenuState {
     current: Option<SharedString>,
     bounds: HashMap<SharedString, Bounds<Pixels>>,
     popup_bounds: HashMap<SharedString, Bounds<Pixels>>,
+    scrolls: HashMap<SharedString, ScrollHandle>,
     width: Option<Pixels>,
     pending: HashMap<SharedString, Task<()>>,
     unique_opened: bool,
@@ -394,6 +395,10 @@ pub struct MenuState {
     fading: HashMap<SharedString, Fade>,
     /// In-flight chevron rotations, sampled from 0 (closed) to 1 (open).
     arrows: HashMap<SharedString, Arrow>,
+    /// Whether the owning window is key/active.
+    window_active: bool,
+    /// Prefix typed while the menu owns focus.
+    typeahead: String,
 }
 impl MenuState {
     /// Records the chevron rotation and, for popups, the fade of a submenu
@@ -507,7 +512,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             mode: MenuMode::Vertical,
-            trigger: MenuTrigger::Hover,
+            trigger: MenuTrigger::Click,
             collapse: false,
             ellipsis: true,
             ellipsis_icon: None,
@@ -824,10 +829,15 @@ impl MenuItem {
 }
 
 impl RenderOnce for MenuItem {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let metrics = MenuStyle::default().metrics();
-        let brand = theme.colors().brand;
+        let window_active = window.is_window_active() || !cfg!(target_os = "macos");
+        let brand = if window_active {
+            theme.colors().brand
+        } else {
+            theme.colors().inactive_on_accent
+        };
         let mut el = div()
             .id(self.id)
             .role(gpui::Role::MenuItem)
@@ -860,7 +870,6 @@ impl RenderOnce for MenuItem {
         let hover = theme.tint(theme.colors().brand_u32(), 9);
         el.focusable()
             .tab_stop(true)
-            .cursor_pointer()
             .hover(move |s| s.bg(rgb(hover)))
             .focus_visible(move |s| s.border_1().border_color(brand))
             .on_click(move |click, window, cx| {
@@ -985,6 +994,14 @@ impl RenderOnce for Menu {
         let state = self
             .state
             .unwrap_or_else(|| window.use_keyed_state(id.clone(), cx, |_, _| MenuState::default()));
+        let opened: Vec<_> = state.read(cx).opened.iter().cloned().collect();
+        let window_active = window.is_window_active() || !cfg!(target_os = "macos");
+        state.update(cx, |state, _| {
+            state.window_active = window_active;
+            for key in opened {
+                state.scrolls.entry(key).or_default();
+            }
+        });
         let mut paths = HashMap::new();
         let mut roots = nodes(self.nodes, &[], &mut paths);
         let available = state.read(cx).width.unwrap_or(window.viewport_size().width);
@@ -1460,6 +1477,20 @@ impl Frame {
         if let Some(handle) = handle {
             handle.focus(window, cx);
         }
+        let rows = visible_rows(&self.roots, &self.state.read(cx).opened, None);
+        if let Some(row) = rows.iter().find(|row| row.index == *key)
+            && let Some(parent) = row.parent.clone()
+        {
+            let index = rows
+                .iter()
+                .filter(|candidate| candidate.parent == row.parent)
+                .take_while(|candidate| candidate.index != *key)
+                .count();
+            let scroll = self.state.update(cx, |state, _| {
+                state.scrolls.entry(parent).or_default().clone()
+            });
+            scroll.scroll_to_item(index);
+        }
         window.refresh();
     }
     fn click(&self, key: &SharedString, event: &ClickEvent, window: &mut Window, cx: &mut App) {
@@ -1575,7 +1606,19 @@ impl Frame {
             s.pending.insert(key.clone(), task);
         });
     }
+    #[cfg(test)]
     fn key(&self, key: &SharedString, pressed: &str, window: &mut Window, cx: &mut App) -> bool {
+        self.key_with_char(key, pressed, None, window, cx)
+    }
+
+    fn key_with_char(
+        &self,
+        key: &SharedString,
+        pressed: &str,
+        ch: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let rows = visible_rows(&self.roots, &self.state.read(cx).opened, None);
         let Some(row) = rows.iter().find(|row| !row.disabled && &row.index == key) else {
             return false;
@@ -1643,7 +1686,28 @@ impl Frame {
                 }
                 return true;
             }
-            _ => return false,
+            _ => {
+                let Some(ch) = ch.filter(|ch| {
+                    ch.chars().count() == 1 && !ch.chars().next().is_some_and(char::is_control)
+                }) else {
+                    self.state.update(cx, |state, _| state.typeahead.clear());
+                    return false;
+                };
+                let needle = self.state.update(cx, |state, _| {
+                    state.typeahead.push_str(ch);
+                    state.typeahead.to_lowercase()
+                });
+                let Some(target) = rows.iter().find(|row| {
+                    !row.disabled
+                        && find_node(&self.roots, &row.index)
+                            .is_some_and(|node| node.label.to_lowercase().starts_with(&needle))
+                }) else {
+                    return false;
+                };
+                let target = target.index.clone();
+                self.focus(&target, window, cx);
+                return true;
+            }
         };
         if let Some(next) = next {
             self.focus(next, window, cx);
@@ -1707,10 +1771,28 @@ impl Frame {
         } else {
             metrics.item_height
         };
-        let brand = self.theme.colors().brand;
+        let window_active = self.state.read(cx).window_active;
+        let brand = if window_active {
+            self.theme.colors().brand
+        } else {
+            self.theme.colors().inactive_accent
+        };
+        let active_text = if window_active {
+            self.theme.colors().brand
+        } else {
+            self.theme.colors().inactive_on_accent
+        };
         let brand_u32 = self.theme.colors().brand_u32();
-        let focus_bg = self.theme.colors().focus;
-        let focus_text = self.theme.colors().on_brand;
+        let focus_bg = if window_active {
+            self.theme.colors().focus
+        } else {
+            self.theme.colors().surface_muted
+        };
+        let focus_text = if window_active {
+            self.theme.colors().on_brand
+        } else {
+            self.theme.colors().inactive_on_accent
+        };
         let mut row = div()
             .id(key.clone())
             .role(gpui::Role::MenuItem)
@@ -1742,7 +1824,7 @@ impl Frame {
             })
             .when_some(self.font.clone(), |el, font| el.font_family(font))
             .text_color(if selected {
-                self.options.active.unwrap_or(brand)
+                self.options.active.unwrap_or(active_text)
             } else {
                 self.options
                     .text
@@ -1827,7 +1909,6 @@ impl Frame {
         };
         let hover_text = metrics.hover_text;
         row = row
-            .cursor_pointer()
             .hover(move |s| {
                 let s = s.bg(hover);
                 match hover_text {
@@ -1849,7 +1930,13 @@ impl Frame {
                 let this = self.clone();
                 let key = key.clone();
                 move |event, window, cx| {
-                    if this.key(&key, &event.keystroke.key, window, cx) {
+                    if this.key_with_char(
+                        &key,
+                        &event.keystroke.key,
+                        event.keystroke.key_char.as_deref(),
+                        window,
+                        cx,
+                    ) {
                         cx.stop_propagation();
                     }
                 }
@@ -2026,6 +2113,10 @@ impl Frame {
             )
             .id(popup_id)
             .overflow_y_scroll()
+            .when_some(
+                self.state.read(cx).scrolls.get(&key).cloned(),
+                |el, scroll| el.track_scroll(&scroll),
+            )
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .occlude()
             .when(self.options.hover(), |el| {

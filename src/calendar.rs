@@ -63,6 +63,7 @@ pub struct Calendar {
     range: Option<(NaiveDate, NaiveDate)>,
     disabled_date: Option<DisabledDate>,
     cell_render: Option<CellRender>,
+    cell_height: Option<f32>,
     header: Option<AnyElement>,
     onchange: Option<ChangeHandler>,
     accessibility_label: Option<SharedString>,
@@ -85,10 +86,17 @@ impl Calendar {
             range: None,
             disabled_date: None,
             cell_render: None,
+            cell_height: None,
             header: None,
             onchange: None,
             accessibility_label: None,
         }
+    }
+
+    /// Sets the day-cell height; the default is the upstream 85 px.
+    pub fn cell_height(mut self, height: f32) -> Self {
+        self.cell_height = (height.is_finite() && height >= 24.).then_some(height);
+        self
     }
 
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
@@ -263,7 +271,18 @@ impl RenderOnce for Calendar {
         let locale = Locale::current(cx);
         let theme = Theme::current(cx);
         let colors = theme.colors();
-        let selected_bg = theme.tint(colors.brand_u32(), 9);
+        let mac_inactive = cfg!(target_os = "macos") && !window.is_window_active();
+        let cell_height = self.cell_height.unwrap_or(85.).max(24.);
+        let selected_bg = if mac_inactive {
+            theme.fill(crate::theme::Fill::Base)
+        } else {
+            theme.tint(colors.brand_u32(), 9)
+        };
+        let accent = if mac_inactive {
+            colors.inactive_on_accent
+        } else {
+            colors.brand
+        };
         let today = Local::now().date_naive();
         let initial = self.value.or(self.default_value);
         let state = window.use_keyed_state(self.id.clone(), cx, move |_, cx| CalendarState {
@@ -491,7 +510,7 @@ impl RenderOnce for Calendar {
                                 .id((self.id.clone(), format!("day-{index}")))
                                 .debug_selector(move || format!("calendar-day-{index}"))
                                 .w(relative(1. / 7.))
-                                .h(px(85.))
+                                .h(px(cell_height))
                                 .p(px(8.))
                                 .border_r_1()
                                 .border_b_1()
@@ -504,16 +523,11 @@ impl RenderOnce for Calendar {
                                 .text_color(if disabled {
                                     colors.text_disabled
                                 } else if is_today {
-                                    colors.brand
+                                    accent
                                 } else if kind == CalendarCellKind::CurrentMonth {
                                     colors.text_primary
                                 } else {
                                     colors.text_placeholder
-                                })
-                                .cursor(if disabled {
-                                    gpui::CursorStyle::OperationNotAllowed
-                                } else {
-                                    gpui::CursorStyle::PointingHand
                                 })
                                 .hover(move |style| {
                                     if disabled {

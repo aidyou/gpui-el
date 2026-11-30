@@ -24,6 +24,7 @@ struct Messages {
     tag: TagMessages,
     table: TableMessages,
     pagination: PaginationMessages,
+    input: InputMessages,
     input_number: InputNumberMessages,
     select: SelectMessages,
     auto_complete: AutoCompleteMessages,
@@ -239,6 +240,13 @@ struct PaginationMessages {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct InputMessages {
+    clear: String,
+    show_password: String,
+    hide_password: String,
+}
+
+#[derive(Deserialize)]
 struct InputNumberMessages {
     increase: String,
     decrease: String,
@@ -400,6 +408,11 @@ impl Messages {
                 jump: "Go to".into(),
                 go: "Go".into(),
                 total: "Total {total}".into(),
+            },
+            input: InputMessages {
+                clear: "Clear input".into(),
+                show_password: "Show password".into(),
+                hide_password: "Hide password".into(),
             },
             input_number: InputNumberMessages {
                 increase: "Increase".into(),
@@ -755,6 +768,15 @@ impl Locale {
             .pagination
             .total
             .replace("{total}", &total.to_string())
+    }
+    pub(crate) fn input_clear(self) -> &'static str {
+        &self.messages().input.clear
+    }
+    pub(crate) fn input_show_password(self) -> &'static str {
+        &self.messages().input.show_password
+    }
+    pub(crate) fn input_hide_password(self) -> &'static str {
+        &self.messages().input.hide_password
     }
     pub(crate) fn input_number_increase(self) -> &'static str {
         &self.messages().input_number.increase

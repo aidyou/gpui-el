@@ -2402,7 +2402,12 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .map(|state| state.read(cx).expanded.clone())
             })
             .unwrap_or_default();
-        let selected_bg = rgb(theme.tint(theme.colors().brand_u32(), 9));
+        let mac_inactive = cfg!(target_os = "macos") && !window.is_window_active();
+        let selected_bg = if mac_inactive {
+            rgb(theme.fill(crate::theme::Fill::Base))
+        } else {
+            rgb(theme.tint(theme.colors().brand_u32(), 9))
+        };
         let current_bg = rgb(theme.fill(crate::theme::Fill::Light));
         let build_header = |header_columns: &[usize],
                             include_selection: bool,
@@ -2453,7 +2458,6 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .cursor_pointer()
                         .child(selection_box(
                             ElementId::NamedChild(
                                 Arc::new(key.clone()),
@@ -2631,9 +2635,8 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .cursor_pointer()
                                 .child(Icon::named("caret-right").size(12.).rotate(if expanded {
-                                    90.
+                                    std::f32::consts::FRAC_PI_2
                                 } else {
                                     0.
                                 }))
@@ -2682,14 +2685,13 @@ impl<T: 'static> RenderOnce for Table<T> {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .cursor_pointer()
-                                    .child(
-                                        Icon::named("caret-right").size(12.).rotate(if expanded {
-                                            90.
+                                    .child(Icon::named("caret-right").size(12.).rotate(
+                                        if expanded {
+                                            std::f32::consts::FRAC_PI_2
                                         } else {
                                             0.
-                                        }),
-                                    )
+                                        },
+                                    ))
                                     .on_click(move |_, window, cx| {
                                         let next = !expanded;
                                         if !tree_controlled && let Some(state) = &click_state {
@@ -3008,6 +3010,22 @@ impl<T: 'static> RenderOnce for Table<T> {
             .on_scroll(stop_table_vertical_scroll)
             .into_any_element()
         };
+        let static_scroll = window
+            .use_keyed_state(
+                ElementId::NamedChild(Arc::new(key.clone()), "static-scroll".into()),
+                cx,
+                |_, _| ScrollHandle::new(),
+            )
+            .read(cx)
+            .clone();
+        let virtual_scroll = window
+            .use_keyed_state(
+                ElementId::NamedChild(Arc::new(key.clone()), "virtual-scroll".into()),
+                cx,
+                |_, _| UniformListScrollHandle::new(),
+            )
+            .read(cx)
+            .clone();
         let body: AnyElement = if split {
             let horizontal_handle = window
                 .use_keyed_state(
@@ -3020,14 +3038,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             let center_header = (show_header)
                 .then(|| build_header(&center_indices, false, "center", Some(split_row_height)));
             let (left_body, center_body, right_body) = if virtualized && count > 0 {
-                let handle = window
-                    .use_keyed_state(
-                        ElementId::NamedChild(Arc::new(key.clone()), "fixed-vertical".into()),
-                        cx,
-                        |_, _| UniformListScrollHandle::new(),
-                    )
-                    .read(cx)
-                    .clone();
+                let handle = virtual_scroll.clone();
                 (
                     make_virtual_body(
                         "left",
@@ -3040,14 +3051,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                     make_virtual_body("right", &right_indices, false, &handle, true),
                 )
             } else {
-                let handle = window
-                    .use_keyed_state(
-                        ElementId::NamedChild(Arc::new(key.clone()), "fixed-vertical".into()),
-                        cx,
-                        |_, _| ScrollHandle::new(),
-                    )
-                    .read(cx)
-                    .clone();
+                let handle = static_scroll.clone();
                 (
                     make_static_body(
                         "left",
@@ -3150,6 +3154,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                 gpui::uniform_list(body_id, count, move |range, _, _| {
                     range.filter_map(&row_element).collect()
                 })
+                .track_scroll(&virtual_scroll)
                 .w_full()
                 .min_h_0()
                 .when(height.is_some(), |el| el.flex_1())
@@ -3178,6 +3183,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                     body.id(body_id)
                         .overflow_y_scroll()
                         .restrict_scroll_to_axis()
+                        .track_scroll(&static_scroll)
                         .on_scroll(stop_table_vertical_scroll)
                         .into_any_element()
                 } else {
@@ -3355,8 +3361,23 @@ impl<T: 'static> RenderOnce for Table<T> {
             let kb_disabled = row_disabled.clone();
             let kb_mode = row_mode;
             let kb_selection = on_selection_change.clone();
+            let kb_row_click = row_click_handler.clone();
+            let kb_data = data.clone();
             let kb_current = on_current_change.clone();
+            let kb_virtual = virtual_scroll.clone();
+            let kb_static = static_scroll.clone();
+            let kb_virtualized = virtualized;
+            let kb_page = (max_height.unwrap_or(320.) / body_row_height.unwrap_or(40.))
+                .floor()
+                .max(1.) as usize;
             table = table.on_key_down(move |event, window, cx| {
+                let scroll_to_row = |row: usize| {
+                    if kb_virtualized {
+                        kb_virtual.scroll_to_item(row, gpui::ScrollStrategy::Center);
+                    } else {
+                        kb_static.scroll_to_item(row);
+                    }
+                };
                 let key = event.keystroke.key.as_str();
                 let enabled = |index: usize| {
                     kb_rows.get(index).is_some_and(|row| {
@@ -3367,7 +3388,20 @@ impl<T: 'static> RenderOnce for Table<T> {
                     (0..kb_rows.len()).find(|index| kb_key_at(*index).as_ref() == Some(current))
                 });
                 match key {
-                    "down" | "up" | "home" | "end" => {
+                    "enter" => {
+                        let target = current_index
+                            .filter(|index| enabled(*index))
+                            .or_else(|| (0..kb_rows.len()).find(|index| enabled(*index)));
+                        let Some(target) = target else {
+                            return;
+                        };
+                        if let (Some(handler), Some(row)) = (&kb_row_click, kb_data.get(target)) {
+                            handler(row, target, &gpui::ClickEvent::default(), window, cx);
+                        }
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                    "down" | "up" | "home" | "end" | "pageup" | "pagedown" => {
                         let target = match key {
                             "down" => {
                                 let start = current_index.map_or(0, |index| index + 1);
@@ -3380,6 +3414,16 @@ impl<T: 'static> RenderOnce for Table<T> {
                                     });
                                 (0..=start).rev().find(|index| enabled(*index))
                             }
+                            "pagedown" => {
+                                let start = current_index.map_or(0, |index| index + kb_page);
+                                (start.min(kb_rows.len())..kb_rows.len())
+                                    .find(|index| enabled(*index))
+                            }
+                            "pageup" => {
+                                let start =
+                                    current_index.map_or(0, |index| index.saturating_sub(kb_page));
+                                (0..=start).rev().find(|index| enabled(*index))
+                            }
                             "home" => (0..kb_rows.len()).find(|index| enabled(*index)),
                             _ => (0..kb_rows.len()).rev().find(|index| enabled(*index)),
                         };
@@ -3389,6 +3433,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         let Some(target_key) = kb_key_at(target) else {
                             return;
                         };
+                        scroll_to_row(target);
                         state.update(cx, |state, cx| {
                             state.current = Some(target_key.clone());
                             cx.notify();
@@ -3409,6 +3454,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         let Some(target_key) = kb_key_at(target) else {
                             return;
                         };
+                        scroll_to_row(target);
                         let changed = state.update(cx, |state, cx| {
                             state.current = Some(target_key.clone());
                             let changed = state.select(target_key.clone(), kb_mode);
@@ -3538,7 +3584,6 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .justify_center()
                     .size(px(24.))
                     .rounded(px(tokens::radius::BASE))
-                    .cursor_pointer()
                     .text_color(rgb(theme.secondary_text()))
                     .hover(move |style| style.bg(hover).text_color(brand))
                     .focus_visible(move |style| style.border_1().border_color(brand))

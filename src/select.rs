@@ -102,6 +102,7 @@ struct SelectProps {
     multiple: bool,
     multiple_limit: usize,
     disabled: bool,
+    clearable: bool,
     filterable: bool,
     remote: bool,
     reserve_keyword: bool,
@@ -120,6 +121,7 @@ impl Default for SelectProps {
             multiple: false,
             multiple_limit: 0,
             disabled: false,
+            clearable: false,
             filterable: false,
             remote: false,
             reserve_keyword: true,
@@ -159,6 +161,7 @@ struct SelectState {
     scroll: gpui::ScrollHandle,
     last_active: Option<usize>,
     filter_task: Option<gpui::Task<()>>,
+    typeahead: String,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
 
@@ -416,7 +419,7 @@ impl SelectState {
         }
     }
 
-    fn key(&mut self, key: &str, window: &mut Window, cx: &mut App) -> bool {
+    fn key(&mut self, key: &str, ch: Option<&str>, window: &mut Window, cx: &mut App) -> bool {
         if self.props.disabled || self.composing {
             return false;
         }
@@ -459,13 +462,42 @@ impl SelectState {
                 self.focus_edge(true);
                 true
             }
+            "backspace" if !self.open && self.props.clearable && self.props.value.has_value() => {
+                self.clear(window, cx);
+                true
+            }
             "backspace"
                 if self.props.multiple && self.query.is_empty() && self.props.filterable =>
             {
                 self.remove_last(window, cx);
                 true
             }
-            _ => false,
+            _ => {
+                let Some(ch) = ch.filter(|ch| {
+                    ch.chars().count() == 1 && !ch.chars().next().is_some_and(char::is_control)
+                }) else {
+                    self.typeahead.clear();
+                    return false;
+                };
+                if self.open || self.props.filterable {
+                    return false;
+                }
+                self.typeahead.push_str(ch);
+                let needle = self.typeahead.to_lowercase();
+                let Some(option) = self
+                    .props
+                    .options
+                    .iter()
+                    .find(|option| {
+                        !option.disabled && option.label.to_lowercase().starts_with(&needle)
+                    })
+                    .cloned()
+                else {
+                    return false;
+                };
+                self.select_option(option, window, cx);
+                true
+            }
         }
     }
 }
@@ -910,6 +942,7 @@ impl RenderOnce for Select {
             multiple,
             multiple_limit,
             disabled,
+            clearable,
             filterable,
             remote,
             reserve_keyword,
@@ -1030,7 +1063,6 @@ impl RenderOnce for Select {
                                 ))
                                 .debug_selector(move || format!("select-tag-remove-{index}"))
                                 .flex_none()
-                                .cursor_pointer()
                                 .focusable()
                                 .tab_stop(true)
                                 .aria_label(locale.select_remove())
@@ -1068,7 +1100,12 @@ impl RenderOnce for Select {
             row
         });
         let show_clear = clearable && value.has_value() && !disabled && (focused || hovered);
-        let primary: Hsla = active_color.unwrap_or(theme.colors().brand);
+        let mac_inactive = cfg!(target_os = "macos") && !window.is_window_active();
+        let selected_text: Hsla = if mac_inactive {
+            theme.colors().inactive_on_accent
+        } else {
+            active_color.unwrap_or(theme.colors().brand)
+        };
         let icon_color = rgb(theme.disabled_text());
         let mut suffix_items = Vec::new();
         if let Some(suffix) = suffix {
@@ -1080,7 +1117,7 @@ impl RenderOnce for Select {
                     .id(ElementId::NamedChild(Arc::new(id.clone()), "clear".into()))
                     .flex()
                     .items_center()
-                    .cursor_pointer()
+                    .role(gpui::Role::Button)
                     .aria_label(locale.select_clear())
                     .child(el_icon("circle-close").size(size.font_size()))
                     .text_color(icon_color)
@@ -1109,7 +1146,6 @@ impl RenderOnce for Select {
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "arrow".into()))
                 .flex()
                 .items_center()
-                .cursor_pointer()
                 .child(
                     el_icon("arrow-down")
                         .size(size.font_size())
@@ -1172,8 +1208,14 @@ impl RenderOnce for Select {
             .on_key_down_filter({
                 let state = state.clone();
                 move |event, window, cx| {
-                    let handled =
-                        state.update(cx, |state, cx| state.key(&event.keystroke.key, window, cx));
+                    let handled = state.update(cx, |state, cx| {
+                        state.key(
+                            &event.keystroke.key,
+                            event.keystroke.key_char.as_deref(),
+                            window,
+                            cx,
+                        )
+                    });
                     if handled {
                         window.refresh();
                     }
@@ -1201,6 +1243,7 @@ impl RenderOnce for Select {
             .id(id.clone())
             .relative()
             .w_full()
+            .role(gpui::Role::ComboBox)
             .child(
                 gpui::canvas(
                     move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
@@ -1251,10 +1294,12 @@ impl RenderOnce for Select {
             let mut popup = div()
                 .id(popup_id)
                 .debug_selector(|| "select-popup".into())
+                .role(gpui::Role::ListBox)
                 .flex()
                 .flex_col()
                 .py(px(6.))
-                .w(target.size.width)
+                .min_w(px(160.))
+                .max_w(px(360.))
                 .max_h(max_h)
                 .rounded(px(4.))
                 .border_1()
@@ -1378,6 +1423,7 @@ impl RenderOnce for Select {
                     let mut row = div()
                         .id(option_id)
                         .relative()
+                        .role(gpui::Role::ListBoxOption)
                         .flex_none()
                         .h(px(34.))
                         .flex()
@@ -1390,7 +1436,7 @@ impl RenderOnce for Select {
                         .text_color(if option.disabled {
                             rgb(theme.disabled_text()).into()
                         } else if selected {
-                            primary
+                            selected_text
                         } else {
                             rgb(theme.regular_text()).into()
                         })
@@ -1412,7 +1458,7 @@ impl RenderOnce for Select {
                                 .text_color(if option.disabled {
                                     rgb(theme.disabled_text()).into()
                                 } else {
-                                    primary
+                                    selected_text
                                 })
                                 .child(el_icon("check").size(12.)),
                         );
@@ -1421,7 +1467,6 @@ impl RenderOnce for Select {
                         row = row.cursor_not_allowed();
                     } else {
                         row = row
-                            .cursor_pointer()
                             .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                             .on_hover({
                                 let state = state.clone();
@@ -1480,7 +1525,6 @@ impl RenderOnce for Select {
                         .px(px(20.))
                         .text_size(px(14.))
                         .text_color(rgb(theme.regular_text()))
-                        .cursor_pointer()
                         .when(active, |el| {
                             el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                         })

@@ -88,6 +88,10 @@ pagination:
   jump: 前往
   go: 跳转
   total: "共 {total} 条"
+input:
+  clear: 清空输入
+  show_password: 显示密码
+  hide_password: 隐藏密码
 input_number:
   increase: 增加
   decrease: 减少

@@ -299,14 +299,21 @@ fn paint(style: StyleRefinement, colors: Paint) -> StyleRefinement {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let metrics = self.size.metrics(self.shape);
         let font_size = self.resolved_font_size();
-        let palette = self.color.map_or_else(
-            || Palette::resolve(&theme, self.kind, self.variant),
-            |color| Palette::custom(&theme, self.variant, color),
-        );
+        let inactive = cfg!(target_os = "macos")
+            && !window.is_window_active()
+            && (self.kind != ButtonType::Default || self.color.is_some());
+        let palette = if inactive {
+            Palette::inactive(&theme, self.variant)
+        } else {
+            self.color.map_or_else(
+                || Palette::resolve(&theme, self.kind, self.variant),
+                |color| Palette::custom(&theme, self.variant, color),
+            )
+        };
         let disabled = self.disabled;
         let loading = self.loading;
         let blocked = disabled || loading;
@@ -417,9 +424,7 @@ impl RenderOnce for Button {
         );
         let id = self.id;
         let Some(id) = id else {
-            return root
-                .when(disabled, |el| el.cursor_not_allowed())
-                .into_any_element();
+            return root.into_any_element();
         };
         let root = root
             .id(id)
@@ -437,13 +442,16 @@ impl RenderOnce for Button {
                     // A titlebar press must not turn into a window move.
                     window.prevent_default();
                 })
-                .when(disabled, |el| el.cursor_not_allowed())
                 .into_any_element();
         }
-        let outline = palette.outline;
+        let focus = theme.colors().focus;
+        let hover = if cfg!(target_os = "macos") {
+            palette.normal
+        } else {
+            palette.hover
+        };
         let mut root = root
-            .cursor_pointer()
-            .hover(move |s| paint(s, palette.hover))
+            .hover(move |s| paint(s, hover))
             .focusable()
             .tab_stop(true)
             .on_mouse_down(MouseButton::Left, |_, window: &mut Window, _| {
@@ -455,7 +463,7 @@ impl RenderOnce for Button {
             .active(move |s| paint(s, palette.active))
             .focus_visible(move |s| {
                 s.shadow(vec![gpui::BoxShadow {
-                    color: rgb(outline).into(),
+                    color: focus,
                     offset: gpui::point(px(0.), px(0.)),
                     blur_radius: px(0.),
                     spread_radius: px(2.),

@@ -23,7 +23,7 @@ pub struct Popover {
     child: AnyElement,
     title: Option<SharedString>,
     content: AnyElement,
-    width: f32,
+    width: Option<f32>,
     placement: PopupPlacement,
     effect: TooltipEffect,
     trigger: TooltipTrigger,
@@ -53,16 +53,16 @@ impl Default for Popover {
             child: div().into_any_element(),
             title: None,
             content: String::new().into_any_element(),
-            width: 150.,
+            width: None,
             placement: PopupPlacement::Bottom,
             effect: TooltipEffect::Light,
-            trigger: TooltipTrigger::Hover,
+            trigger: TooltipTrigger::Click,
             visible: None,
             disabled: false,
             offset: 0.,
             show_arrow: true,
             enterable: true,
-            show_after: Duration::ZERO,
+            show_after: Duration::from_millis(100),
             hide_after: Duration::from_millis(200),
             auto_close: Duration::ZERO,
             accessibility_label: None,
@@ -97,8 +97,10 @@ impl Popover {
         self
     }
 
+    /// Sets a fixed popup width in logical pixels, clamped to 150 px. Without
+    /// this call the content sizes itself between 180 and 320 px.
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width.max(150.);
+        self.width = Some(width.max(150.));
         self
     }
 
@@ -142,6 +144,9 @@ impl Popover {
         self
     }
 
+    /// Delay before a hover-triggered popover appears.
+    ///
+    /// Defaults to 100 ms; use [`Duration::ZERO`] for immediate display.
     pub fn show_after(mut self, delay: Duration) -> Self {
         self.show_after = delay;
         self
@@ -174,9 +179,21 @@ impl Popover {
 }
 
 impl RenderOnce for Popover {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let mut content = div().flex().flex_col();
+        let content_focus = window
+            .use_keyed_state((self.id.clone(), "content-focus"), cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let auto_width = self.width.is_none();
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .track_focus(&content_focus)
+            .tab_stop(false)
+            .when(auto_width, |el| el.min_w(px(180.)).max_w(px(320.)));
         if let Some(title) = self.title.filter(|title| !title.is_empty()) {
             content = content.child(
                 div()
@@ -199,14 +216,18 @@ impl RenderOnce for Popover {
             .trigger(self.trigger)
             .disabled(self.disabled)
             .offset(self.offset)
-            .width(self.width)
             .padding(12.)
             .show_arrow(self.show_arrow)
             .enterable(self.enterable)
             .shadow(true)
             .show_after(self.show_after)
             .hide_after(self.hide_after)
-            .auto_close(self.auto_close);
+            .auto_close(self.auto_close)
+            .content_focus(content_focus)
+            .open_on_trigger_activation();
+        if let Some(width) = self.width {
+            tooltip = tooltip.width(width);
+        }
         if let Some(visible) = self.visible {
             tooltip = tooltip.visible(visible);
         }
@@ -227,6 +248,21 @@ impl RenderOnce for Popover {
 mod tests {
     use super::*;
 
+    #[test]
+    fn hover_delay_defaults_to_100ms_and_remains_configurable() {
+        assert_eq!(Popover::default().show_after, Duration::from_millis(100));
+        assert_eq!(
+            Popover::default().show_after(Duration::ZERO).show_after,
+            Duration::ZERO
+        );
+        assert_eq!(Popover::default().width, None);
+        assert_eq!(
+            Popover::default().width(120.).width,
+            Some(150.),
+            "explicit width keeps the 150 px minimum"
+        );
+    }
+
     #[gpui::test]
     fn hover_opens_the_titled_popover(cx: &mut gpui::TestAppContext) {
         struct Harness;
@@ -235,6 +271,8 @@ mod tests {
                 div().size_full().child(
                     el_popover()
                         .id("popover")
+                        .show_after(Duration::ZERO)
+                        .trigger(TooltipTrigger::Hover)
                         .title("Details")
                         .content("Native popover content")
                         .child(div().w(px(120.)).h(px(40.))),
@@ -249,5 +287,100 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("tooltip-popup").is_some());
         assert!(view.debug_bounds("popover-title").is_some());
+    }
+
+    #[gpui::test]
+    fn keyboard_opens_reaches_content_and_restores_the_trigger(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+
+        struct Harness {
+            trigger: gpui::FocusHandle,
+            clicks: Rc<Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let clicks = self.clicks.clone();
+                div().size_full().child(
+                    el_popover()
+                        .id("popover-keyboard")
+                        .show_after(Duration::ZERO)
+                        .trigger(TooltipTrigger::Click)
+                        .title("Details")
+                        .content(
+                            crate::el_button()
+                                .id("popover-action")
+                                .label("Act")
+                                .onclick(move |_, _, _| clicks.set(clicks.get() + 1)),
+                        )
+                        .child(
+                            div()
+                                .id("popover-trigger")
+                                .track_focus(&self.trigger)
+                                .focusable()
+                                .tab_stop(true)
+                                .w(px(160.))
+                                .h(px(40.)),
+                        ),
+                )
+            }
+        }
+
+        let clicks = Rc::new(Cell::new(0));
+        let (host, view) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |_, cx| Harness {
+                trigger: cx.focus_handle().tab_stop(true),
+                clicks,
+            }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = host.read_with(view, |harness, _| harness.trigger.clone());
+        view.update(|window, cx| {
+            trigger.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let enter = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(view.debug_bounds("tooltip-popup").is_some());
+
+        view.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        view.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        let enter = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        assert_eq!(clicks.get(), 1);
+
+        let escape = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("escape", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: escape,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(view.debug_bounds("tooltip-popup").is_none());
+        assert!(view.update(|window, _| trigger.is_focused(window)));
     }
 }

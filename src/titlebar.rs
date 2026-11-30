@@ -47,7 +47,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::{Locale, Theme, el_icon, theme::Fill, tokens};
+use crate::{Locale, Theme, theme::Fill, tokens};
 
 type CloseHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -196,10 +196,7 @@ impl TitleBar {
     }
 
     fn top_radii(&self, window: &Window) -> (Pixels, Pixels) {
-        if cfg!(target_os = "macos")
-            || self.window_radius == 0
-            || window.is_fullscreen()
-        {
+        if cfg!(target_os = "macos") || self.window_radius == 0 || window.is_fullscreen() {
             return (px(0.), px(0.));
         }
         match window.window_decorations() {
@@ -247,12 +244,49 @@ enum WindowButton {
 }
 
 impl WindowButton {
-    fn icon(&self) -> &'static str {
+    /// Window chrome must not follow the application's icon-pack preference:
+    /// Window chrome does not use the application icon pack. Text glyphs keep
+    /// the controls stable when the gallery or host switches icon families.
+    fn glyph(&self) -> AnyElement {
         match self {
-            Self::Minimize => "Minus",
-            Self::Maximize => "FullScreen",
-            Self::Restore => "CopyDocument",
-            Self::Close => "Close",
+            Self::Minimize => div()
+                .text_size(px(16.))
+                .line_height(px(16.))
+                .child("−")
+                .into_any_element(),
+            Self::Maximize => div()
+                .text_size(px(14.))
+                .line_height(px(14.))
+                .child("□")
+                .into_any_element(),
+            Self::Restore => div()
+                .relative()
+                .w(px(14.))
+                .h(px(14.))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .text_size(px(9.))
+                        .line_height(px(9.))
+                        .child("□"),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .text_size(px(9.))
+                        .line_height(px(9.))
+                        .child("□"),
+                )
+                .into_any_element(),
+            Self::Close => div()
+                .text_size(px(14.))
+                .line_height(px(14.))
+                .child("✕")
+                .into_any_element(),
         }
     }
 
@@ -284,7 +318,6 @@ fn window_button(
     colors: ControlColors,
     onclose: Option<CloseHandler>,
 ) -> AnyElement {
-    let icon = button.icon();
     let area = button.area();
     let is_close = button.is_close();
     let is_minimize = button.is_minimize();
@@ -346,7 +379,7 @@ fn window_button(
             el.on_mouse_down(MouseButton::Left, on_mouse_down)
                 .on_click(on_click)
         })
-        .child(el_icon(icon).size(16.))
+        .child(button.glyph())
         .into_any_element()
 }
 

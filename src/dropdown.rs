@@ -20,8 +20,8 @@ use crate::{
 /// Dropdown activation method.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DropdownTrigger {
-    #[default]
     Hover,
+    #[default]
     Click,
     ContextMenu,
 }
@@ -108,7 +108,7 @@ impl Default for Dropdown {
             items: Vec::new(),
             placement: PopupPlacement::Bottom,
             effect: TooltipEffect::Light,
-            trigger: DropdownTrigger::Hover,
+            trigger: DropdownTrigger::Click,
             hide_on_click: true,
             show_arrow: true,
             show_timeout: Duration::from_millis(150),
@@ -495,6 +495,11 @@ impl RenderOnce for Dropdown {
                             }
                         })
                         .on_click(move |_, window, cx| command(index, window, cx))
+                })
+                .when(item.disabled, |el| {
+                    el.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
                 });
             if let Some(icon) = item.icon {
                 row = row.child(div().mr(px(5.)).child(icon.size(14.)));
@@ -513,6 +518,7 @@ impl RenderOnce for Dropdown {
                 DropdownTrigger::Click => crate::TooltipTrigger::Click,
                 DropdownTrigger::ContextMenu => crate::TooltipTrigger::ContextMenu,
             })
+            .enterable(true)
             .visible(open)
             .disabled(self.disabled)
             .offset(0.)
@@ -647,6 +653,7 @@ mod tests {
                 div().p(px(20.)).child(
                     div().debug_selector(|| "dropdown-area".into()).child(
                         el_dropdown()
+                            .trigger(DropdownTrigger::Hover)
                             .id("dropdown")
                             .item(DropdownItem::new("save", "Save"))
                             .item(DropdownItem::new("delete", "Delete").disabled(true))

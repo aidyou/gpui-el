@@ -1,7 +1,7 @@
 //! Button tokens from Theme Chalk `common/var.scss`, `button.scss`, and
 //! `mixins/_button.scss`. Keep state colors separate from input dispatch.
 
-use crate::theme::{Fill, Theme};
+use crate::theme::{Fill, SemanticColors, Theme};
 
 /// Element Plus semantic button color.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -116,7 +116,6 @@ pub(super) struct Palette {
     pub hover: Paint,
     pub active: Paint,
     pub disabled: Paint,
-    pub outline: u32,
 }
 
 impl Palette {
@@ -185,7 +184,48 @@ impl Palette {
             hover,
             active: pressed,
             disabled,
-            outline: tint(5),
+        }
+    }
+
+    /// Neutralized palette for a non-key window.
+    ///
+    /// macOS turns a primary push button gray when its window is inactive;
+    /// Windows and Linux keep more accent, but a neutral button is the safe
+    /// shared baseline until a platform-specific button style exists.
+    pub fn inactive(theme: &Theme, variant: ButtonVariant) -> Self {
+        use ButtonVariant::*;
+        let colors = theme.colors();
+        let text = SemanticColors::to_u32(colors.inactive_on_accent);
+        let secondary = theme.secondary_text();
+        let fill = SemanticColors::to_u32(colors.inactive_accent);
+        let border = theme.border(false);
+        let (normal, hover, active) = match variant {
+            Text | Link => {
+                let paint = Paint {
+                    text: secondary,
+                    bg: None,
+                    border: None,
+                };
+                (paint, paint, paint)
+            }
+            TextWithBackground => {
+                let paint = Paint {
+                    text: secondary,
+                    bg: Some(fill),
+                    border: None,
+                };
+                (paint, paint, paint)
+            }
+            Solid | Plain | Dashed => {
+                let paint = Paint::framed(text, fill, border);
+                (paint, paint, paint)
+            }
+        };
+        Self {
+            normal,
+            hover,
+            active,
+            disabled: Paint::framed(theme.disabled_text(), fill, border),
         }
     }
 
@@ -249,7 +289,6 @@ impl Palette {
             hover,
             active,
             disabled,
-            outline: tint(5),
         };
         if matches!(variant, Text | TextWithBackground | Link) {
             let text = normal.text;
@@ -305,9 +344,9 @@ mod tests {
     #[test]
     fn normal_geometry_matches_desktop_sizes() {
         for (size, expected) in [
-            (ButtonSize::Small, (20., 11., 11., 4., 4.)),
-            (ButtonSize::Default, (28., 15., 13., 5., 6.)),
-            (ButtonSize::Large, (32., 19., 13., 5., 8.)),
+            (ButtonSize::Small, (24., 11., 11., 4., 4.)),
+            (ButtonSize::Default, (32., 15., 13., 5., 6.)),
+            (ButtonSize::Large, (40., 19., 13., 5., 8.)),
         ] {
             let m = size.metrics(ButtonShape::Normal);
             assert_eq!(
@@ -322,9 +361,9 @@ mod tests {
         let small = ButtonSize::Small.metrics(ButtonShape::Round);
         assert_eq!(
             (small.height, small.radius, small.font_size),
-            (20., 20., 11.)
+            (24., 20., 11.)
         );
         // Circle buttons round by half the shorter edge.
-        assert_eq!(ButtonSize::Large.metrics(ButtonShape::Circle).radius, 16.);
+        assert_eq!(ButtonSize::Large.metrics(ButtonShape::Circle).radius, 20.);
     }
 }

@@ -219,11 +219,6 @@ impl RenderOnce for Collapse {
                 } else {
                     colors.border_light
                 })
-                .cursor(if item.disabled {
-                    gpui::CursorStyle::OperationNotAllowed
-                } else {
-                    gpui::CursorStyle::PointingHand
-                })
                 .focus_visible(move |style| {
                     style.border_color(colors.focus).bg(colors.surface_muted)
                 });
