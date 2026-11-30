@@ -7,6 +7,8 @@ use crate::{Gallery, copy::Copy, demo::row};
 pub(crate) struct State {
     first: Vec<SharedString>,
     multiple: Vec<SharedString>,
+    checked: Vec<SharedString>,
+    last_move: Option<(SharedString, SharedString)>,
 }
 
 fn nodes() -> Vec<CascaderOption> {
@@ -78,6 +80,83 @@ impl Gallery {
                     }),
             ),
         );
+        let checkbox = row().child(
+            div().w(px(360.)).child(
+                el_tree()
+                    .id("tree-checkbox")
+                    .nodes(nodes())
+                    .multiple(true)
+                    .show_checkbox(true)
+                    .default_expanded(["src"])
+                    .selected(self.tree.checked.clone())
+                    .onselectionchange({
+                        let view = view.clone();
+                        move |keys, _, cx| {
+                            view.update(cx, |this, cx| {
+                                this.tree.checked = keys.to_vec();
+                                cx.notify();
+                            });
+                        }
+                    }),
+            ),
+        );
+        let filter = row().child(
+            div().w(px(360.)).child(
+                el_tree()
+                    .id("tree-filter")
+                    .nodes(nodes())
+                    .filterable(true)
+                    .default_expanded(["src", "theme"]),
+            ),
+        );
+        let lazy = row().child(
+            div().w(px(360.)).child(
+                el_tree()
+                    .id("tree-lazy")
+                    .nodes([CascaderOption::new("lazy", "Lazy folder")])
+                    .lazy(true)
+                    .load(|node, _, _| {
+                        if node.value().as_ref() == "lazy" {
+                            vec![
+                                CascaderOption::new("child-a", "child-a.rs"),
+                                CascaderOption::new("child-b", "child-b.rs"),
+                            ]
+                        } else {
+                            Vec::new()
+                        }
+                    }),
+            ),
+        );
+        let drag = row().child(
+            div()
+                .w(px(360.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    el_tree()
+                        .id("tree-drag")
+                        .nodes(nodes())
+                        .default_expanded(["src"])
+                        .draggable(true)
+                        .onmove({
+                            let view = view.clone();
+                            move |from, to, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.tree.last_move = Some((from.clone(), to.clone()));
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                )
+                .child(
+                    self.tree
+                        .last_move
+                        .as_ref()
+                        .map(|(from, to)| format!("{from} → {to}"))
+                        .unwrap_or_else(|| s.tree_drag_idle.as_str().into()),
+                ),
+        );
         let custom = row().child(
             div().w(px(360.)).child(
                 el_tree()
@@ -126,6 +205,37 @@ impl Gallery {
                 &s.tree_multiple,
                 || "el_tree().nodes(nodes()).multiple(true);".into(),
                 multiple.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "tree-checkbox",
+                &s.tree_checkbox,
+                || {
+                    "el_tree().multiple(true).show_checkbox(true).onselectionchange(handler);"
+                        .into()
+                },
+                checkbox.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "tree-filter",
+                &s.tree_filter,
+                || "el_tree().filterable(true).default_expanded(roots);".into(),
+                filter.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "tree-lazy",
+                &s.tree_lazy,
+                || "el_tree().lazy(true).load(|node, _, _| children(node));".into(),
+                lazy.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "tree-drag",
+                &s.tree_drag,
+                || "el_tree().draggable(true).onmove(|from, to, _, _| report(from, to));".into(),
+                drag.into_any_element(),
             ))
             .child(self.section(
                 cx,

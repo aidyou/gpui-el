@@ -397,6 +397,18 @@ impl Theme {
         ]
     }
 
+    /// Theme Chalk `--el-box-shadow-light`, used by Card and other compact
+    /// elevated surfaces rather than the stronger floating-menu stack.
+    pub(crate) fn shadow_light(&self) -> Vec<BoxShadow> {
+        vec![BoxShadow {
+            color: Hsla::from(rgb(0)).opacity(if self.dark { 0.72 } else { 0.12 }),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(12.),
+            spread_radius: px(0.),
+            inset: false,
+        }]
+    }
+
     /// Theme Chalk `--el-mask-color` and `--el-mask-color-extra-light`.
     pub(crate) fn mask(&self, shade: Mask) -> Hsla {
         let opacity = match shade {
@@ -699,6 +711,11 @@ mod tests {
             assert_eq!(shadow[2].blur_radius, px(28.));
             assert_eq!(shadow.iter().filter(|s| s.inset).count(), 0);
             assert_eq!(theme.mask(Mask::ExtraLight).a, 0.3);
+            let card_shadow = theme.shadow_light();
+            assert_eq!(card_shadow.len(), 1);
+            assert_eq!(card_shadow[0].blur_radius, px(12.));
+            assert_eq!(card_shadow[0].offset, point(px(0.), px(0.)));
+            assert!(!card_shadow[0].inset);
         }
         assert!(popup_priority(1) > popup_priority(0));
     }

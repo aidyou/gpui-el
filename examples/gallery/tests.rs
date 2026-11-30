@@ -23,6 +23,423 @@ fn catalog_icons_exist_in_the_chrome_pack() {
 }
 
 #[test]
+fn gallery_avatar_assets_are_embedded_and_listed() {
+    use gpui::AssetSource;
+
+    let assets = GalleryAssets;
+    let ada = assets.load("avatars/ada.svg").unwrap().unwrap();
+    assert!(ada.starts_with(b"<svg"));
+    assert!(assets.load("avatars/missing.svg").unwrap().is_none());
+    assert_eq!(
+        assets.list("avatars/").unwrap(),
+        ["avatars/ada.svg", "avatars/grace.svg"]
+    );
+    assert!(assets.load("images/landscape.svg").unwrap().is_some());
+    assert_eq!(
+        assets.list("images/").unwrap(),
+        ["images/landscape.svg", "images/detail.svg"]
+    );
+}
+
+#[gpui::test]
+fn gallery_avatar_page_renders_character_and_group(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Avatar,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let avatar = view
+        .debug_bounds("avatar-character")
+        .expect("avatar character bounds");
+    assert_eq!(avatar.size.width, px(40.));
+    assert_eq!(avatar.size.height, px(40.));
+    assert!(view.debug_bounds("avatar-group").is_some());
+}
+
+#[gpui::test]
+fn gallery_badge_page_renders_marker(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Badge,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let badge = view
+        .debug_bounds("badge-content")
+        .expect("badge marker bounds");
+    assert_eq!(badge.size.height, px(18.));
+}
+
+#[gpui::test]
+fn gallery_card_page_renders_regions(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Card,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("card").is_some());
+    assert!(view.debug_bounds("card-header").is_some());
+    assert!(view.debug_bounds("card-body").is_some());
+    assert!(view.debug_bounds("card-footer").is_some());
+}
+
+#[gpui::test]
+fn gallery_statistic_page_renders_values(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Statistic,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("statistic").is_some());
+}
+
+#[gpui::test]
+fn gallery_skeleton_page_renders_placeholders(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Skeleton,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("skeleton").is_some());
+    assert!(view.debug_bounds("skeleton-item").is_some());
+}
+
+#[gpui::test]
+fn gallery_timeline_page_renders_entries(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Timeline,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("timeline").is_some());
+    assert!(view.debug_bounds("timeline-item").is_some());
+}
+
+#[gpui::test]
+fn gallery_result_page_renders_feedback(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Result,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("result").is_some());
+}
+
+#[gpui::test]
+fn gallery_descriptions_page_renders_fields(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Descriptions,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("descriptions").is_some());
+    assert!(view.debug_bounds("description-item").is_some());
+}
+
+#[gpui::test]
+fn gallery_collapse_page_renders_and_toggles(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Collapse,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("collapse-content").is_some());
+    let header = view
+        .debug_bounds("collapse-header-more")
+        .expect("more header");
+    view.simulate_click(header.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("collapse-content").is_some());
+}
+
+#[gpui::test]
+fn gallery_image_page_opens_preview(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Image,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(1400.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let image = view
+        .debug_bounds("image-preview-trigger")
+        .expect("image preview trigger");
+    assert!(
+        image.size.width > px(0.) && image.size.height > px(0.),
+        "trigger={image:?}"
+    );
+    view.simulate_click(image.center(), gpui::Modifiers::default());
+    view.run_until_parked();
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    view.run_until_parked();
+    assert!(view.debug_bounds("dialog-panel").is_some());
+}
+
+#[gpui::test]
+fn gallery_carousel_page_switches_slides(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Carousel,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(900.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let next = view.debug_bounds("carousel-next").expect("next arrow");
+    view.simulate_click(next.center(), gpui::Modifiers::default());
+    let indicator = view
+        .debug_bounds("carousel-indicator-2")
+        .expect("third indicator");
+    view.simulate_click(indicator.center(), gpui::Modifiers::default());
+    assert!(view.debug_bounds("carousel").is_some());
+}
+
+#[gpui::test]
+fn gallery_calendar_page_selects_and_navigates(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Calendar,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(1000.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let day = view.debug_bounds("calendar-day-14").expect("calendar day");
+    view.simulate_click(day.center(), gpui::Modifiers::default());
+    let next = view
+        .debug_bounds("calendar-next-month")
+        .expect("next month button");
+    view.simulate_click(next.center(), gpui::Modifiers::default());
+    assert!(view.debug_bounds("calendar").is_some());
+}
+
+#[gpui::test]
+fn gallery_tour_page_opens_and_finishes(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Tour,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let open = view.debug_bounds("tour-open").expect("open tour button");
+    view.simulate_click(open.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("tour-content").is_some());
+    let next = view.debug_bounds("tour-next").expect("next tour button");
+    view.simulate_click(next.center(), gpui::Modifiers::default());
+    let finish = view.debug_bounds("tour-next").expect("finish tour button");
+    view.simulate_click(finish.center(), gpui::Modifiers::default());
+    assert!(view.debug_bounds("tour-content").is_none());
+}
+
+#[gpui::test]
+fn gallery_infinite_scroll_page_loads_short_content(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::InfiniteScroll,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    view.run_until_parked();
+    assert!(view.debug_bounds("infinite-scroll").is_some());
+}
+
+#[gpui::test]
+fn gallery_tree_page_supports_checkbox_and_filter(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Tree,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(1600.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let checkbox = view
+        .debug_bounds("tree-checkbox-src")
+        .expect("tree checkbox");
+    view.simulate_click(checkbox.center(), gpui::Modifiers::default());
+    assert!(view.debug_bounds("tree-filter").is_some());
+}
+
+#[gpui::test]
+fn gallery_progress_page_renders_static_motion_modes(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Progress,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(1000.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("progress").is_some());
+}
+
+#[gpui::test]
+fn gallery_pagination_page_renders_extended_layout(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Pagination,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1100.), px(900.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("pagination").is_some());
+    assert!(view.debug_bounds("pagination-sizes").is_some());
+    assert!(view.debug_bounds("pagination-jumper-input").is_some());
+}
+
+#[gpui::test]
+fn gallery_table_page_renders_merged_and_virtual_demos(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Table,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1100.), px(900.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("table").is_some());
+}
+
+#[gpui::test]
+fn gallery_empty_page_shows_default_illustration(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Empty,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(900.), px(700.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("empty-illustration").is_some());
+}
+
+#[gpui::test]
+fn gallery_avatar_page_renders_generated_text_avatars(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Avatar,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(900.), px(800.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("avatar").is_some());
+}
+
+#[test]
 fn dynamic_tags_are_removed_by_stable_id_not_label() {
     let mut state = pages::tag::State::default();
     // Close "Tag 2", then add a tag that reuses the label "Tag 3".

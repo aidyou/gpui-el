@@ -3,6 +3,7 @@ data: Data display
 navigation: Navigation
 feedback: Feedback
 button_intro: Trigger an action with a button. Explore variants, sizes, icons, and keyboard activation.
+calendar_intro: Browse and select dates in a keyboard-navigable month grid with optional ranges, disabled dates, and custom cells.
 icon_intro: Use the application icon pack or choose a source for a single icon.
 init_title: Initialization
 init_intro: Configure the application locale and default icon pack before opening windows.
@@ -11,6 +12,19 @@ container_intro: Arrange headers, sidebars, main content and footers in nested c
 layout_intro: Divide rows into 24 responsive columns.
 link_intro: Trigger an action or open an URL with a text link in any semantic color.
 space_intro: Set the spacing and alignment between adjacent elements.
+avatar_intro: Represent people or objects with image, icon, or character avatars and overlapping groups.
+badge_intro: Mark buttons, icons, or arbitrary content with numeric, textual, or dot badges.
+card_intro: Group related information in a flexible card with optional header, scrolling body, footer, and shadow modes.
+carousel_intro: Present horizontal or vertical slides with looping, autoplay, hover pause, arrows, indicators, and change events.
+statistic_intro: Highlight formatted numeric values with titles, prefixes, suffixes, grouping, precision, and custom formatters.
+skeleton_intro: Show stable loading placeholders with configurable rows, variants, animation, and real-content replacement.
+timeline_intro: Display ordered activity with timestamps, semantic or custom nodes, alternate layouts, and reverse order.
+tour_intro: Guide users through a product with target-aware steps, masks, keyboard focus trapping, and finish/close events.
+result_intro: Communicate an operation outcome with a semantic icon, title, subtitle, and optional actions.
+descriptions_intro: Present labeled fields in horizontal or vertical lists with borders, sizes, spans, and alignment.
+collapse_intro: Disclose related content in keyboard-accessible panels with accordion mode, custom titles, and disabled states.
+image_intro: Display native images with fit modes, loading/error placeholders, lazy start, and a keyboard-accessible preview viewer.
+infinite_scroll_intro: Load more data near the scroll boundary with disabled, loading, finished, delay, distance, and immediate states.
 table_intro: Present typed rows and columns with stripes, borders, a fixed header, and status colors.
 tag_intro: Mark content with tags, or toggle a selection with check tags.
 menu_intro: Navigate with nested entries, collapsible sidebars, and horizontal menus.
@@ -108,11 +122,25 @@ copy: Copy code
 show_code: Show source
 hide_code: Hide source
 button_page: Button
+calendar_page: Calendar
 icon_page: Icon
 container_page: Container
 layout_page: Layout
 link_page: Link
 space_page: Space
+avatar_page: Avatar
+badge_page: Badge
+card_page: Card
+carousel_page: Carousel
+statistic_page: Statistic
+skeleton_page: Skeleton
+timeline_page: Timeline
+tour_page: Tour
+result_page: Result
+descriptions_page: Descriptions
+collapse_page: Collapse
+image_page: Image
+infinite_scroll_page: InfiniteScroll
 table_page: Table
 tag_page: Tag
 menu_page: Menu
@@ -138,6 +166,60 @@ specific_icons: Choose a pack or a font for one icon
 container_title: Container regions
 space_title: Spacing and wrapping
 space_presets: Spacing presets
+avatar_basic: Image, icon, and character avatars
+avatar_text: Generated initials with automatic background colors
+avatar_sizes: Sizes, shapes, and image fit
+avatar_group: Overlapping group with collapse tooltip
+badge_basic: Values, maximum, and text
+badge_types: Semantic badge types
+badge_dot: Dot, offset, and custom color
+badge_custom: Custom badge content
+card_basic: Header, body, and footer
+card_simple: Simple card without header
+card_shadow: Always, hover, and never shadow
+card_custom: Custom regions and scrolling body
+carousel_basic: Horizontal slides with arrows and indicators
+carousel_vertical: Vertical direction
+carousel_outside: Outside click-only indicators
+calendar_basic: Month grid with disabled dates
+calendar_range: Two-month display range
+calendar_custom: Custom date cells
+statistic_basic: Titles and numeric values
+statistic_format: Precision, separators, and formatter
+statistic_custom: Prefix, suffix, color, and card composition
+skeleton_basic: Default rows and repeated templates
+skeleton_animated: Animated shimmer
+skeleton_custom: Custom item variants
+skeleton_loading: Toggle skeleton and real content
+timeline_basic: Timestamps and semantic nodes
+timeline_modes: Alternate and end modes
+timeline_custom: Icons, hollow nodes, and custom dots
+timeline_reverse: Reverse display order
+tour_basic: Two-step guided tour
+tour_open: Start tour
+tour_help: The tour opens at the window root and traps focus until it closes.
+tour_welcome: Welcome
+tour_welcome_desc: Start the guided tour and continue to the next step.
+tour_ready: Ready to continue
+tour_ready_desc: Finish the tour to return to the component gallery.
+result_success: Success with actions
+result_types: Warning, error, and info
+result_custom: Custom icon, title, and subtitle
+descriptions_basic: Horizontal field list
+descriptions_bordered: Bordered list with title and extra action
+descriptions_vertical: Vertical small list
+descriptions_span: Column and row spans
+collapse_basic: Default active panel
+collapse_accordion: Accordion mode
+collapse_custom: Left icon, custom title, and disabled panel
+image_basic: Image fit and dimensions
+image_preview: Preview viewer with navigation and zoom
+image_error: Error fallback and lazy placeholder
+infinite_scroll_basic: Boundary loading with state controls
+infinite_scroll_disable: Disable loading
+infinite_scroll_enable: Enable loading
+infinite_scroll_reset: Reset list
+infinite_scroll_count: Scroll the list to load more items.
 table_basic: Basic table
 table_stripe: Striped and bordered table
 table_fixed: Fixed header
@@ -146,6 +228,7 @@ table_tree_section: Tree, detail rows, and summary
 table_status: Status rows
 table_empty_section: Empty state
 table_copy_section: Copy as markdown
+table_merged_section: Merged cells and variable row heights
 table_virtual_section: 30,000 virtual rows, sorting, and export
 table_sort_section: Sort by date or name
 table_date: Date
@@ -323,6 +406,8 @@ pagination_intro: Page through server-side rows with a bounded pager.
 pagination_page: Pagination
 pagination_basic: Basic
 pagination_window: Bounded pager window
+pagination_more: Page sizes, jumper, total, and right-aligned layout
+pagination_small: Small pagination with button backgrounds
 empty_intro: A composable empty state with an optional image, description, and action.
 empty_page: Empty
 empty_default: Default
@@ -332,6 +417,8 @@ progress_page: Progress
 progress_line: Line
 progress_circle: Circle
 progress_status: Status
+progress_indeterminate: Indeterminate motion
+progress_striped: Static and flowing stripes
 progress_custom: Custom text
 rate_intro: Score with stars, with halves, sizes, colors, icons, and a read-only mode.
 rate_page: Rate
@@ -486,6 +573,11 @@ tree_page: Tree
 message_box_page: MessageBox
 tree_basic: Basic tree
 tree_multiple: Multiple selection
+tree_checkbox: Cascading checkboxes with indeterminate parents
+tree_filter: Filter nodes while preserving ancestors
+tree_lazy: Load children on first expansion
+tree_drag: Native drag/drop move reporting
+tree_drag_idle: Drag a node onto another node to report a move.
 tree_custom: Custom node content
 tree_large: Large visible set
 message_box_basic: Basic confirmation

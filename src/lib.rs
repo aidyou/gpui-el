@@ -145,9 +145,11 @@
 //! widths, header and cell alignment, stripes, borders, three sizes, a fixed
 //! header over a scrolling body, status row colors, row clicks, and an empty
 //! state. Ordinary and virtual rows share header sorting, stable row keys, and
-//! the Markdown copy/export order. Checkbox selection, filtering, fixed
-//! columns, tree data, and summary rows are not reproduced. The gallery's API
-//! and event reference tables are built with it.
+//! the Markdown copy/export order. Checkbox selection, fixed columns, tree data,
+//! detail rows, summary rows, merged cells, and variable row heights are
+//! supported; column virtualization is not mapped because the shared header and
+//! fixed/flexible column geometry require the complete column set. The gallery's
+//! API and event reference tables are built with it.
 //!
 //! Button styles were checked against Element Plus Theme Chalk's `button.scss`,
 //! `mixins/_button.scss`, and light/dark variables. The native sample switches
@@ -213,13 +215,20 @@
 
 mod alert;
 mod auto_complete;
+mod avatar;
+mod badge;
 mod breadcrumb;
 mod button;
+mod calendar;
 mod capsule;
+mod card;
+mod carousel;
 mod cascader;
 mod checkbox;
+mod collapse;
 mod color_picker;
 mod date_picker;
+mod descriptions;
 mod dialog;
 mod drawer;
 mod dropdown;
@@ -229,6 +238,8 @@ mod feedback;
 mod form;
 mod grid;
 mod icon;
+mod image;
+mod infinite_scroll;
 mod input;
 mod input_number;
 mod layers;
@@ -248,10 +259,13 @@ mod popup;
 mod progress;
 mod radio;
 mod rate;
+mod result;
 mod scrollbar;
 mod select;
+mod skeleton;
 mod slider;
 mod splitter;
+mod statistic;
 mod steps;
 mod switch;
 mod table;
@@ -260,7 +274,9 @@ mod tag;
 mod text;
 mod theme;
 mod time_picker;
+mod timeline;
 mod tooltip;
+mod tour;
 mod transfer;
 mod transition;
 mod tree;
@@ -268,20 +284,35 @@ mod tree_select;
 
 pub use alert::{Alert, el_alert};
 pub use auto_complete::{AutoComplete, AutoCompleteOption, el_auto_complete};
+pub use avatar::{
+    Avatar, AvatarFit, AvatarGroup, AvatarShape, AvatarSize, el_avatar, el_avatar_group,
+};
+pub use badge::{Badge, BadgeType, BadgeValue, el_badge};
 pub use breadcrumb::{Breadcrumb, BreadcrumbItem, el_breadcrumb};
 pub use button::{
     Button, ButtonGroup, ButtonShape, ButtonSize, ButtonType, ButtonVariant, el_button,
     el_button_group,
 };
+pub use calendar::{Calendar, CalendarCell, CalendarCellKind, el_calendar};
 pub use capsule::{CapsuleOption, CapsuleSegments, el_capsule_segments};
+pub use card::{Card, CardShadow, el_card};
+pub use carousel::{
+    Carousel, CarouselArrow, CarouselDirection, CarouselIndicatorPosition, CarouselItem,
+    CarouselTrigger, el_carousel, el_carousel_item,
+};
 pub use cascader::{Cascader, CascaderOption, CascaderSelection, el_cascader};
 pub use checkbox::{
     Checkbox, CheckboxGroup, CheckboxOption, CheckboxSize, el_checkbox, el_checkbox_button,
     el_checkbox_group,
 };
+pub use collapse::{Collapse, CollapseIconPosition, CollapseItem, el_collapse, el_collapse_item};
 pub use color_picker::{ColorFormat, ColorPicker, el_color_picker};
 pub use date_picker::{
     DatePicker, DatePickerShortcut, DatePickerShortcutValue, DatePickerType, el_date_picker,
+};
+pub use descriptions::{
+    Descriptions, DescriptionsAlign, DescriptionsDirection, DescriptionsItem, DescriptionsSize,
+    el_descriptions, el_descriptions_item,
 };
 pub use dialog::{Dialog, el_dialog};
 pub use drawer::{Drawer, DrawerDirection, DrawerSize, el_drawer};
@@ -295,6 +326,8 @@ pub use form::{
 };
 pub use grid::{Col, ColSpec, Row, RowAlign, RowJustify, el_col, el_row};
 pub use icon::{Icon, IconPack, el_icon, register_icon_font};
+pub use image::{Image, ImageFit, el_image};
+pub use infinite_scroll::{InfiniteScroll, el_infinite_scroll};
 pub use input::{Input, InputRadius, InputSize, el_input};
 pub use input_number::{InputNumber, InputNumberAlign, InputNumberValueOnClear, el_input_number};
 pub use layout::{
@@ -315,7 +348,9 @@ pub use notification::{
     NotificationOptions, NotificationPosition, NotificationStack, NotificationState,
     el_notification_stack,
 };
-pub use pagination::{PagerItem, Pagination, el_pagination, pager_items};
+pub use pagination::{
+    PagerItem, Pagination, PaginationLayout, PaginationSize, el_pagination, pager_items,
+};
 pub use popconfirm::{Popconfirm, el_popconfirm};
 pub use popover::{Popover, el_popover};
 pub use popup::PopupPlacement;
@@ -324,18 +359,21 @@ pub use radio::{
     Radio, RadioGroup, RadioOption, RadioSize, el_radio, el_radio_button, el_radio_group,
 };
 pub use rate::{Rate, RateSize, el_rate};
+pub use result::{ResultType, ResultView, el_result};
 pub use scrollbar::{Scrollbar, ScrollbarDirection, ScrollbarEvent, el_scrollbar};
 pub use select::{Select, SelectOption, SelectOptionGroup, SelectValue, el_select};
+pub use skeleton::{Skeleton, SkeletonItem, SkeletonVariant, el_skeleton, el_skeleton_item};
 pub use slider::{Slider, SliderMark, SliderSize, SliderValue, el_slider};
 pub use splitter::{
     Splitter, SplitterCollapseEvent, SplitterLayout, SplitterPanel, SplitterResizeEvent,
     SplitterSide, SplitterSizes, el_splitter, el_splitter_panel,
 };
+pub use statistic::{Statistic, el_statistic};
 pub use steps::{StepItem, StepStatus, Steps, StepsDirection, el_steps};
 pub use switch::{Switch, SwitchSize, el_switch};
 pub use table::{
-    Column, Table, TableAlign, TableFixed, TableRowSelection, TableSize, TableSort, TableSortOrder,
-    el_table,
+    CellSpan, Column, Table, TableAlign, TableFixed, TableRowSelection, TableSize, TableSort,
+    TableSortOrder, el_table,
 };
 pub use tabs::{TabPane, TabValue, Tabs, TabsPosition, TabsType, el_tabs};
 pub use tag::{CheckTag, Tag, TagEffect, TagSize, TagType, el_check_tag, el_tag};
@@ -343,7 +381,12 @@ pub use text::{Text, TextSize, TextType, el_text};
 pub use theme::SemanticColors;
 pub use theme::{Theme, tokens};
 pub use time_picker::{TimeFormat, TimePicker, el_time_picker};
+pub use timeline::{
+    Timeline, TimelineItem, TimelineMode, TimelineNodeSize, TimelineNodeType,
+    TimelineTimestampPlacement, el_timeline, el_timeline_item,
+};
 pub use tooltip::{Tooltip, TooltipEffect, TooltipTrigger, el_tooltip};
+pub use tour::{Tour, TourStep, TourType, el_tour, el_tour_step};
 pub use transfer::{Transfer, TransferDirection, TransferItem, TransferTargetOrder, el_transfer};
 pub use transition::{Transition, TransitionEffect, el_transition};
 pub use tree::{Tree, TreeNode, el_tree};

@@ -31,7 +31,7 @@
 
 use std::{
     any::Any,
-    cell::{Cell as BoundsCell, RefCell},
+    cell::{Cell as BoundsCell, Cell as FlagCell, RefCell},
     cmp::Ordering,
     collections::{HashMap, HashSet},
     io::{self, BufWriter, Write},
@@ -1050,6 +1050,24 @@ type Cell<T> = Box<dyn Fn(&T, usize) -> AnyElement>;
 type Header = Box<dyn Fn() -> AnyElement>;
 type RowBackground<T> = Box<dyn Fn(&T, usize) -> Option<Hsla>>;
 type RowClick<T> = Rc<dyn Fn(&T, usize, &ClickEvent, &mut Window, &mut App)>;
+type RowHeight<T> = Rc<dyn Fn(&T, usize) -> f32>;
+type SpanMethod<T> = Rc<dyn Fn(&T, usize, usize) -> Option<CellSpan>>;
+
+/// A native table-cell span. Values are clamped to at least one cell.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CellSpan {
+    pub row_span: usize,
+    pub col_span: usize,
+}
+
+impl CellSpan {
+    pub fn new(row_span: usize, col_span: usize) -> Self {
+        Self {
+            row_span: row_span.max(1),
+            col_span: col_span.max(1),
+        }
+    }
+}
 
 /// A pinned edge for a table column.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1211,6 +1229,8 @@ pub struct Table<T: 'static> {
     max_height: Option<f32>,
     empty: Option<AnyElement>,
     row_background: Option<RowBackground<T>>,
+    row_height: Option<RowHeight<T>>,
+    span_method: Option<SpanMethod<T>>,
     onrowclick: Option<RowClick<T>>,
     row_key: Option<RowKey<T>>,
     default_sort: Option<TableSort>,
@@ -1264,6 +1284,8 @@ impl<T: 'static> Table<T> {
             max_height: None,
             empty: None,
             row_background: None,
+            row_height: None,
+            span_method: None,
             onrowclick: None,
             row_key: None,
             default_sort: None,
@@ -1473,6 +1495,25 @@ impl<T: 'static> Table<T> {
         row_background: impl Fn(&T, usize) -> Option<Hsla> + 'static,
     ) -> Self {
         self.row_background = Some(Box::new(row_background));
+        self
+    }
+
+    /// Sets a logical minimum row height. Variable-height rows disable fixed
+    /// row virtualization and fixed-column split panes so geometry stays aligned.
+    pub fn row_height(mut self, height: impl Fn(&T, usize) -> f32 + 'static) -> Self {
+        self.row_height = Some(Rc::new(height));
+        self
+    }
+
+    /// Merges body cells. The callback receives the row, display row index,
+    /// and column index; returning `None` leaves the cell unmerged. Covered
+    /// cells are omitted. Row spans use the summed row heights and disable
+    /// virtualization/fixed split panes.
+    pub fn span_method(
+        mut self,
+        span: impl Fn(&T, usize, usize) -> Option<CellSpan> + 'static,
+    ) -> Self {
+        self.span_method = Some(Rc::new(span));
         self
     }
 
@@ -1953,6 +1994,76 @@ fn stop_table_vertical_scroll(event: &gpui::ScrollEvent, _: &mut Window, cx: &mu
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct MergeInfo {
+    hidden: bool,
+    row_span: usize,
+    col_span: usize,
+}
+
+impl Default for MergeInfo {
+    fn default() -> Self {
+        Self {
+            hidden: false,
+            row_span: 1,
+            col_span: 1,
+        }
+    }
+}
+
+fn merge_layout<T: 'static>(
+    rows: &Rows<T>,
+    column_count: usize,
+    span_method: Option<&SpanMethod<T>>,
+) -> Vec<Vec<MergeInfo>> {
+    let Some(span_method) = span_method else {
+        return Vec::new();
+    };
+    let mut layout = vec![vec![MergeInfo::default(); column_count]; rows.len()];
+    let covered = vec![vec![FlagCell::new(false); column_count]; rows.len()];
+    let mut origins = vec![vec![None; column_count]; rows.len()];
+    for (row_index, covered_row) in covered.iter().enumerate() {
+        let Some(row) = rows.get(row_index) else {
+            continue;
+        };
+        for (column_index, is_covered) in covered_row.iter().enumerate() {
+            if is_covered.get() {
+                continue;
+            }
+            let Some(span) = span_method(row, row_index, column_index) else {
+                continue;
+            };
+            let row_span = span.row_span.max(1).min(rows.len() - row_index);
+            let col_span = span.col_span.max(1).min(column_count - column_index);
+            if let Some(origin) = origins
+                .get_mut(row_index)
+                .and_then(|row| row.get_mut(column_index))
+            {
+                *origin = Some(CellSpan::new(row_span, col_span));
+            }
+            for target_row in covered.iter().skip(row_index).take(row_span) {
+                for target_column in target_row.iter().skip(column_index).take(col_span) {
+                    target_column.set(true);
+                }
+            }
+        }
+    }
+    for (row_index, (layout_row, covered_row)) in layout.iter_mut().zip(covered.iter()).enumerate()
+    {
+        for (column_index, (info, is_covered)) in
+            layout_row.iter_mut().zip(covered_row.iter()).enumerate()
+        {
+            if let Some(Some(span)) = origins.get(row_index).and_then(|row| row.get(column_index)) {
+                info.row_span = span.row_span;
+                info.col_span = span.col_span;
+            } else if is_covered.get() {
+                info.hidden = true;
+            }
+        }
+    }
+    layout
+}
+
 impl<T: 'static> RenderOnce for Table<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Table {
@@ -1967,6 +2078,8 @@ impl<T: 'static> RenderOnce for Table<T> {
             max_height,
             empty,
             row_background,
+            row_height,
+            span_method,
             onrowclick,
             row_key,
             default_sort,
@@ -1995,7 +2108,8 @@ impl<T: 'static> RenderOnce for Table<T> {
         let tree_on = tree_parent.is_some();
         let detail_on = expand_row.is_some();
         let summary_on = summary.is_some();
-        let virtualized = virtualized && !detail_on;
+        let virtualized =
+            virtualized && !detail_on && row_height.is_none() && span_method.is_none();
         let row_scope = Arc::new(ElementId::NamedChild(Arc::new(key.clone()), "rows".into()));
         let owner = window.current_view();
         let columns = Rc::new(columns);
@@ -2004,7 +2118,9 @@ impl<T: 'static> RenderOnce for Table<T> {
             .any(|column| column.fixed.is_some() && column.width.is_some())
             && !tree_on
             && !detail_on
-            && !summary_on;
+            && !summary_on
+            && row_height.is_none()
+            && span_method.is_none();
         let all_indices: Vec<usize> = (0..columns.len()).collect();
         let summary_indices = all_indices.clone();
         let left_indices: Vec<usize> = (0..columns.len())
@@ -2232,6 +2348,18 @@ impl<T: 'static> RenderOnce for Table<T> {
             highlight,
         };
         let count = rows.len();
+        let default_row_height = split_row_height;
+        let row_heights: Rc<Vec<f32>> = Rc::new(
+            (0..count)
+                .map(|index| {
+                    rows.get(index)
+                        .and_then(|row| row_height.as_ref().map(|height| height(row, index)))
+                        .filter(|height| height.is_finite() && *height > 0.)
+                        .unwrap_or(default_row_height)
+                })
+                .collect(),
+        );
+        let merges = Rc::new(merge_layout(&rows, columns.len(), span_method.as_ref()));
         let data = rows.clone();
         let key_for_row = row_key.clone();
         let key_at: Rc<dyn Fn(usize) -> Option<ElementId>> = {
@@ -2402,6 +2530,7 @@ impl<T: 'static> RenderOnce for Table<T> {
         let row_current_handler = on_current_change.clone();
         let row_click_handler = onrowclick.clone();
         let body_row_height = (virtualized || split).then_some(split_row_height);
+        let variable_row_height = row_height.is_some();
         let build_row = {
             let row_data = data.clone();
             let row_disabled_filter = row_disabled.clone();
@@ -2416,6 +2545,8 @@ impl<T: 'static> RenderOnce for Table<T> {
             let row_text_selection = text_selection.clone();
             let split_hover = split_hover.clone();
             let row_theme = row_theme.clone();
+            let row_heights = row_heights.clone();
+            let merges = merges.clone();
             let tree_state_cell = tree_state.clone();
             let tree_controlled = expanded_tree_rows.is_some();
             let tree_expanded = expanded_tree.clone();
@@ -2436,6 +2567,11 @@ impl<T: 'static> RenderOnce for Table<T> {
                       row_height: Option<f32>|
                       -> Option<AnyElement> {
                     let row = row_data.get(index)?;
+                    let row_height = if variable_row_height {
+                        row_heights.get(index).copied()
+                    } else {
+                        row_height
+                    };
                     let row_disabled_row = row_disabled_filter
                         .as_ref()
                         .is_some_and(|disabled| disabled(row));
@@ -2638,28 +2774,46 @@ impl<T: 'static> RenderOnce for Table<T> {
                     row_base =
                         row_base.children(visible_columns.iter().filter_map(|column_index| {
                             let column = row_columns.get(*column_index)?;
+                            let merge = merges
+                                .get(index)
+                                .and_then(|row| row.get(*column_index))
+                                .copied()
+                                .unwrap_or_default();
+                            if merge.hidden {
+                                return None;
+                            }
                             let cell_id = ElementId::NamedChild(
                                 Arc::new(row_id.clone()),
                                 format!("{part}-cell-{column_index}").into(),
                             );
-                            Some(
-                                body_cell(
-                                    cell_id,
-                                    column,
-                                    row,
-                                    index,
-                                    *column_index,
-                                    &style,
-                                    &cells,
-                                )
-                                .when(
-                                    tree_on && *column_index == 0,
-                                    |el| {
-                                        let depth = tree_depths.get(index).copied().unwrap_or(0);
-                                        el.pl(px(depth as f32 * 16.))
-                                    },
-                                ),
-                            )
+                            let mut cell = body_cell(
+                                cell_id,
+                                column,
+                                row,
+                                index,
+                                *column_index,
+                                &style,
+                                &cells,
+                            );
+                            if merge.col_span > 1 {
+                                if let Some(width) = column.width {
+                                    cell = cell.w(px(width * merge.col_span as f32)).flex_none();
+                                } else if let Some(min_width) = column.min_width {
+                                    cell = cell.min_w(px(min_width * merge.col_span as f32));
+                                }
+                            }
+                            if merge.row_span > 1 {
+                                let height = row_heights
+                                    .iter()
+                                    .skip(index)
+                                    .take(merge.row_span)
+                                    .sum::<f32>();
+                                cell = cell.h(px(height));
+                            }
+                            Some(cell.when(tree_on && *column_index == 0, |el| {
+                                let depth = tree_depths.get(index).copied().unwrap_or(0);
+                                el.pl(px(depth as f32 * 16.))
+                            }))
                         }));
                     let is_hovered = hovered_row.is_some_and(|(row, _)| row == index);
                     let row_base = row_base
@@ -2791,6 +2945,7 @@ impl<T: 'static> RenderOnce for Table<T> {
          -> AnyElement {
             let columns = visible_columns.to_vec();
             let build = build_row.clone();
+            let row_heights = row_heights.clone();
             let body_id =
                 ElementId::NamedChild(Arc::new(key.clone()), format!("{part}-body").into());
             let body = div().flex().flex_col().w_full();
@@ -2798,7 +2953,12 @@ impl<T: 'static> RenderOnce for Table<T> {
                 body.child(empty_body(part))
             } else {
                 body.children((0..count).filter_map(move |index| {
-                    build(index, &columns, include_selection, part, body_row_height)
+                    let height = if variable_row_height {
+                        row_heights.get(index).copied()
+                    } else {
+                        body_row_height
+                    };
+                    build(index, &columns, include_selection, part, height)
                 }))
             };
             let body = match (height, max_height) {
@@ -3084,6 +3244,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                 Arc::new(key.clone()),
                 "surface".into(),
             ))
+            .debug_selector(|| "table".into())
             .w_full()
             .flex()
             .when(split, |el| el.flex_row().overflow_hidden())
@@ -4879,5 +5040,70 @@ mod tests {
         assert!(view.debug_bounds("table-summary-value").is_some());
         assert!(view.debug_bounds("table-row-0").is_some());
         assert!(view.debug_bounds("table-row-2").is_some());
+    }
+
+    #[test]
+    fn merge_layout_marks_origins_and_covered_cells() {
+        let rows = Rows::new(Rc::new(vec![0usize, 1, 2]));
+        let span: SpanMethod<usize> =
+            Rc::new(|_, row, column| (row == 0 && column == 0).then(|| CellSpan::new(2, 2)));
+        let layout = merge_layout(&rows, 3, Some(&span));
+        assert_eq!(layout[0][0].row_span, 2);
+        assert_eq!(layout[0][0].col_span, 2);
+        assert!(!layout[0][0].hidden);
+        assert!(layout[0][1].hidden);
+        assert!(layout[1][0].hidden);
+        assert!(layout[1][1].hidden);
+        assert!(!layout[1][2].hidden);
+        assert_eq!(
+            CellSpan::new(0, 0),
+            CellSpan {
+                row_span: 1,
+                col_span: 1
+            }
+        );
+    }
+
+    #[gpui::test]
+    fn merged_cells_and_variable_row_heights_render(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(360.)).child(
+                    el_table([0usize, 1, 2])
+                        .id("table-merge")
+                        .row_height(|row, _| if *row == 1 { 60. } else { 40. })
+                        .span_method(|_, row, column| {
+                            (row == 0 && column == 0).then(|| CellSpan::new(2, 2))
+                        })
+                        .column(
+                            Column::<usize>::new("A")
+                                .width(80.)
+                                .text(|row: &usize, _| row.to_string().into()),
+                        )
+                        .column(
+                            Column::<usize>::new("B")
+                                .width(80.)
+                                .text(|row: &usize, _| row.to_string().into()),
+                        )
+                        .column(
+                            Column::<usize>::new("C")
+                                .width(80.)
+                                .text(|row: &usize, _| row.to_string().into()),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let merged = view.debug_bounds("table-cell-0-0").expect("merged cell");
+        assert!(merged.size.width >= px(160.));
+        assert!(merged.size.height >= px(100.));
+        assert!(view.debug_bounds("table-cell-0-1").is_none());
+        assert!(view.debug_bounds("table-cell-1-0").is_none());
+        assert!(view.debug_bounds("table-cell-1-1").is_none());
+        assert!(view.debug_bounds("table-cell-1-2").is_some());
+        let row = view.debug_bounds("table-row-1").expect("variable row");
+        assert_eq!(row.size.height, px(60.));
     }
 }

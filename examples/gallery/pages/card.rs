@@ -1,0 +1,93 @@
+use gpui::{Context, Div, div, prelude::*, px};
+use gpui_el::{CardShadow, el_button, el_card};
+
+use crate::{Gallery, copy::Copy, demo::row};
+
+impl Gallery {
+    pub(crate) fn cards(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+        let section =
+            |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(section(
+                "card-basic",
+                &s.card_basic,
+                r#"el_card()
+    .header_label("Project")
+    .body(div().child("Card body"))
+    .footer_label("Actions");"#,
+                row().child(
+                    div().w(px(360.)).child(
+                        el_card()
+                            .id("card-basic")
+                            .header_label("Project")
+                            .body(div().child("Card body"))
+                            .footer_label("Actions"),
+                    ),
+                ),
+            ))
+            .child(section(
+                "card-simple",
+                &s.card_simple,
+                r#"el_card().body(div().child("Simple card without a header"));"#,
+                row().child(
+                    div().w(px(360.)).child(
+                        el_card()
+                            .id("card-simple")
+                            .body(div().child("Simple card without a header")),
+                    ),
+                ),
+            ))
+            .child(section(
+                "card-shadow",
+                &s.card_shadow,
+                r#"el_card().always_shadow().body(div().child("Always"));
+el_card().hover_shadow().body(div().child("Hover"));
+el_card().never_shadow().body(div().child("Never"));"#,
+                row().children(
+                    [
+                        (CardShadow::Always, "Always"),
+                        (CardShadow::Hover, "Hover"),
+                        (CardShadow::Never, "Never"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (shadow, label))| {
+                        div().w(px(180.)).child(
+                            el_card()
+                                .id(("card-shadow", index))
+                                .shadow(shadow)
+                                .body(div().child(label)),
+                        )
+                    }),
+                ),
+            ))
+            .child(section(
+                "card-custom",
+                &s.card_custom,
+                r#"el_card()
+    .header(row().child("Custom header"))
+    .body(div().child("Scrollable body"))
+    .body_max_height(120.)
+    .footer(el_button().primary().label("Save"));"#,
+                row().child(
+                    div().w(px(360.)).child(
+                        el_card()
+                            .id("card-custom")
+                            .header(row().child("Custom header"))
+                            .body(
+                                div().child("Scrollable body").child(
+                                    div()
+                                        .h(px(160.))
+                                        .child("Additional content stays inside the card body."),
+                                ),
+                            )
+                            .body_max_height(120.)
+                            .footer(el_button().id("card-save").primary().label("Save")),
+                    ),
+                ),
+            ))
+    }
+}

@@ -1,0 +1,331 @@
+//! Element Plus Card.
+//!
+//! A flexible surface with optional header and footer, a scrolling body, and
+//! always/hover/never shadow modes. Geometry and colors follow Theme Chalk and
+//! the shared semantic theme roles; the body consumes wheel events before an
+//! outer scroll container.
+
+use gpui::{
+    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
+};
+
+use crate::{Locale, Theme, tokens};
+
+/// When the Card shadow is visible.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CardShadow {
+    #[default]
+    Always,
+    Hover,
+    Never,
+}
+
+/// Creates a Card with a stable call-site ID.
+#[track_caller]
+pub fn el_card() -> Card {
+    Card::new()
+}
+
+/// An Element Plus card container.
+#[derive(IntoElement)]
+#[must_use]
+pub struct Card {
+    id: ElementId,
+    header_label: Option<SharedString>,
+    header: Option<AnyElement>,
+    body: Option<AnyElement>,
+    footer_label: Option<SharedString>,
+    footer: Option<AnyElement>,
+    padding: f32,
+    body_max_height: Option<f32>,
+    shadow: CardShadow,
+    accessibility_label: Option<SharedString>,
+}
+
+impl Default for Card {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Card {
+    /// Creates a default card with a stable call-site ID.
+    #[track_caller]
+    pub fn new() -> Self {
+        Self {
+            id: ElementId::CodeLocation(*std::panic::Location::caller()),
+            header_label: None,
+            header: None,
+            body: None,
+            footer_label: None,
+            footer: None,
+            padding: 20.,
+            body_max_height: None,
+            shadow: CardShadow::Always,
+            accessibility_label: None,
+        }
+    }
+
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    /// Sets a text header, replacing any custom header.
+    pub fn header_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.header_label = Some(label.into());
+        self.header = None;
+        self
+    }
+
+    /// Sets custom header content, replacing the text header.
+    pub fn header(mut self, header: impl IntoElement) -> Self {
+        self.header = Some(header.into_any_element());
+        self.header_label = None;
+        self
+    }
+
+    /// Sets the card body. The body region is always rendered.
+    pub fn body(mut self, body: impl IntoElement) -> Self {
+        self.body = Some(body.into_any_element());
+        self
+    }
+
+    /// Sets a text footer, replacing any custom footer.
+    pub fn footer_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.footer_label = Some(label.into());
+        self.footer = None;
+        self
+    }
+
+    /// Sets custom footer content, replacing the text footer.
+    pub fn footer(mut self, footer: impl IntoElement) -> Self {
+        self.footer = Some(footer.into_any_element());
+        self.footer_label = None;
+        self
+    }
+
+    /// Sets header, body, and footer padding in logical pixels.
+    pub fn padding(mut self, padding: f32) -> Self {
+        self.padding = padding.max(0.);
+        self
+    }
+
+    /// Caps the body height and enables internal vertical scrolling.
+    pub fn body_max_height(mut self, height: f32) -> Self {
+        self.body_max_height = Some(height.max(0.));
+        self
+    }
+
+    pub fn shadow(mut self, shadow: CardShadow) -> Self {
+        self.shadow = shadow;
+        self
+    }
+
+    pub fn always_shadow(self) -> Self {
+        self.shadow(CardShadow::Always)
+    }
+
+    pub fn hover_shadow(self) -> Self {
+        self.shadow(CardShadow::Hover)
+    }
+
+    pub fn never_shadow(self) -> Self {
+        self.shadow(CardShadow::Never)
+    }
+
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+
+    fn accessible_name(&self, locale: Locale) -> SharedString {
+        self.accessibility_label
+            .clone()
+            .or_else(|| self.header_label.clone())
+            .unwrap_or_else(|| locale.card_label().into())
+    }
+}
+
+impl RenderOnce for Card {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let locale = Locale::current(cx);
+        let colors = theme.colors();
+        let padding = self.padding;
+        let region_padding = (padding - 2.).max(0.);
+        let shadow = theme.shadow_light();
+        let mut root = div()
+            .id(self.id.clone())
+            .debug_selector(|| "card".into())
+            .role(gpui::Role::Group)
+            .aria_label(self.accessible_name(locale))
+            .flex()
+            .flex_col()
+            .rounded(px(tokens::radius::BASE))
+            .border_1()
+            .border_color(colors.border_light)
+            .bg(colors.surface)
+            .text_color(colors.text_primary)
+            .overflow_hidden();
+        match self.shadow {
+            CardShadow::Always => root = root.shadow(shadow),
+            CardShadow::Hover => {
+                root = root.hover(move |style| style.shadow(shadow));
+            }
+            CardShadow::Never => {}
+        }
+
+        if let Some(header) = self.header {
+            root = root.child(
+                div()
+                    .debug_selector(|| "card-header".into())
+                    .px(px(padding))
+                    .py(px(region_padding))
+                    .border_b_1()
+                    .border_color(colors.border_light)
+                    .child(header),
+            );
+        } else if let Some(label) = self.header_label {
+            root = root.child(
+                div()
+                    .debug_selector(|| "card-header".into())
+                    .px(px(padding))
+                    .py(px(region_padding))
+                    .border_b_1()
+                    .border_color(colors.border_light)
+                    .text_size(px(tokens::font_size::MEDIUM))
+                    .font_weight(tokens::FONT_WEIGHT_PRIMARY)
+                    .child(label),
+            );
+        }
+
+        let mut body = div()
+            .id((self.id.clone(), "body"))
+            .debug_selector(|| "card-body".into())
+            .flex_1()
+            .p(px(padding))
+            .overflow_y_scroll()
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .when_some(self.body_max_height, |el, height| el.max_h(px(height)));
+        if let Some(content) = self.body {
+            body = body.child(content);
+        }
+        root = root.child(body);
+
+        if let Some(footer) = self.footer {
+            root = root.child(
+                div()
+                    .debug_selector(|| "card-footer".into())
+                    .px(px(padding))
+                    .py(px(region_padding))
+                    .border_t_1()
+                    .border_color(colors.border_light)
+                    .child(footer),
+            );
+        } else if let Some(label) = self.footer_label {
+            root = root.child(
+                div()
+                    .debug_selector(|| "card-footer".into())
+                    .px(px(padding))
+                    .py(px(region_padding))
+                    .border_t_1()
+                    .border_color(colors.border_light)
+                    .child(label),
+            );
+        }
+        root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_match_theme_chalk() {
+        let card = el_card();
+        assert_eq!(card.padding, 20.);
+        assert_eq!(card.shadow, CardShadow::Always);
+        assert!(card.header.is_none());
+        assert!(card.body.is_none());
+        assert!(card.footer.is_none());
+    }
+
+    #[test]
+    fn custom_regions_replace_text_without_resetting_other_dimensions() {
+        let card = el_card()
+            .header_label("Title")
+            .header(div().child("Custom title"))
+            .body(div().child("Body"))
+            .footer_label("Footer")
+            .footer(div().child("Custom footer"))
+            .padding(12.)
+            .hover_shadow();
+        assert!(card.header.is_some());
+        assert!(card.header_label.is_none());
+        assert!(card.body.is_some());
+        assert!(card.footer.is_some());
+        assert!(card.footer_label.is_none());
+        assert_eq!(card.padding, 12.);
+        assert_eq!(card.shadow, CardShadow::Hover);
+    }
+
+    #[test]
+    fn accessible_name_prefers_explicit_then_header_then_locale() {
+        assert_eq!(
+            el_card()
+                .accessibility_label("Project")
+                .header_label("Title")
+                .accessible_name(Locale::English),
+            "Project"
+        );
+        assert_eq!(
+            el_card()
+                .header_label("Title")
+                .accessible_name(Locale::English),
+            "Title"
+        );
+        assert_eq!(
+            el_card().accessible_name(Locale::English),
+            Locale::English.card_label()
+        );
+    }
+
+    #[test]
+    fn shadow_light_matches_upstream_opacity_and_blur() {
+        let light = Theme::light().shadow_light();
+        let dark = Theme::dark().shadow_light();
+        assert_eq!(light.len(), 1);
+        assert_eq!(dark.len(), 1);
+        assert_eq!(light[0].color.a, 0.12);
+        assert_eq!(dark[0].color.a, 0.72);
+        assert_eq!(light[0].blur_radius, px(12.));
+        assert_eq!(dark[0].blur_radius, px(12.));
+    }
+
+    struct Harness;
+
+    impl gpui::Render for Harness {
+        fn render(&mut self, _: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().p(px(20.)).child(
+                el_card()
+                    .id("card-test")
+                    .header_label("Project")
+                    .body(div().child("Card body"))
+                    .footer_label("Actions")
+                    .body_max_height(120.),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn card_regions_render_with_header_body_and_footer(cx: &mut gpui::TestAppContext) {
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("card").is_some());
+        assert!(view.debug_bounds("card-header").is_some());
+        assert!(view.debug_bounds("card-body").is_some());
+        assert!(view.debug_bounds("card-footer").is_some());
+    }
+}

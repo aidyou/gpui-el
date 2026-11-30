@@ -5,11 +5,15 @@ use crate::{Gallery, copy::Copy};
 
 pub(crate) struct State {
     current: usize,
+    page_size: usize,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { current: 1 }
+        Self {
+            current: 1,
+            page_size: 10,
+        }
     }
 }
 
@@ -58,6 +62,51 @@ impl Gallery {
                         .current(12)
                         .page_size(10)
                         .pager_count(7),
+                ),
+            )
+            .child(
+                self.section(
+                    cx,
+                    "pagination-more",
+                    &s.pagination_more,
+                    || "el_pagination(250).layout(\"sizes, prev, pager, next, jumper, ->, total\");".into(),
+                    el_pagination(250)
+                        .id("pagination-more")
+                        .current(self.pagination.current)
+                        .page_size(self.pagination.page_size)
+                        .layout("sizes, prev, pager, next, jumper, ->, total")
+                        .onchange({
+                            let view = view.clone();
+                            move |page, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.pagination.current = page;
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .onsizechange({
+                            let view = view.clone();
+                            move |size, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.pagination.page_size = size;
+                                    this.pagination.current = 1;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                ),
+            )
+            .child(
+                self.section(
+                    cx,
+                    "pagination-small",
+                    &s.pagination_small,
+                    || "el_pagination(100).small().background(true).layout(\"prev, pager, next\");".into(),
+                    el_pagination(100)
+                        .id("pagination-small")
+                        .small()
+                        .background(true)
+                        .layout("prev, pager, next"),
                 ),
             )
     }

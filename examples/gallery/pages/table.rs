@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{Context, Div, ElementId, div, prelude::*, px, rgba};
-use gpui_el::{Column, Table, el_table};
+use gpui_el::{CellSpan, Column, Table, el_table};
 
 thread_local! {
     static LARGE_ROWS: Rc<Vec<usize>> = Rc::new((1..=30_000).collect());
@@ -297,6 +297,40 @@ columns(Vec::new()).id("table-empty").empty_text("No Data");"#,
 // the clipboard as Markdown, confirming next to the icon for three seconds.
 columns(rows).id("table-copy").copyable(true);"#,
                 copyable.into_any_element(),
+            ))
+            .child(section(
+                "table-merged",
+                &s.table_merged_section,
+                r#"el_table([0usize, 1, 2]).id("table-merged")
+    .row_height(|row, _| if *row == 1 { 60. } else { 40. })
+    .span_method(|_, row, column| {
+        (row == 0 && column == 0).then(|| CellSpan::new(2, 2))
+    })
+    .column(Column::<usize>::new("A").width(80.).text(|row, _| row.to_string().into()))
+    .column(Column::<usize>::new("B").width(80.).text(|row, _| row.to_string().into()))
+    .column(Column::<usize>::new("C").width(80.).text(|row, _| row.to_string().into()));"#,
+                el_table([0usize, 1, 2])
+                    .id("table-merged")
+                    .row_height(|row, _| if *row == 1 { 60. } else { 40. })
+                    .span_method(|_, row, column| {
+                        (row == 0 && column == 0).then(|| CellSpan::new(2, 2))
+                    })
+                    .column(
+                        Column::<usize>::new("A")
+                            .width(80.)
+                            .text(|row, _| row.to_string().into()),
+                    )
+                    .column(
+                        Column::<usize>::new("B")
+                            .width(80.)
+                            .text(|row, _| row.to_string().into()),
+                    )
+                    .column(
+                        Column::<usize>::new("C")
+                            .width(80.)
+                            .text(|row, _| row.to_string().into()),
+                    )
+                    .into_any_element(),
             ))
             .child(section(
                 "table-virtual",

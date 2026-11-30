@@ -1,22 +1,24 @@
 //! Element Plus Tree, a native file/settings tree.
 //!
 //! The data model is [`TreeNode`] (the same node type used by Cascader and
-//! TreeSelect), with expansion, single/multiple selection, filtering-free
-//! keyboard navigation, custom node content, and viewport-only rendering for
-//! large visible sets. Checkboxes, drag/drop, and lazy children belong to a
-//! later TreeSelect-style pass.
+//! TreeSelect), with expansion, single/multiple selection, cascading checkboxes,
+//! lazy children, filtering, custom node content, native drag/drop reporting,
+//! keyboard navigation, and viewport-only rendering for large visible sets.
 //!
 //! Accessibility: the surface is a list, each row is a list item with its
 //! level and expanded state, and selection is exposed through `aria_selected`.
 
-use std::{collections::BTreeSet, rc::Rc};
-
-use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, KeyDownEvent, RenderOnce, SharedString,
-    Window, div, prelude::*, px, rgb,
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
 };
 
-use crate::{CascaderOption, Icon, Theme, tokens};
+use gpui::{
+    AnyElement, App, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, RenderOnce,
+    SharedString, Window, div, prelude::*, px, rgb,
+};
+
+use crate::{CascaderOption, Icon, Locale, Theme, el_checkbox, el_input, tokens};
 
 /// Public tree node alias. Build it with [`CascaderOption::new`].
 pub type TreeNode = CascaderOption;
@@ -27,6 +29,16 @@ const INDENT: f32 = 16.;
 type SelectionHandler = Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>;
 type ExpandHandler = Rc<dyn Fn(&SharedString, bool, &mut Window, &mut App)>;
 type NodeRender = Rc<dyn Fn(&TreeNode) -> AnyElement>;
+type LoadHandler = Rc<dyn Fn(&TreeNode, &mut Window, &mut App) -> Vec<TreeNode>>;
+type MoveHandler = Rc<dyn Fn(&SharedString, &SharedString, &mut Window, &mut App)>;
+type FilterMethod = Rc<dyn Fn(&TreeNode, &str) -> bool>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CheckState {
+    Unchecked,
+    Indeterminate,
+    Checked,
+}
 
 #[derive(Clone)]
 struct VisibleRow {
@@ -42,6 +54,9 @@ struct TreeProps {
     nodes: Vec<TreeNode>,
     multiple: bool,
     disabled: bool,
+    filter_method: Option<FilterMethod>,
+    lazy: bool,
+    load: Option<LoadHandler>,
 }
 
 struct TreeState {
@@ -52,6 +67,10 @@ struct TreeState {
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
     initialized: bool,
+    loaded: BTreeSet<SharedString>,
+    loaded_children: BTreeMap<SharedString, Vec<TreeNode>>,
+    loading: BTreeSet<SharedString>,
+    query: String,
 }
 
 impl TreeState {
@@ -61,6 +80,9 @@ impl TreeState {
                 nodes: Vec::new(),
                 multiple: false,
                 disabled: false,
+                filter_method: None,
+                lazy: false,
+                load: None,
             },
             expanded: BTreeSet::new(),
             selected: BTreeSet::new(),
@@ -68,11 +90,32 @@ impl TreeState {
             focus: cx.focus_handle(),
             scroll: gpui::ScrollHandle::new(),
             initialized: false,
+            loaded: BTreeSet::new(),
+            loaded_children: BTreeMap::new(),
+            loading: BTreeSet::new(),
+            query: String::new(),
         }
     }
 
     fn visible_rows(&self) -> Vec<VisibleRow> {
-        flatten_visible(&self.props.nodes, &self.expanded)
+        let mut rows = if self.query.trim().is_empty() {
+            flatten_visible(&self.props.nodes, &self.expanded)
+        } else {
+            flatten_filtered(
+                &self.props.nodes,
+                &self.expanded,
+                self.query.trim(),
+                self.props.filter_method.as_ref(),
+            )
+        };
+        if self.props.lazy {
+            for row in &mut rows {
+                if row.node.child_options().is_empty() && !row.node.is_leaf() {
+                    row.has_children = true;
+                }
+            }
+        }
+        rows
     }
 
     fn enabled_rows(&self) -> Vec<VisibleRow> {
@@ -93,6 +136,31 @@ impl TreeState {
         } else {
             self.selected.clear();
             self.selected.insert(key);
+        }
+        true
+    }
+
+    fn toggle_check(&mut self, key: SharedString) -> bool {
+        if self.props.disabled {
+            return false;
+        }
+        let Some(node) = find_node(&self.props.nodes, &key) else {
+            return false;
+        };
+        if node.is_disabled() {
+            return false;
+        }
+        if !self.props.multiple {
+            return self.select(key);
+        }
+        let keys = subtree_keys(node);
+        let all_selected = !keys.is_empty() && keys.iter().all(|key| self.selected.contains(key));
+        for key in keys {
+            if all_selected {
+                self.selected.remove(&key);
+            } else {
+                self.selected.insert(key);
+            }
         }
         true
     }
@@ -232,6 +300,186 @@ fn flatten_visible(nodes: &[TreeNode], expanded: &BTreeSet<SharedString>) -> Vec
     out
 }
 
+fn find_node<'a>(nodes: &'a [TreeNode], key: &SharedString) -> Option<&'a TreeNode> {
+    for node in nodes {
+        if node.value() == key {
+            return Some(node);
+        }
+        if let Some(found) = find_node(node.child_options(), key) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn set_node_children(nodes: &mut [TreeNode], key: &SharedString, children: Vec<TreeNode>) -> bool {
+    for node in nodes {
+        if node.value() == key {
+            node.set_children(children);
+            return true;
+        }
+        if set_node_children(node.child_options_mut(), key, children.clone()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn subtree_keys(node: &TreeNode) -> Vec<SharedString> {
+    fn walk(node: &TreeNode, out: &mut Vec<SharedString>) {
+        if !node.is_disabled() {
+            out.push(node.value().clone());
+        }
+        for child in node.child_options() {
+            walk(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(node, &mut out);
+    out
+}
+
+fn checkbox_state(node: &TreeNode, selected: &BTreeSet<SharedString>) -> CheckState {
+    let keys = subtree_keys(node);
+    let selected_count = keys.iter().filter(|key| selected.contains(*key)).count();
+    if keys.is_empty() || selected_count == 0 {
+        CheckState::Unchecked
+    } else if selected_count == keys.len() {
+        CheckState::Checked
+    } else {
+        CheckState::Indeterminate
+    }
+}
+
+fn flatten_filtered(
+    nodes: &[TreeNode],
+    expanded: &BTreeSet<SharedString>,
+    query: &str,
+    matcher: Option<&FilterMethod>,
+) -> Vec<VisibleRow> {
+    fn matches(node: &TreeNode, query: &str, matcher: Option<&FilterMethod>) -> bool {
+        matcher.is_some_and(|matcher| matcher(node, query))
+            || node.label().to_lowercase().contains(&query.to_lowercase())
+            || node.value().to_lowercase().contains(&query.to_lowercase())
+    }
+    fn contains_match(node: &TreeNode, query: &str, matcher: Option<&FilterMethod>) -> bool {
+        matches(node, query, matcher)
+            || node
+                .child_options()
+                .iter()
+                .any(|child| contains_match(child, query, matcher))
+    }
+    fn walk(
+        nodes: &[TreeNode],
+        expanded: &BTreeSet<SharedString>,
+        query: &str,
+        matcher: Option<&FilterMethod>,
+        depth: usize,
+        prefix: &[SharedString],
+        out: &mut Vec<VisibleRow>,
+    ) {
+        for node in nodes {
+            let child_matches = node
+                .child_options()
+                .iter()
+                .any(|child| contains_match(child, query, matcher));
+            if !matches(node, query, matcher) && !child_matches {
+                continue;
+            }
+            let mut path = prefix.to_vec();
+            path.push(node.value().clone());
+            out.push(VisibleRow {
+                node: node.clone(),
+                depth,
+                path: path.clone(),
+                has_children: !node.child_options().is_empty(),
+                parent: prefix.last().cloned(),
+            });
+            if expanded.contains(node.value()) {
+                walk(
+                    node.child_options(),
+                    expanded,
+                    query,
+                    matcher,
+                    depth + 1,
+                    &path,
+                    out,
+                );
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, expanded, query, matcher, 0, &[], &mut out);
+    out
+}
+
+fn visible_window(rows_len: usize, offset: f32, max_height: f32) -> (usize, usize) {
+    let visible = (max_height / ROW_HEIGHT).ceil() as usize + 4;
+    let first = ((offset / ROW_HEIGHT).floor().max(0.) as usize).saturating_sub(2);
+    (first, (first + visible).min(rows_len))
+}
+
+fn can_move(nodes: &[TreeNode], dragged: &SharedString, target: &SharedString) -> bool {
+    if dragged == target {
+        return false;
+    }
+    find_node(nodes, dragged).is_some_and(|node| {
+        find_node(node.child_options(), target).is_none() && find_node(nodes, target).is_some()
+    })
+}
+
+fn ensure_children(
+    state: &Entity<TreeState>,
+    key: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (should_load, loader, node) = state.read_with(cx, |state, _| {
+        let should_load = state.props.lazy
+            && !state.loaded.contains(key)
+            && !state.loading.contains(key)
+            && find_node(&state.props.nodes, key)
+                .is_some_and(|node| !node.is_leaf() && node.child_options().is_empty());
+        (
+            should_load,
+            state.props.load.clone(),
+            find_node(&state.props.nodes, key).cloned(),
+        )
+    });
+    if should_load && let (Some(loader), Some(node)) = (loader, node) {
+        state.update(cx, |state, _| {
+            state.loading.insert(key.clone());
+        });
+        let children = loader(&node, window, cx);
+        state.update(cx, |state, _| {
+            set_node_children(&mut state.props.nodes, key, children.clone());
+            state.loaded_children.insert(key.clone(), children);
+            state.loaded.insert(key.clone());
+            state.loading.remove(key);
+        });
+    }
+    state.update(cx, |state, _| {
+        state.expanded.insert(key.clone());
+        state.active = Some(key.clone());
+    });
+}
+
+struct DragPreview {
+    label: SharedString,
+}
+
+impl gpui::Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(tokens::radius::SMALL))
+            .bg(rgb(0x303133))
+            .text_color(rgb(0xffffff))
+            .child(self.label.clone())
+    }
+}
+
 /// Creates an empty tree.
 #[track_caller]
 pub fn el_tree() -> Tree {
@@ -248,6 +496,16 @@ pub struct Tree {
     default_expanded: BTreeSet<SharedString>,
     multiple: bool,
     disabled: bool,
+    show_checkbox: bool,
+    filterable: bool,
+    filter: Option<String>,
+    default_filter: String,
+    filter_method: Option<FilterMethod>,
+    lazy: bool,
+    load: Option<LoadHandler>,
+    draggable: bool,
+    onmove: Option<MoveHandler>,
+    accessibility_label: Option<SharedString>,
     height: Option<f32>,
     node_render: Option<NodeRender>,
     onselectionchange: Option<SelectionHandler>,
@@ -263,6 +521,16 @@ impl Default for Tree {
             default_expanded: BTreeSet::new(),
             multiple: false,
             disabled: false,
+            show_checkbox: false,
+            filterable: false,
+            filter: None,
+            default_filter: String::new(),
+            filter_method: None,
+            lazy: false,
+            load: None,
+            draggable: false,
+            onmove: None,
+            accessibility_label: None,
             height: None,
             node_render: None,
             onselectionchange: None,
@@ -310,6 +578,62 @@ impl Tree {
         self
     }
 
+    pub fn show_checkbox(mut self, show: bool) -> Self {
+        self.show_checkbox = show;
+        self
+    }
+
+    pub fn filterable(mut self, filterable: bool) -> Self {
+        self.filterable = filterable;
+        self
+    }
+
+    pub fn filter(mut self, filter: impl Into<String>) -> Self {
+        self.filter = Some(filter.into());
+        self
+    }
+
+    pub fn default_filter(mut self, filter: impl Into<String>) -> Self {
+        self.default_filter = filter.into();
+        self
+    }
+
+    pub fn filter_method(mut self, method: impl Fn(&TreeNode, &str) -> bool + 'static) -> Self {
+        self.filter_method = Some(Rc::new(method));
+        self
+    }
+
+    pub fn lazy(mut self, lazy: bool) -> Self {
+        self.lazy = lazy;
+        self
+    }
+
+    pub fn load(
+        mut self,
+        handler: impl Fn(&TreeNode, &mut Window, &mut App) -> Vec<TreeNode> + 'static,
+    ) -> Self {
+        self.load = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn draggable(mut self, draggable: bool) -> Self {
+        self.draggable = draggable;
+        self
+    }
+
+    pub fn onmove(
+        mut self,
+        handler: impl Fn(&SharedString, &SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.onmove = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+
     pub fn height(mut self, height: f32) -> Self {
         self.height = (height.is_finite() && height > 0.).then_some(height);
         self
@@ -345,10 +669,21 @@ impl RenderOnce for Tree {
                 nodes: self.nodes.clone(),
                 multiple: self.multiple,
                 disabled: self.disabled,
+                filter_method: self.filter_method.clone(),
+                lazy: self.lazy,
+                load: self.load.clone(),
             };
             if !state.initialized {
                 state.initialized = true;
                 state.expanded = self.default_expanded.clone();
+                state.query = self.default_filter.clone();
+            }
+            if let Some(filter) = &self.filter {
+                state.query = filter.clone();
+            }
+            let loaded_children = state.loaded_children.clone();
+            for (key, children) in loaded_children {
+                set_node_children(&mut state.props.nodes, &key, children);
             }
             if let Some(selected) = &self.selected {
                 state.selected = selected.clone();
@@ -375,11 +710,7 @@ impl RenderOnce for Tree {
         let max_height = self.height.unwrap_or(320.).max(ROW_HEIGHT);
         let virtualize = rows.len() > 50;
         let (first, last) = if virtualize {
-            let offset = -f32::from(scroll.offset().y);
-            let visible = (max_height / ROW_HEIGHT).ceil() as usize + 4;
-            let first = (offset / ROW_HEIGHT).floor().max(0.) as usize;
-            let first = first.saturating_sub(2);
-            (first, (first + visible).min(rows.len()))
+            visible_window(rows.len(), -f32::from(scroll.offset().y), max_height)
         } else {
             (0, rows.len())
         };
@@ -467,6 +798,64 @@ impl RenderOnce for Tree {
                     }
                     window.refresh();
                 });
+            if self.show_checkbox {
+                let check = checkbox_state(&row.node, &selected);
+                let checkbox_key = key.clone();
+                let checkbox_entity = state.clone();
+                let selection = self.onselectionchange.clone();
+                item = item.child(
+                    div()
+                        .id(ElementId::NamedChild(
+                            std::sync::Arc::new(self.id.clone()),
+                            format!("checkbox-{}", row.path.join("/")).into(),
+                        ))
+                        .debug_selector({
+                            let key = key.to_string();
+                            move || format!("tree-checkbox-{key}")
+                        })
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(
+                            el_checkbox()
+                                .id((self.id.clone(), format!("check-{}", row.path.join("/"))))
+                                .checked(check == CheckState::Checked)
+                                .indeterminate(check == CheckState::Indeterminate)
+                                .disabled(row.node.is_disabled())
+                                .accessibility_label(row.node.label().clone())
+                                .onchange(move |_, window, cx| {
+                                    let changed = checkbox_entity.update(cx, |state, _| {
+                                        state.active = Some(checkbox_key.clone());
+                                        state.toggle_check(checkbox_key.clone())
+                                    });
+                                    if changed && let Some(handler) = &selection {
+                                        let keys = checkbox_entity
+                                            .read(cx)
+                                            .selected
+                                            .iter()
+                                            .cloned()
+                                            .collect::<Vec<_>>();
+                                        handler(&keys, window, cx);
+                                    }
+                                    window.refresh();
+                                }),
+                        ),
+                );
+            }
+            if self.draggable && !row.node.is_disabled() {
+                item = item.on_drag(key.clone(), |label, _, _, cx| {
+                    cx.new(|_| DragPreview {
+                        label: label.clone(),
+                    })
+                });
+                let drop_key = key.clone();
+                let drop_state = state.clone();
+                let move_handler = self.onmove.clone();
+                item = item.on_drop(move |dragged: &SharedString, window, cx| {
+                    let allowed = can_move(&drop_state.read(cx).props.nodes, dragged, &drop_key);
+                    if allowed && let Some(handler) = &move_handler {
+                        handler(dragged, &drop_key, window, cx);
+                    }
+                });
+            }
             if has_children {
                 let toggle_key = key.clone();
                 item = item.child(
@@ -495,10 +884,14 @@ impl RenderOnce for Tree {
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             let open = !toggle_state.read(cx).expanded.contains(&toggle_key);
-                            toggle_state.update(cx, |state, _| {
-                                state.expand(&toggle_key, open);
-                                state.active = Some(toggle_key.clone());
-                            });
+                            if open {
+                                ensure_children(&toggle_state, &toggle_key, window, cx);
+                            } else {
+                                toggle_state.update(cx, |state, _| {
+                                    state.expand(&toggle_key, false);
+                                    state.active = Some(toggle_key.clone());
+                                });
+                            }
                             if let Some(handler) = &expand_handler {
                                 handler(&toggle_key, open, window, cx);
                             }
@@ -521,18 +914,37 @@ impl RenderOnce for Tree {
                     .h(px((rows.len() - last) as f32 * ROW_HEIGHT)),
             );
         }
+        let mut body = div().flex().flex_col();
+        if self.filterable {
+            let state = state.clone();
+            let query = state.read(cx).query.clone();
+            body = body.child(
+                div().debug_selector(|| "tree-filter".into()).child(
+                    el_input()
+                        .id((self.id.clone(), "filter"))
+                        .value(query)
+                        .placeholder(Locale::current(cx).tree_filter_placeholder())
+                        .oninput(move |value, window, cx| {
+                            state.update(cx, |state, _| state.query = value.to_string());
+                            window.refresh();
+                        }),
+                ),
+            );
+        }
+        body = body.child(list);
         div()
             .id(self.id)
             .flex()
             .flex_col()
             .w_full()
             .role(gpui::Role::List)
+            .when_some(self.accessibility_label, |el, label| el.aria_label(label))
             .track_focus(&focus)
             .tab_stop(true)
             .focusable()
             .rounded(px(tokens::radius::BASE))
             .when(self.disabled, |el| el.opacity(0.55))
-            .child(list)
+            .child(body)
             .on_key_down({
                 let state = state.clone();
                 let handler = self.onselectionchange;
@@ -543,10 +955,13 @@ impl RenderOnce for Tree {
                     if !handled {
                         return;
                     }
-                    if let Some((key, open)) = expanded
-                        && let Some(handler) = &expand_handler
-                    {
-                        handler(&key, open, window, cx);
+                    if let Some((key, open)) = expanded {
+                        if open {
+                            ensure_children(&state, &key, window, cx);
+                        }
+                        if let Some(handler) = &expand_handler {
+                            handler(&key, open, window, cx);
+                        }
                     }
                     let selected = state.read(cx).selected.clone();
                     if selected != before
@@ -597,6 +1012,9 @@ mod tests {
                 nodes: nodes(),
                 multiple: false,
                 disabled: false,
+                filter_method: None,
+                lazy: false,
+                load: None,
             },
             expanded: BTreeSet::new(),
             selected: BTreeSet::new(),
@@ -604,6 +1022,10 @@ mod tests {
             focus,
             scroll: gpui::ScrollHandle::new(),
             initialized: true,
+            loaded: BTreeSet::new(),
+            loaded_children: BTreeMap::new(),
+            loading: BTreeSet::new(),
+            query: String::new(),
         };
         state.select(SharedString::from("src"));
         state.select(SharedString::from("readme"));
@@ -619,6 +1041,87 @@ mod tests {
             state.selected.iter().cloned().collect::<Vec<_>>(),
             [SharedString::from("readme")]
         );
+    }
+
+    #[gpui::test]
+    fn checkboxes_cascade_and_compute_indeterminate_state(cx: &mut gpui::TestAppContext) {
+        let focus = cx.update(|cx| cx.focus_handle());
+        let mut state = TreeState {
+            props: TreeProps {
+                nodes: nodes(),
+                multiple: true,
+                disabled: false,
+                filter_method: None,
+                lazy: false,
+                load: None,
+            },
+            expanded: BTreeSet::new(),
+            selected: BTreeSet::new(),
+            active: None,
+            focus,
+            scroll: gpui::ScrollHandle::new(),
+            initialized: true,
+            loaded: BTreeSet::new(),
+            loaded_children: BTreeMap::new(),
+            loading: BTreeSet::new(),
+            query: String::new(),
+        };
+        assert!(state.toggle_check(SharedString::from("src")));
+        assert_eq!(state.selected.len(), 3);
+        let src = find_node(&state.props.nodes, &SharedString::from("src"));
+        assert!(src.is_some());
+        if let Some(src) = src {
+            assert_eq!(checkbox_state(src, &state.selected), CheckState::Checked);
+        }
+        assert!(state.toggle_check(SharedString::from("main")));
+        let src = find_node(&state.props.nodes, &SharedString::from("src"));
+        assert!(src.is_some());
+        if let Some(src) = src {
+            assert_eq!(
+                checkbox_state(src, &state.selected),
+                CheckState::Indeterminate
+            );
+        }
+    }
+
+    #[test]
+    fn filtering_keeps_ancestors_and_virtual_window_is_bounded() {
+        let mut expanded = BTreeSet::new();
+        expanded.insert(SharedString::from("src"));
+        let filtered = flatten_filtered(&nodes(), &expanded, "main", None);
+        assert_eq!(filtered.len(), 2);
+        assert_eq!(filtered[0].node.value().as_ref(), "src");
+        assert_eq!(filtered[1].node.value().as_ref(), "main");
+        let (first, last) = visible_window(1_000, 2_800., 280.);
+        assert!(first >= 98);
+        assert!(last > first);
+        assert!(last <= 1_000);
+        assert!(last - first < 20);
+    }
+
+    #[test]
+    fn drag_rejects_self_and_descendant_targets() {
+        let nodes = nodes();
+        assert!(!can_move(
+            &nodes,
+            &SharedString::from("src"),
+            &SharedString::from("src")
+        ));
+        assert!(!can_move(
+            &nodes,
+            &SharedString::from("src"),
+            &SharedString::from("main")
+        ));
+        assert!(can_move(
+            &nodes,
+            &SharedString::from("main"),
+            &SharedString::from("readme")
+        ));
+        assert!(!can_move(
+            &nodes,
+            &SharedString::from("missing"),
+            &SharedString::from("readme")
+        ));
     }
 
     #[gpui::test]
@@ -641,5 +1144,83 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("tree-row-main").is_some());
         assert!(view.debug_bounds("tree-row-lib").is_some());
+    }
+
+    #[gpui::test]
+    fn lazy_children_load_once_and_survive_rerender(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            loads: Rc<std::cell::Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let loads = self.loads.clone();
+                div().size_full().child(
+                    el_tree()
+                        .id("tree-lazy")
+                        .nodes([CascaderOption::new("lazy", "Lazy")])
+                        .lazy(true)
+                        .load(move |_, _, _| {
+                            loads.set(loads.get() + 1);
+                            vec![CascaderOption::new("child", "Child")]
+                        }),
+                )
+            }
+        }
+        let loads = Rc::new(std::cell::Cell::new(0));
+        let (_, view) = cx.add_window_view({
+            let loads = loads.clone();
+            move |_, _| Harness { loads }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let toggle = view.debug_bounds("tree-toggle-lazy").expect("lazy toggle");
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("tree-row-child").is_some());
+        let toggle = view.debug_bounds("tree-toggle-lazy").expect("lazy toggle");
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        let toggle = view.debug_bounds("tree-toggle-lazy").expect("lazy toggle");
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("tree-row-child").is_some());
+        assert_eq!(loads.get(), 1);
+    }
+
+    #[gpui::test]
+    fn checkbox_click_cascades_selection(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            changes: Rc<std::cell::Cell<usize>>,
+            selected: Rc<std::cell::Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let changes = self.changes.clone();
+                let selected = self.selected.clone();
+                div().size_full().child(
+                    el_tree()
+                        .id("tree-checkbox")
+                        .nodes(nodes())
+                        .multiple(true)
+                        .show_checkbox(true)
+                        .onselectionchange(move |keys, _, _| {
+                            changes.set(changes.get() + 1);
+                            selected.set(keys.len());
+                        }),
+                )
+            }
+        }
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let selected = Rc::new(std::cell::Cell::new(0));
+        let (_, view) = cx.add_window_view({
+            let changes = changes.clone();
+            let selected = selected.clone();
+            move |_, _| Harness { changes, selected }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let checkbox = view.debug_bounds("tree-checkbox-src").expect("checkbox");
+        view.simulate_click(checkbox.center(), gpui::Modifiers::default());
+        assert_eq!(changes.get(), 1);
+        assert_eq!(selected.get(), 3);
     }
 }

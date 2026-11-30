@@ -173,6 +173,678 @@ const ICON: &[Row] = &[
         "启动时注册自定义字体文件。",
     ),
 ];
+const AVATAR: &[Row] = &[
+    (
+        "el_avatar(), Avatar::new, id",
+        "ElementId · call site",
+        "Create an avatar with a stable sibling-unique ID.",
+        "创建头像；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "size, small, large, diameter",
+        "AvatarSize / f32 · Default (40 px)",
+        "Small is 24 px, Large is 56 px; diameter sets a numeric logical size.",
+        "Small 为 24 px，Large 为 56 px；diameter 设置数字逻辑尺寸。",
+    ),
+    (
+        "shape, circle, square",
+        "AvatarShape · Circle",
+        "Clip the avatar to a circle or the desktop base radius.",
+        "将头像裁剪为圆形或桌面基础圆角。",
+    ),
+    (
+        "src, fit, alt",
+        "ImageSource / AvatarFit / SharedString · Cover",
+        "Set one native image source, object-fit behavior, and its accessible name.",
+        "设置单个原生图像源、适配方式与可访问名称。",
+    ),
+    (
+        "icon, label, content, fallback",
+        "Icon / SharedString / IntoElement · —",
+        "Choose icon, character or custom content; fallback replaces image-error content.",
+        "选择图标、字符或自定义内容；fallback 替换图像加载失败时的内容。",
+    ),
+    (
+        "text",
+        "SharedString · —",
+        "Generate one CJK character or two uppercase ASCII letters and a stable automatic background color.",
+        "生成一个 CJK 字符或两个大写 ASCII 字母，并自动计算稳定底色。",
+    ),
+    (
+        "el_avatar_group(), avatar, avatars",
+        "Avatar / IntoIterator<Item = Avatar> · []",
+        "Create an overlapping group; group size and shape fill only unspecified avatar values.",
+        "创建重叠头像组；组尺寸和形状只填充头像未指定的值。",
+    ),
+    (
+        "collapse, max_collapse, collapse_tooltip",
+        "bool / usize / bool · false / 1 / false",
+        "Collapse excess avatars into a +N indicator and optionally show them in a tooltip.",
+        "将多余头像折叠为 +N 指示，并可选择在提示中显示。",
+    ),
+    (
+        "tooltip_effect, tooltip_placement",
+        "TooltipEffect / PopupPlacement · Light / Top",
+        "Configure the collapse tooltip theme and placement.",
+        "配置折叠提示的主题与位置。",
+    ),
+];
+const AVATAR_EVENTS: &[Row] = &[(
+    "onerror",
+    "&mut Window, &mut App",
+    "Reports an image load failure once for the current resource or custom source.",
+    "当前资源或自定义图像源加载失败时上报一次。",
+)];
+const BADGE: &[Row] = &[
+    (
+        "el_badge(), Badge::new, id",
+        "ElementId · call site",
+        "Create a badge wrapper with a stable sibling-unique ID.",
+        "创建徽标包装器；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "child",
+        "IntoElement · —",
+        "Wrap arbitrary content. With a child, the badge is absolutely positioned at its top-right.",
+        "包装任意内容；有子元素时徽标绝对定位在右上角。",
+    ),
+    (
+        "value, max, show_zero",
+        "BadgeValue / f64 / bool · — / 99 / true",
+        "Show a number or string, cap numeric values with max+, and optionally hide numeric zero.",
+        "显示数字或文本，用 max+ 限制数字上限，并可选择隐藏数字零。",
+    ),
+    (
+        "dot, hidden",
+        "bool · false",
+        "Show an 8 px dot or suppress the marker entirely.",
+        "显示 8 px 圆点，或完全隐藏标记。",
+    ),
+    (
+        "kind, primary, success, warning, info, danger",
+        "BadgeType · Danger",
+        "Select the shared semantic brand/feedback color role.",
+        "选择共享的品牌或反馈语义颜色角色。",
+    ),
+    (
+        "color, offset",
+        "Hsla / (f32, f32) · theme / (0, 0)",
+        "Override the marker background and offset it from the default top-right position.",
+        "覆盖标记背景，并从默认右上角位置偏移。",
+    ),
+    (
+        "content",
+        "IntoElement · —",
+        "Replace the formatted value with custom badge content.",
+        "用自定义内容替换格式化后的值。",
+    ),
+];
+const CARD: &[Row] = &[
+    (
+        "el_card(), Card::new, id",
+        "ElementId · call site",
+        "Create a card surface with a stable sibling-unique ID.",
+        "创建卡片表面；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "header_label, header",
+        "SharedString / IntoElement · —",
+        "Set a text or custom header; custom content takes precedence.",
+        "设置文字或自定义标题；自定义内容优先。",
+    ),
+    (
+        "body",
+        "IntoElement · —",
+        "Set the body content. The body region is always rendered and consumes wheel events.",
+        "设置正文内容；正文区域始终渲染，并消费滚轮事件。",
+    ),
+    (
+        "footer_label, footer",
+        "SharedString / IntoElement · —",
+        "Set a text or custom footer; custom content takes precedence.",
+        "设置文字或自定义页脚；自定义内容优先。",
+    ),
+    (
+        "padding, body_max_height",
+        "f32 / Option<f32> · 20 / —",
+        "Set region padding in logical pixels and optionally cap the scrolling body height.",
+        "设置区域逻辑像素内边距，并可选择限制可滚动正文高度。",
+    ),
+    (
+        "shadow, always_shadow, hover_shadow, never_shadow",
+        "CardShadow · Always",
+        "Choose when the Theme Chalk light shadow is visible.",
+        "选择 Theme Chalk 浅阴影何时显示。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · header / locale",
+        "Override the card's accessible group name.",
+        "覆盖卡片的可访问分组名称。",
+    ),
+];
+const STATISTIC: &[Row] = &[
+    (
+        "el_statistic(value), Statistic::new, id",
+        "f64 / ElementId · call site",
+        "Create a statistic with a stable sibling-unique ID.",
+        "创建统计值；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "value, precision",
+        "f64 / usize · 0 / 0",
+        "Set the numeric value and decimal precision (clamped to 15 digits).",
+        "设置数值与小数精度（最多 15 位）。",
+    ),
+    (
+        "group_separator, decimal_separator",
+        "SharedString · , / .",
+        "Set thousands and decimal separators.",
+        "设置千分位与小数分隔符。",
+    ),
+    (
+        "formatter",
+        "Fn(f64) → SharedString · —",
+        "Override all built-in numeric formatting.",
+        "覆盖全部内置数值格式化。",
+    ),
+    (
+        "title, title_content",
+        "SharedString / IntoElement · —",
+        "Set a text or custom title; custom content takes precedence.",
+        "设置文字或自定义标题；自定义内容优先。",
+    ),
+    (
+        "prefix, prefix_content, suffix, suffix_content",
+        "SharedString / IntoElement · —",
+        "Set text or custom content around the numeric value.",
+        "在数值前后设置文字或自定义内容。",
+    ),
+    (
+        "value_color, accessibility_label",
+        "Hsla / SharedString · theme / title or locale",
+        "Override only the value color or the accessible group name.",
+        "只覆盖数值颜色或可访问分组名称。",
+    ),
+];
+const SKELETON: &[Row] = &[
+    (
+        "el_skeleton(), Skeleton::new, id",
+        "ElementId · call site",
+        "Create a loading skeleton with a stable sibling-unique ID.",
+        "创建骨架屏；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "loading, content",
+        "bool / IntoElement · true / —",
+        "Show the skeleton while loading, otherwise render the real content.",
+        "加载时显示骨架屏，否则渲染真实内容。",
+    ),
+    (
+        "animated",
+        "bool · false",
+        "Move a highlight across items; reduced motion and inactive windows stay static.",
+        "在骨架项上移动高光；减少动效或窗口非活动时保持静态。",
+    ),
+    (
+        "count, rows",
+        "usize / usize · 1 / 3",
+        "Set repeated template count and default paragraph rows, each clamped to 100.",
+        "设置重复模板数与默认段落行数，均最多 100。",
+    ),
+    (
+        "template",
+        "Fn(usize) → AnyElement · —",
+        "Build one custom template per count with a stable zero-based index.",
+        "按稳定的零起始索引为每个模板生成自定义内容。",
+    ),
+    (
+        "el_skeleton_item(), variant, margin_top",
+        "SkeletonVariant / f32 · Text / —",
+        "Create a circle, rect, heading, text, caption, paragraph, image, or button placeholder.",
+        "创建圆形、矩形、标题、文本、说明、段落、图像或按钮占位。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · locale",
+        "Override the loading group's accessible name.",
+        "覆盖加载分组的可访问名称。",
+    ),
+];
+const TIMELINE: &[Row] = &[
+    (
+        "el_timeline(), Timeline::new, id",
+        "ElementId · call site",
+        "Create a timeline with a stable sibling-unique ID.",
+        "创建时间线；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "item, items",
+        "TimelineItem / IntoIterator<Item = TimelineItem> · []",
+        "Add ordered timeline entries.",
+        "添加有序的时间线条目。",
+    ),
+    (
+        "mode, reverse",
+        "TimelineMode / bool · Start / false",
+        "Choose start, end, alternate, or alternate-reverse layout and optionally reverse display order.",
+        "选择起始、末端、交替或反向交替布局，并可选择逆序显示。",
+    ),
+    (
+        "el_timeline_item(), timestamp, hide_timestamp",
+        "SharedString / bool · — / false",
+        "Create an entry and optionally show or suppress its timestamp.",
+        "创建条目，并可选择显示或隐藏时间戳。",
+    ),
+    (
+        "timestamp_placement, center",
+        "TimelineTimestampPlacement / bool · Bottom / false",
+        "Place the timestamp above or below content and center the node vertically.",
+        "将时间戳放在内容上方或下方，并让节点垂直居中。",
+    ),
+    (
+        "node_type, color, node_size, large",
+        "TimelineNodeType / Hsla / TimelineNodeSize · Default / — / Normal",
+        "Choose a semantic or custom node color and a 12 px or 14 px diameter.",
+        "选择语义或自定义节点颜色，以及 12 px 或 14 px 直径。",
+    ),
+    (
+        "icon, hollow, dot, content",
+        "Icon / bool / IntoElement / IntoElement · —",
+        "Add an icon, hollow node, custom dot, or custom entry content.",
+        "添加图标、空心节点、自定义圆点或自定义条目内容。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · locale",
+        "Override the timeline list's accessible name.",
+        "覆盖时间线列表的可访问名称。",
+    ),
+];
+const RESULT: &[Row] = &[
+    (
+        "el_result(), ResultView::new, id",
+        "ElementId · call site",
+        "Create a result feedback surface with a stable sibling-unique ID.",
+        "创建结果反馈表面；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "kind, primary, success, warning, error, info",
+        "ResultType · Info",
+        "Choose the shared feedback color and default icon.",
+        "选择共享反馈颜色与默认图标。",
+    ),
+    (
+        "title, title_content",
+        "SharedString / IntoElement · —",
+        "Set a text or custom title; custom content takes precedence.",
+        "设置文字或自定义标题；自定义内容优先。",
+    ),
+    (
+        "subtitle, subtitle_content",
+        "SharedString / IntoElement · —",
+        "Set a text or custom subtitle; custom content takes precedence.",
+        "设置文字或自定义副标题；自定义内容优先。",
+    ),
+    (
+        "icon, extra",
+        "IntoElement · —",
+        "Replace the semantic icon and add actions or other content.",
+        "替换语义图标，并添加操作或其他内容。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · title / subtitle / locale",
+        "Override the status region's accessible name.",
+        "覆盖状态区域的可访问名称。",
+    ),
+];
+const DESCRIPTIONS: &[Row] = &[
+    (
+        "el_descriptions(), Descriptions::new, id",
+        "ElementId · call site",
+        "Create a descriptions list with a stable sibling-unique ID.",
+        "创建描述列表；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "item, items",
+        "DescriptionsItem / IntoIterator<Item = DescriptionsItem> · []",
+        "Add labeled fields in display order.",
+        "按显示顺序添加带标签字段。",
+    ),
+    (
+        "border, column, direction, vertical",
+        "bool / usize / DescriptionsDirection · false / 3 / Horizontal",
+        "Choose borders, 1..=12 columns, and horizontal or vertical layout.",
+        "选择边框、1..=12 列，以及横向或纵向布局。",
+    ),
+    (
+        "size, large, small",
+        "DescriptionsSize · Default",
+        "Select the Theme Chalk size preset.",
+        "选择 Theme Chalk 尺寸预设。",
+    ),
+    (
+        "title, title_content, extra, extra_content",
+        "SharedString / IntoElement · —",
+        "Set the header title and right-side extra content.",
+        "设置标题与右侧额外内容。",
+    ),
+    (
+        "el_descriptions_item(), label, label_content, content",
+        "SharedString / IntoElement · —",
+        "Create a field with text or custom label and content.",
+        "创建带文字或自定义标签与内容的字段。",
+    ),
+    (
+        "span, rowspan, width, min_width, label_width",
+        "usize / usize / f32 · 1 / 1 / —",
+        "Reserve columns and rows, and set fixed/minimum/label widths.",
+        "预留列与行，并设置固定、最小与标签宽度。",
+    ),
+    (
+        "align, label_align",
+        "DescriptionsAlign · Left / inherited",
+        "Align content and labels independently.",
+        "分别对齐内容与标签。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · title / locale",
+        "Override the table's accessible name.",
+        "覆盖表格的可访问名称。",
+    ),
+];
+const COLLAPSE: &[Row] = &[
+    (
+        "el_collapse(), Collapse::new, id",
+        "ElementId · call site",
+        "Create a disclosure list with a stable sibling-unique ID.",
+        "创建折叠面板列表；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "item, items",
+        "CollapseItem / IntoIterator<Item = CollapseItem> · []",
+        "Add panels in display order.",
+        "按显示顺序添加面板。",
+    ),
+    (
+        "active, default_active, accordion",
+        "IntoIterator<Item = SharedString> / bool · — / [] / false",
+        "Choose controlled or initial active names and optional accordion mode.",
+        "选择受控或初始激活名称，并可选择手风琴模式。",
+    ),
+    (
+        "icon_position",
+        "CollapseIconPosition · Right",
+        "Place the default expand icon on the left or right.",
+        "将默认展开图标放在左侧或右侧。",
+    ),
+    (
+        "before_collapse",
+        "Fn(&SharedString) → bool · —",
+        "Synchronously veto a panel toggle by returning false.",
+        "返回 false 可同步阻止面板切换。",
+    ),
+    (
+        "el_collapse_item(name), title, title_content",
+        "SharedString / IntoElement · —",
+        "Create a named panel with text or custom title content.",
+        "创建带名称与文字或自定义标题内容的面板。",
+    ),
+    (
+        "icon, disabled, content",
+        "Icon / bool / IntoElement · —",
+        "Set a custom icon, disable activation, and provide panel content.",
+        "设置自定义图标、禁用激活并提供面板内容。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · locale",
+        "Override the disclosure group's accessible name.",
+        "覆盖折叠面板分组的可访问名称。",
+    ),
+];
+const COLLAPSE_EVENTS: &[Row] = &[(
+    "onchange",
+    "Vec<SharedString>, &mut Window, &mut App",
+    "Reports the complete active-name vector after a successful toggle.",
+    "成功切换后上报完整的激活名称向量。",
+)];
+const IMAGE: &[Row] = &[
+    (
+        "el_image(source), Image::new, id",
+        "ImageSource / ElementId · call site",
+        "Create an image with a stable sibling-unique ID.",
+        "创建图像；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "alt, accessibility_label, fit",
+        "SharedString / ImageFit · — / Fill",
+        "Set the accessible name and object-fit behavior.",
+        "设置可访问名称与图像适配方式。",
+    ),
+    (
+        "width, height",
+        "f32 · intrinsic",
+        "Set logical dimensions; omitted dimensions use the image's intrinsic size.",
+        "设置逻辑尺寸；省略时使用图像固有尺寸。",
+    ),
+    (
+        "lazy, placeholder, error",
+        "bool / IntoElement · false / —",
+        "Defer loading one frame and customize loading/error content.",
+        "延迟一帧加载，并自定义加载与错误内容。",
+    ),
+    (
+        "preview, preview_sources, initial_index, infinite",
+        "bool / IntoIterator<Item = ImageSource> / usize / bool · false / [] / 0 / true",
+        "Enable the preview viewer and configure its image list and navigation.",
+        "启用预览查看器，并配置图像列表与导航。",
+    ),
+    (
+        "close_on_press_escape, hide_on_click_modal",
+        "bool · true / false",
+        "Configure Escape and backdrop closing.",
+        "配置 Esc 与遮罩关闭行为。",
+    ),
+    (
+        "scale, zoom_rate, min_scale, max_scale",
+        "f32 · 1 / 1.2 / 0.2 / 7",
+        "Configure preview zoom bounds and step rate.",
+        "配置预览缩放边界与步进倍率。",
+    ),
+];
+const IMAGE_EVENTS: &[Row] = &[
+    (
+        "onload, onerror",
+        "&mut Window, &mut App",
+        "Report the first successful or failed load for the current source.",
+        "当前图像源首次加载成功或失败时上报。",
+    ),
+    (
+        "onshow, onclose",
+        "&mut Window, &mut App",
+        "Report preview viewer opening and an approved close request.",
+        "预览查看器打开与获准关闭请求时上报。",
+    ),
+    (
+        "onswitch",
+        "usize, &mut Window, &mut App",
+        "Report the new zero-based preview image index.",
+        "上报新的从零开始的预览图像索引。",
+    ),
+];
+const CAROUSEL: &[Row] = &[
+    (
+        "el_carousel(), Carousel::new, id",
+        "ElementId · call site",
+        "Create a carousel with a stable sibling-unique ID.",
+        "创建轮播图；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "item, items",
+        "CarouselItem / IntoIterator<Item = CarouselItem> · []",
+        "Add named slides in display order.",
+        "按显示顺序添加带名称的幻灯片。",
+    ),
+    (
+        "active, initial_index, loop_",
+        "usize / usize / bool · — / 0 / true",
+        "Choose controlled or initial index and looping behavior.",
+        "选择受控或初始索引，以及是否循环。",
+    ),
+    (
+        "height, direction, vertical",
+        "f32 / CarouselDirection · 300 / Horizontal",
+        "Set the logical height and horizontal or vertical track.",
+        "设置逻辑高度与横向或纵向轨道。",
+    ),
+    (
+        "autoplay, interval, pause_on_hover",
+        "bool / Duration / bool · true / 3000 ms / true",
+        "Configure autoplay and hover pause; reduced motion disables autoplay.",
+        "配置自动播放与悬停暂停；减少动效时禁用自动播放。",
+    ),
+    (
+        "arrow, indicator_position, trigger",
+        "CarouselArrow / CarouselIndicatorPosition / CarouselTrigger · Hover / Inside / Hover",
+        "Configure arrow visibility, indicator placement, and hover/click activation.",
+        "配置箭头显示、指示器位置与悬停/点击激活。",
+    ),
+    (
+        "el_carousel_item(name), label, content",
+        "SharedString / IntoElement · —",
+        "Create a named slide with an optional indicator label and custom content.",
+        "创建带名称的幻灯片，并可设置指示器标签与自定义内容。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · locale",
+        "Override the carousel group's accessible name.",
+        "覆盖轮播图分组的可访问名称。",
+    ),
+];
+const CAROUSEL_EVENTS: &[Row] = &[(
+    "onchange",
+    "usize, usize, &mut Window, &mut App",
+    "Reports the new and previous zero-based slide indices.",
+    "上报新的与旧的从零开始的幻灯片索引。",
+)];
+const CALENDAR: &[Row] = &[
+    (
+        "el_calendar(), Calendar::new, id",
+        "ElementId · call site",
+        "Create a calendar with a stable sibling-unique ID.",
+        "创建日历；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "value, default_value",
+        "NaiveDate · — / current month",
+        "Choose controlled or initial selected date.",
+        "选择受控或初始选中日期。",
+    ),
+    (
+        "range",
+        "NaiveDate, NaiveDate · —",
+        "Display up to two normalized months.",
+        "显示最多两个规范化的月份。",
+    ),
+    (
+        "disabled_date",
+        "Fn(NaiveDate) → bool · —",
+        "Disable pointer and keyboard selection for matching dates.",
+        "禁用匹配日期的指针与键盘选择。",
+    ),
+    (
+        "cell_render",
+        "Fn(CalendarCell) → AnyElement · —",
+        "Customize date-cell content with date, month kind, selected, and today state.",
+        "用日期、月份归属、选中与今天状态自定义单元格内容。",
+    ),
+    (
+        "header, accessibility_label",
+        "IntoElement / SharedString · — / locale",
+        "Replace the default header or override the grid's accessible name.",
+        "替换默认标题，或覆盖网格的可访问名称。",
+    ),
+];
+const CALENDAR_EVENTS: &[Row] = &[(
+    "onchange",
+    "NaiveDate, &mut Window, &mut App",
+    "Reports a newly selected date; disabled or unchanged dates do not emit.",
+    "上报新选中的日期；禁用或未变化的日期不触发。",
+)];
+const TOUR: &[Row] = &[
+    (
+        "el_tour(), Tour::new, id",
+        "ElementId · call site",
+        "Create a guided tour with a stable sibling-unique ID.",
+        "创建引导；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "step, steps",
+        "TourStep / IntoIterator<Item = TourStep> · []",
+        "Add ordered guided steps.",
+        "按顺序添加引导步骤。",
+    ),
+    (
+        "open, default_open, current, default_current",
+        "bool / usize · false / 0",
+        "Choose controlled or initial open/current state.",
+        "选择受控或初始打开/当前状态。",
+    ),
+    (
+        "mask, target_area_clickable, gap",
+        "bool / bool / f32 · true / true / 6",
+        "Configure the mask, target hit area, and transparent gap.",
+        "配置遮罩、目标命中区域与透明间距。",
+    ),
+    (
+        "placement, show_arrow, show_close",
+        "PopupPlacement / bool · Bottom / true / true",
+        "Configure card placement, arrow, and close button.",
+        "配置卡片位置、箭头与关闭按钮。",
+    ),
+    (
+        "close_on_press_escape, kind, primary",
+        "bool / TourType · true / Default",
+        "Configure Escape closing and default/primary card colors.",
+        "配置 Esc 关闭与默认/主色卡片。",
+    ),
+    (
+        "el_tour_step(title), description, content, target",
+        "SharedString / IntoElement / Fn(&Window) → Option<Bounds> · —",
+        "Create a centered or target-aware step with custom content.",
+        "创建居中或目标感知的步骤，并可自定义内容。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · step title",
+        "Override the tour dialog's accessible name.",
+        "覆盖引导对话框的可访问名称。",
+    ),
+];
+const TOUR_EVENTS: &[Row] = &[
+    (
+        "onchange",
+        "usize, &mut Window, &mut App",
+        "Reports the new zero-based step index.",
+        "上报新的从零开始的步骤索引。",
+    ),
+    (
+        "onclose",
+        "usize, &mut Window, &mut App",
+        "Reports the current step when the tour is closed.",
+        "引导关闭时上报当前步骤。",
+    ),
+    (
+        "onfinish",
+        "&mut Window, &mut App",
+        "Reports completion from the final step.",
+        "在最后一步完成时上报。",
+    ),
+];
 const PAGINATION: &[Row] = &[
     (
         "el_pagination(total), Pagination::new, id",
@@ -187,10 +859,28 @@ const PAGINATION: &[Row] = &[
         "设置从 1 开始的页码、每页行数、有界分页宽度与禁用状态。",
     ),
     (
+        "layout, page_sizes, size, background",
+        "str / iterable / PaginationSize / bool · full / [10,20,30,40,50,100] / Default / false",
+        "Choose ordered modules, page-size options, control size, and button backgrounds.",
+        "选择有序模块、每页条数选项、控件尺寸与按钮背景。",
+    ),
+    (
+        "hide_on_single_page, extra",
+        "bool / IntoElement · false / —",
+        "Hide a one-page pager or provide custom slot content.",
+        "单页时隐藏分页器，或提供自定义插槽内容。",
+    ),
+    (
         "onchange",
         "usize, &mut Window, &mut App",
         "Reports the requested page after a pointer or keyboard click; the host owns the page state.",
         "在指针或键盘点击后上报请求页码；页码状态由宿主持有。",
+    ),
+    (
+        "onsizechange",
+        "usize, &mut Window, &mut App",
+        "Reports a new page-size selection; the host updates page_size and rows.",
+        "上报新的每页条数；宿主更新 page_size 与数据。",
     ),
 ];
 const EMPTY: &[Row] = &[
@@ -203,8 +893,8 @@ const EMPTY: &[Row] = &[
     (
         "description, image, image_size, action",
         "SharedString / IntoElement / f32 / IntoElement",
-        "Replace the locale description, add an illustration, size the image slot, and add an action row.",
-        "替换本地化描述、添加插图、设置图片尺寸并添加操作行。",
+        "Replace the locale description, replace the native default illustration, size the image slot, and add an action row.",
+        "替换本地化描述、替换原生默认插画、设置图片尺寸并添加操作行。",
     ),
 ];
 const CONTAINER: &[Row] = &[
@@ -561,6 +1251,56 @@ const TEXT: &[Row] = &[
         "原生字重与文本修饰，可独立组合。",
     ),
 ];
+const INFINITE_SCROLL: &[Row] = &[
+    (
+        "el_infinite_scroll(), InfiniteScroll::new, id",
+        "ElementId · call site",
+        "Create a native infinite-scroll container.",
+        "创建原生无限滚动容器。",
+    ),
+    (
+        "content, height",
+        "IntoElement / f32 · — / 320",
+        "Set scrollable content and logical viewport height.",
+        "设置可滚动内容与逻辑视口高度。",
+    ),
+    (
+        "distance, delay",
+        "f32 / Duration · 0 / 200 ms",
+        "Set the bottom trigger distance and request throttle.",
+        "设置底部触发距离与请求节流。",
+    ),
+    (
+        "disabled, loading, finished",
+        "bool · false",
+        "Block loading, show progress, or stop at the end.",
+        "阻止加载、显示进度或结束加载。",
+    ),
+    (
+        "immediate",
+        "bool · true",
+        "Request once when initial content does not fill the viewport.",
+        "初始内容未填满视口时请求一次。",
+    ),
+    (
+        "loading_indicator, finished_indicator",
+        "IntoElement · locale",
+        "Customize bottom status content.",
+        "自定义底部状态内容。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · locale",
+        "Override the scroll group's accessible name.",
+        "覆盖滚动分组的可访问名称。",
+    ),
+];
+const INFINITE_SCROLL_EVENTS: &[Row] = &[(
+    "onload",
+    "&mut Window, &mut App",
+    "Requests more data; the host updates content and loading/finished state.",
+    "请求更多数据；宿主更新内容与加载/结束状态。",
+)];
 const TABLE: &[Row] = &[
     (
         "Table::new(rows)",
@@ -639,6 +1379,12 @@ const TABLE: &[Row] = &[
         "Fn(&T, usize) → Option<Hsla> · —",
         "Paints a status background for chosen rows, replacing upstream row-class-name.",
         "为指定行绘制状态底色，替代上游的 row-class-name。",
+    ),
+    (
+        "Table::row_height, span_method",
+        "Fn(&T, usize) → f32 / Fn(&T, usize, usize) → Option<CellSpan> · —",
+        "Set variable row heights or merge body cells. Both disable fixed-row virtualization and fixed-column split panes for correct geometry.",
+        "设置可变行高或合并正文单元格。两者都会关闭定高行虚拟化与固定列分栏以保证几何正确。",
     ),
     (
         "Table::copyable, copy_limit",
@@ -2087,6 +2833,24 @@ const TREE: &[Row] = &[
         "控制选中、初始展开、多选、禁用状态与可见滚动高度。",
     ),
     (
+        "show_checkbox, filterable, filter, default_filter",
+        "bool / String · false / empty",
+        "Enable cascading checkboxes and node filtering with controlled or initial query.",
+        "启用级联勾选与节点筛选，并支持受控或初始查询。",
+    ),
+    (
+        "filter_method, lazy, load",
+        "Fn(&TreeNode, &str) → bool / bool / Fn(&TreeNode, &mut Window, &mut App) → Vec<TreeNode> · — / false / —",
+        "Customize matching or load children on first expansion.",
+        "自定义匹配，或在首次展开时加载子节点。",
+    ),
+    (
+        "draggable, accessibility_label",
+        "bool / SharedString · false / unset",
+        "Enable native drag/drop reporting and override the list's accessible name.",
+        "启用原生拖拽事件并覆盖列表可访问名称。",
+    ),
+    (
         "node_render",
         "Fn(&TreeNode) -> AnyElement · label",
         "Replace row text with custom native content while keeping row semantics.",
@@ -2105,6 +2869,12 @@ const TREE_EVENTS: &[Row] = &[
         "&SharedString, bool, &mut Window, &mut App",
         "Reports an expand/collapse toggle and its new state.",
         "报告展开/收起切换及新状态。",
+    ),
+    (
+        "onmove",
+        "&SharedString, &SharedString, &mut Window, &mut App",
+        "Reports a valid native drag/drop move; the host updates its data.",
+        "上报有效的原生拖拽移动；宿主负责更新数据。",
     ),
 ];
 const MESSAGE_BOX: &[Row] = &[
@@ -3366,8 +4136,8 @@ const PROGRESS: &[Row] = &[
     (
         "el_progress(percentage), Progress::new, id",
         "f32 / ElementId · call site",
-        "Create a determinate progress bar; percentages outside 0-100 are clamped.",
-        "创建可确定进度条；超出 0-100 的百分比会被钳制。",
+        "Create a progress bar; percentages outside 0-100 are clamped.",
+        "创建进度条；超出 0-100 的百分比会被钳制。",
     ),
     (
         "percentage, progress_type, circle",
@@ -3380,6 +4150,18 @@ const PROGRESS: &[Row] = &[
         "f32 / bool / SharedString / Fn(f32) -> SharedString",
         "Set the bar/ring thickness, hide the label, or replace/format the percentage text.",
         "设置条/环厚度、隐藏标签，或替换/格式化百分比文本。",
+    ),
+    (
+        "text_inside, indeterminate, duration",
+        "bool / bool / f32 · false / false / 3 s",
+        "Place text inside the line bar or enable bounded indeterminate motion.",
+        "将文字放入线形条内，或启用有界的不确定进度动画。",
+    ),
+    (
+        "striped, striped_flow",
+        "bool · false",
+        "Overlay static stripes or animate them; motion stops for reduced motion/inactive windows.",
+        "叠加静态条纹或使其流动；减少动效或窗口非活动时停止。",
     ),
     (
         "status, color",
@@ -3424,6 +4206,20 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::Scrollbar => (SCROLLBAR, SCROLLBAR_EVENTS),
         Page::Splitter => (SPLITTER, SPLITTER_EVENTS),
         Page::Space => (SPACE, &[]),
+        Page::Avatar => (AVATAR, AVATAR_EVENTS),
+        Page::Badge => (BADGE, &[]),
+        Page::Card => (CARD, &[]),
+        Page::Statistic => (STATISTIC, &[]),
+        Page::Skeleton => (SKELETON, &[]),
+        Page::Timeline => (TIMELINE, &[]),
+        Page::Result => (RESULT, &[]),
+        Page::Descriptions => (DESCRIPTIONS, &[]),
+        Page::Collapse => (COLLAPSE, COLLAPSE_EVENTS),
+        Page::Image => (IMAGE, IMAGE_EVENTS),
+        Page::Carousel => (CAROUSEL, CAROUSEL_EVENTS),
+        Page::Calendar => (CALENDAR, CALENDAR_EVENTS),
+        Page::Tour => (TOUR, TOUR_EVENTS),
+        Page::InfiniteScroll => (INFINITE_SCROLL, INFINITE_SCROLL_EVENTS),
         Page::Table => (TABLE, TABLE_EVENTS),
         Page::Tag => (TAG, TAG_EVENTS),
         Page::Menu => (MENU, MENU_EVENTS),
@@ -3519,8 +4315,10 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         .child(heading(if zh { "事件" } else { "Events" }))
         .when(events.is_empty(), |el| el.child(if zh { "无事件" } else { "No events." }))
         .when(!events.is_empty(), |el| el.child(table("api-events", if zh { ["事件", "参数", "触发条件"] } else { ["Event", "Parameters", "When it fires"] }, events)))
+        .when(page == Page::Pagination, |el| el.child(if zh { "原生差异：layout 按逗号解析，sizes 使用原生 Select，jumper 支持失焦提交与 Go 按钮；page-count 直传、popper 配置与命令式 exposes 未映射。" } else { "Native differences: layout is comma-parsed, sizes uses the native Select, and jumper commits on blur or through Go. Direct page-count, popper configuration, and imperative exposes are not mapped." }))
         .when(page == Page::Form, |el| el.child(if zh { "原生差异：使用共享 FormState 句柄与字符串/数值模型，支持 change/blur 触发校验、可取消异步校验、首错聚焦与行内错误；未移植嵌套属性路径、自动字段注册与命令式 focus/blur。InputNumber 可用 form_field 直接绑定。" } else { "Native differences: a shared FormState handle and string/numeric model support change/blur validation, cancellable async checks, first-error focus, and inline errors; nested paths, automatic field registration, and imperative focus/blur are not mapped. InputNumber binds directly through form_field." }))
         .when(page == Page::Transfer, |el| el.child(if zh { "原生差异：支持静态数据、文本标签、自定义页脚与空态；未移植属性别名、自定义项目渲染、虚拟滚动与命令式 panel/query exposes。" } else { "Native differences: static data, text labels, custom footers, and empty states are supported; prop aliases, custom item rendering, virtual scrolling, and imperative panel/query exposes are not mapped." }))
+        .when(page == Page::Tree, |el| el.child(if zh { "原生差异：勾选支持父子级联与半选；懒加载为同步 load 回调；拖拽只上报有效移动，由宿主更新数据；未移植异步节点加载、拖拽排序与命令式 exposes。" } else { "Native differences: checkboxes cascade with indeterminate parents; lazy loading uses a synchronous load callback; drag/drop reports valid moves for the host to apply. Async node loading, drag sorting, and imperative exposes are not mapped." }))
         .when(page == Page::TreeSelect, |el| el.child(if zh { "原生差异：支持静态/懒加载树、节点键值、option_render 与可见行虚拟化；未移植 cache-data、命令式 tree/select exposes 与自定义 popper 配置。" } else { "Native differences: static/lazy trees, node-key values, option_render, and viewport-only rows are supported; cache-data, imperative tree/select exposes, and custom popper configuration are not mapped." }))
         .when(page == Page::Cascader, |el| el.child(if zh { "原生差异：支持静态/懒加载选项、叶节点或严格父节点选择、自定义过滤、完整路径标签、option_render 与列虚拟化；未移植折叠标签提示、命令式 exposes 与自定义 popper 配置。" } else { "Native differences: static/lazy options, leaf or strict parent selection, custom filtering, full path labels, option_render, and column virtualization are supported; collapse-tag tooltips, imperative exposes, and custom popper configuration are not mapped." }))
         .when(page == Page::DatePicker, |el| el.child(if zh { "原生差异：使用字符串而非 Date 对象；支持日期/范围/月/年/季度/周与多选，但尚未提供 datetime 时间面板、shortcuts、DOM slots、popper 配置与命令式 exposes。" } else { "Native differences: values are strings rather than Date objects; date/range/month/year/quarter/week and multiple selection are supported, but datetime time panels, shortcuts, DOM slots, popper configuration, and imperative exposes are not mapped yet." }))
@@ -3545,8 +4343,23 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         .when(page == Page::Loading, |el| el.child(if zh { "这是声明式原生遮罩，不提供 Web Loading 服务的 beforeClose / closed 回调或 DOM 挂载选项。" } else { "This declarative mask does not expose the web Loading service's beforeClose / closed callbacks or DOM mounting options." }))
         .when(page == Page::Link, |el| el.child(if zh { "原生差异：href 由平台处理器打开，没有当前视图导航；target 未移植；布尔 underline 已废弃故未支持；上游 outline: none 改为可见聚焦环。" } else { "Native differences: href opens through the platform handler instead of navigating the current view; target is not reproduced; the deprecated boolean underline is not supported; the upstream outline: none is replaced by a visible focus ring." }))
         .when(page == Page::Text, |el| el.child(if zh { "原生差异：tag 属性没有 GPUI 对应物；isTruncated 是 truncated 在确定宽度下的排版结果而非可监听状态；修饰由 GPUI 的下划线与删除线实现，没有 CSS text-decoration 合并写法。" } else { "Native differences: tag has no GPUI equivalent; isTruncated is the layout effect of truncated under a definite width rather than a watched ref; decorations come from GPUI underline and strikethrough instead of a CSS text-decoration shorthand." }))
+        .when(page == Page::InfiniteScroll, |el| el.child(if zh { "原生差异：上游 v-infinite-scroll 指令已废弃，这里提供声明式原生容器；immediate 在布局后检查一次，宿主负责数据与 loading/finished 状态，内部滚动不向外泄漏。" } else { "Native differences: the upstream v-infinite-scroll directive is deprecated, so this is a declarative native container. immediate checks once after layout; the host owns data and loading/finished state, and internal scrolling does not leak outward." }))
+        .when(page == Page::Tour, |el| el.child(if zh { "原生差异：target 使用 Fn(&Window) → Option<Bounds> 提供原生几何；需挂载窗口根层。append-to、z-index、scroll-into-view 与按钮属性对象未映射；遮罩按四块命中区域保留目标孔洞。" } else { "Native differences: target uses Fn(&Window) → Option<Bounds> for native geometry and must be mounted at the window root. append-to, z-index, scroll-into-view, and button-prop objects are not mapped; the mask uses four hit regions to preserve the target hole." }))
+        .when(page == Page::Calendar, |el| el.child(if zh { "原生差异：range 表示显示月份范围而非选择范围；controller-type select 与 formatter 未映射，默认使用按钮导航；日期网格支持方向键、Home/End、PageUp/PageDown 与 Enter/Space。" } else { "Native differences: range controls displayed months, not a selection range. Select controllers and formatter are not mapped; button navigation is used. The grid supports arrows, Home/End, PageUp/PageDown, and Enter/Space." }))
+        .when(page == Page::Carousel, |el| el.child(if zh { "原生差异：使用轨道位移与显式续帧实现切换；card 类型与 motion-blur 滤镜未映射；减少动效或窗口非活动时停止自动播放。" } else { "Native differences: slide changes use track translation and explicit frame requests. Card type and motion-blur filters are not mapped. Autoplay stops for reduced motion or inactive windows." }))
+        .when(page == Page::Image, |el| el.child(if zh { "原生差异：lazy 为延迟一帧的原生加载，不是 Web intersection observer；预览复用 Dialog 的焦点与层级，crossorigin、z-index 与 Web teleport 未映射。" } else { "Native differences: lazy is a native one-frame deferral, not a Web intersection observer. Preview reuses Dialog focus and layer handling; crossorigin, z-index, and Web teleport are not mapped." }))
+        .when(page == Page::Collapse, |el| el.child(if zh { "原生差异：before_collapse 为同步谓词，异步 Promise 拦截由宿主自行调度；onchange 在手风琴模式下也返回名称向量；无独立 update 事件。" } else { "Native differences: before_collapse is a synchronous predicate; async Promise gating is scheduled by the host. onchange returns a name vector in accordion mode too; there is no separate update event." }))
+        .when(page == Page::Descriptions, |el| el.child(if zh { "原生差异：使用显式 DescriptionsItem 列表与弹性行布局；rowspan 预留后续行并采用最小多行高度，CSS class 未映射；无事件。" } else { "Native differences: uses an explicit DescriptionsItem list and flex rows. Rowspan reserves following rows and uses a minimum multi-row height; CSS classes are not mapped. There are no events." }))
+        .when(page == Page::Result, |el| el.child(if zh { "原生差异：组件类型命名为 ResultView，避免与 gpui_el::Result 错误别名冲突；插槽映射为 title_content、subtitle_content、icon 与 extra；无事件。" } else { "Native differences: the component type is named ResultView to avoid colliding with the gpui_el::Result error alias. Slots map to title_content, subtitle_content, icon, and extra. There are no events." }))
+        .when(page == Page::Timeline, |el| el.child(if zh { "原生差异：时间线使用显式 TimelineItem 列表而非 Vue 插槽注入；节点、连接线与时间戳按桌面逻辑像素绘制；无事件。" } else { "Native differences: timeline uses an explicit TimelineItem list instead of Vue slot injection. Nodes, connectors, and timestamps are drawn in desktop logical pixels. There are no events." }))
+        .when(page == Page::Progress, |el| el.child(if zh { "原生差异：indeterminate 与 striped-flow 使用单调时钟和显式续帧；减少动效或窗口非活动时显示静态进度。dashboard 与 stroke-linecap 未映射；不确定进度不暴露 aria-valuenow。" } else { "Native differences: indeterminate and striped-flow use a monotonic clock and explicit frame requests; reduced motion or inactive windows show a static state. Dashboard and stroke-linecap are not mapped. Indeterminate progress omits aria-valuenow." }))
+        .when(page == Page::Skeleton, |el| el.child(if zh { "原生差异：throttle 暂未映射，loading 立即切换；动画使用单调时钟与显式续帧，减少动效或窗口非活动时停止；无事件。" } else { "Native differences: throttle is not mapped yet, so loading switches immediately. Animation uses a monotonic clock and explicit frame requests, stopping for reduced motion or inactive windows. There are no events." }))
+        .when(page == Page::Statistic, |el| el.child(if zh { "原生差异：value-style 映射为 value_color 与自定义内容；precision 上限 15 位；Countdown 是上游独立组件，本页不重复实现；无事件。" } else { "Native differences: value-style maps to value_color and custom content; precision is capped at 15 digits. Countdown is a separate upstream component and is not duplicated here. There are no events." }))
+        .when(page == Page::Card, |el| el.child(if zh { "原生差异：body-style 与 CSS class 未映射，改用 padding、body_max_height 与自定义 GPUI 内容；hover 阴影只响应悬停，非交互卡片不新增 Tab 停靠点；无事件。" } else { "Native differences: body-style and CSS classes are mapped to padding, body_max_height, and custom GPUI content instead. Hover shadow responds to hover only; non-interactive cards do not add a Tab stop. There are no events." }))
+        .when(page == Page::Badge, |el| el.child(if zh { "原生差异：徽标挂载与卸载立即完成，不重放上游 el-zoom-in-center；颜色只覆盖背景，文字与边框继续使用主题语义；无事件。" } else { "Native differences: badges mount and unmount immediately without el-zoom-in-center; color overrides only the background while text and border keep semantic theme roles. There are no events." }))
+        .when(page == Page::Avatar, |el| el.child(if zh { "原生差异：srcset 未映射，GPUI 使用单个 ImageSource；图像失败时回退到图标、字符或自定义内容，onerror 对当前资源或自定义源只上报一次。text 模式按 CJK 1 字符/ASCII 2 字母生成缩写，并用缩写稳定哈希自动配色。" } else { "Native differences: srcset is not mapped; GPUI uses one ImageSource. Image failure falls back to icon, character, or custom content, and onerror reports once per current resource or custom source. text mode generates one CJK character or two ASCII letters and derives a stable automatic color from those initials." }))
         .when(page == Page::Tag, |el| el.child(if zh { "原生差异：标签挂载与卸载立即完成，不重放上游 el-zoom-in-center 过渡，因此也没有 disable-transitions 属性；color 仅覆盖背景；CheckTag 支持键盘聚焦与触发，上游 span 不支持。" } else { "Native differences: tags mount and unmount immediately without the upstream el-zoom-in-center transition, so there is no disable-transitions property; color overrides only the background; CheckTag is keyboard focusable and activatable, which the upstream span is not." }))
-        .when(page == Page::Table, |el| el.child(if zh { "原生差异：表头使用粗体字面配正文文字色；上游用 600 字重配次要文字色，缺少 semibold 字面的原生字体栈会把它画成普通字重且偏淡。排序、行选择、筛选与固定列已移植；树形数据和合计行未移植。固定列需要明确宽度，分栏后行使用最小高度。" } else { "Native differences: headers use the bold face with the body text color; upstream uses weight 600 on secondary text, which native font stacks without a semibold face paint as plain and washed out. Sorting, row selection, filtering, and fixed columns are supported; tree data and summary rows are not reproduced. Fixed columns need a width, and split rows use their minimum height." }))
+        .when(page == Page::Table, |el| el.child(if zh { "原生差异：表头使用粗体字面配正文文字色；排序、行选择、固定列、树形数据、详情行、合计行、合并单元格与可变行高已支持。列虚拟化未映射：当前固定/弹性列宽与共享表头滚动依赖完整列几何。合并或可变行高会关闭定高行虚拟化与固定列分栏。" } else { "Native differences: headers use the bold face with the body text color. Sorting, row selection, fixed columns, tree data, detail rows, summary rows, merged cells, and variable row heights are supported. Column virtualization is not mapped because fixed/flexible widths and shared header scrolling depend on complete column geometry. Merges or variable row heights disable fixed-row virtualization and fixed-column split panes." }))
         .when(page == Page::Rate, |el| el.child(if zh { "原生差异：图标为 Icon 值而非 Vue 组件，三个级别用数组传入，不支持任意内容；悬停星形没有 1.15 倍缩放（GPUI 无变换动画），但填充仍会预览选择；半星通过裁剪的激活图标叠加实现，而非上游的 decimal 伪元素；分数模板按 Rust f32 显示，3 而不是 3.0；悬停预览存在窗口键控状态中，应用不需要持有。" } else { "Native differences: the icons are Icon values instead of Vue components, so the three levels take an array and arbitrary content is not supported. The hovered star does not scale 1.15x (GPUI has no transform animation), but the fill still previews the selection. The half star is a clipped overlay of the active icon rather than upstream's decimal pseudo element. The score template renders with Rust's f32 display, 3 instead of 3.0. The hover preview lives in window-keyed state, so the application does not own it." }))
         .when(page == Page::Checkbox, |el| el.child(if zh { "原生差异：没有隐藏 checkbox，选中与半选状态用无障碍 toggle 属性（Mixed）与可见焦点环表达；勾选标记使用内置 Element Plus Check 轮廓而非 CSS 边框旋转技巧；分组现在收集受控值数组并支持 min/max、options 与 CheckboxButton，但 true-value/false-value 仍由应用映射；分组不提供上游的方向键导航，用原生 Tab 顺序。" } else { "Native differences: there is no hidden checkbox; checked and indeterminate states use the accessibility toggle attribute (Mixed) and a visible focus ring. The check mark is the bundled Element Plus Check outline rather than a rotated CSS border trick. Groups now collect the controlled value array and support min/max, options, and CheckboxButton, while true-value/false-value remain caller-mapped. Upstream arrow-key group navigation is not reproduced; native Tab order applies." }))
         .when(page == Page::Radio, |el| el.child(if zh { "原生差异：没有隐藏 radio，选中状态用无障碍 toggle 属性与可见聚焦环表达；选中圆点为 4 px 实心圆而非 CSS 伪元素缩放；分组现在收集受控值并支持 options 与 RadioButton；分组不提供上游的方向键导航，用原生 Tab 顺序；重复点击已选中的单选框不触发事件，与上游一致。" } else { "Native differences: there is no hidden radio; the selected state uses the accessibility toggle attribute and a visible focus ring. The selection dot is a 4 px filled circle rather than a scaled CSS pseudo element. Groups now collect the controlled value and support options and RadioButton. Upstream's arrow-key navigation between group items is not reproduced; native Tab order applies instead. Activating the already selected radio fires nothing, like upstream." }))

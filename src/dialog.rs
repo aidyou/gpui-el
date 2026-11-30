@@ -363,7 +363,7 @@ impl CloseRequest {
     }
 }
 
-fn cycle_focus(
+pub(crate) fn cycle_focus(
     panel: &FocusHandle,
     end: &FocusHandle,
     reverse: bool,

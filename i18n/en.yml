@@ -9,6 +9,56 @@ scrollbar:
   label: Scrollable area
 empty:
   description: No data
+avatar:
+  label: Avatar
+  group_label: Avatar group
+  collapsed: "{count} more avatars"
+badge:
+  label: Badge
+  value: "Badge: {value}"
+card:
+  label: Card
+statistic:
+  label: Statistic
+progress:
+  indeterminate: Loading…
+skeleton:
+  loading: Loading content
+timeline:
+  label: Timeline
+result:
+  label: Result
+descriptions:
+  label: Descriptions
+collapse:
+  label: Collapse
+image:
+  label: Image
+  error: Failed to load image
+  preview: Image preview
+  previous: Previous
+  next: Next
+  zoom_in: Zoom in
+  zoom_out: Zoom out
+carousel:
+  label: Carousel
+  previous: Previous slide
+  next: Next slide
+  indicator: "Slide {index}"
+calendar:
+  label: Calendar
+  previous_month: Previous month
+  next_month: Next month
+  today: Today
+tour:
+  label: Tour
+  previous: Previous
+  next: Next
+  finish: Finish
+infinite_scroll:
+  label: Infinite scroll
+  loading: Loading more…
+  finished: No more data
 button:
   loading: Loading
 menu:
@@ -30,6 +80,14 @@ table:
   sort_descending: Sorted descending
   sorting: Sorting…
   sort_needs_snapshot: Local sorting requires shared rows for this table
+pagination:
+  previous: Previous page
+  next: Next page
+  page: Page
+  page_size: Items per page
+  jump: Go to
+  go: Go
+  total: "Total {total}"
 input_number:
   increase: Increase
   decrease: Decrease
@@ -67,6 +125,8 @@ cascader:
   placeholder: Select
 tree_select:
   placeholder: Select
+tree:
+  filter_placeholder: Filter nodes
 transfer:
   left_title: List
   right_title: Selected

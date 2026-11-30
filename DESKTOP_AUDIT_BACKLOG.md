@@ -20,7 +20,7 @@
 
 | ID / 证据 | 待整改范围 | 验收条件 |
 | --- | --- | --- |
-| T01 · 待实测 | **Table 大数据与原生导出验收。** | 按 §6.1 测 1 万／10 万／30 万行 × 10 列的 release 帧百分位与内存，验证滚动命中、跨视口选区与可变行高／列虚拟化需求。实机验证系统保存窗口、取消和失败反馈、写入吞吐；复核 4 MiB／10,000 单元格阈值。 |
+| T01 · 待实测 | **Table 大数据与原生导出验收。** | 按 §6.1 测 1 万／10 万／30 万行 × 10 列的 release 帧百分位与内存，验证滚动命中、跨视口选区与列虚拟化需求；可变行高与合并单元格已实现，但会关闭定高行虚拟化/固定列分栏。实机验证系统保存窗口、取消和失败反馈、写入吞吐；复核 4 MiB／10,000 单元格阈值。 |
 | T02 · 源码 | **Table：当前行、多选、筛选、固定列与分页。** 左右固定列、树形、汇总与展开行均已实现；树形使用稳定父键扁平模型，汇总/展开行走独立绘制路径。 | 键盘与指针均能操作当前行和多选，禁用行跳过，以业务行键保持选中；排序后切页、翻页后固定列仍与表头对齐；支持宿主筛选和服务端分页。本地先对完整结果排序再切页。复制／导出明确区分当前页与完整结果。 |
 | T03 · 源码 | **大选项集合。** Select、AutoComplete、Cascader、TreeSelect、Transfer 均有视口渲染路径；本轮补 1 万项/节点的构建窗口、滚动、过滤后滚动与远项构建回归。 | 1 万项/节点测试展开、滚动、过滤、异步刷新。只构建视口和有限预渲染，取消过期工作，活动项始终可见，稳定键维护选中；不滚动重做完整索引，提供分页或懒加载入口。 |
 | F01 · 源码 | **Dropdown/Menu/Tabs 的长菜单和键盘。** [Dropdown](src/dropdown.rs#L315) 上下/Home/End 直接按数组索引处理，不跳禁用项，限高路径未显式吞滚轮；[Tabs](src/tabs.rs#L362) 不应把“可方向切换”视作溢出导航和组合焦点全部完成，缺滚动导航；[Menu](src/menu.rs#L2021) 的级联指针过渡、键盘与边界命中待补验。 | Tab 进出、方向键跳过禁用，菜单高亮滚动跟随、Enter/Space 只执行一次、Esc 恢复触发器、右键入口有键盘替代；菜单达边界滚轮不泄漏；窄窗口用键盘仍可到达所有标签。 |
@@ -33,8 +33,8 @@
 
 ## P2 · 组件缺口取舍与发布验收
 
-- [ ] **缺席但建议纳入近期桌面能力**（源码：上游 `docs/en-US/component/` 有独立条目，Rust 公共入口未见对应用途）：Tree（文件/设置树，可共享 TreeSelect 数据模型与虚拟列表）、Pagination（大数据的替代访问）、Progress（导入/导出反馈）、可组合 Empty（空数据/搜索无结果）、MessageBox 等价能力（复用修正后的 Dialog 提供确认/取消等，勿先单独复制一套模态）。文件上传若有宿主需求，先提供原生文件对话框/拖放、进度、取消与重试的集成契约；网络传输交给宿主。
-- [ ] **按场景评估，而非直接排除。** Calendar、TimeSelect、独立 Date/ColorPickerPanel、InputTag、Mention、InputOTP、Descriptions、Card、Divider、Collapse、Image、Avatar、Badge、Statistic、Result、Timeline、Skeleton、PageHeader、Carousel、Anchor、Affix、Backtop、Tour、Watermark、InfiniteScroll 等，不安排为本轮发布阻断：出现明确桌面业务场景再评审是否用 GPUI 组合、复用现有控件或提供独立 API。Config Provider 的主题/语言能力并入宿主配置，是否需要局部配置由多窗口/同窗口多主题场景驱动；Segmented 先评估扩展 CapsuleSegments，而非重复造一套；Table V2／Select V2／Tree V2 的性能契约按 T01/T03 落实，不要求同名组件。
+- [x] **Data 展示组件已补齐。** Avatar、Badge、Card、Statistic、Skeleton、Timeline、Result、Descriptions、Collapse、Image、Carousel、Calendar、Tour、InfiniteScroll 已实现并逐项严格测试；Tree/Progress/Pagination/Table/Empty/Tag 的桌面缺口已收敛。虚拟表格继续融入 Table，不另建 Table V2。
+- [ ] **按场景评估，而非直接排除。** TimeSelect、独立 Date/ColorPickerPanel、InputTag、Mention、InputOTP、Divider、PageHeader、Anchor、Affix、Backtop、Watermark 等仍不安排为本轮发布阻断：出现明确桌面业务场景再评审是否用 GPUI 组合、复用现有控件或提供独立 API。Config Provider 的主题/语言能力并入宿主配置，是否需要局部配置由多窗口/同窗多主题场景驱动；Segmented 先评估扩展 CapsuleSegments，而非重复造一套；Table V2／Select V2／Tree V2 的性能契约按 T01/T03 落实，不要求同名组件。Table 列虚拟化当前未映射，原因与降级行为见展厅 API 差异说明。
 - [ ] **补展厅验收场景。** 两个组合页即可覆盖核心路径：嵌套模态 + 表单（含贴边下拉、中文 IME、焦点循环、异步关闭）；大表（有固定数据集、可见行计数、筛选、选区、滚动与复制）。核对新增 API 表、事件表、双语提示和代码片段；抽查基础布局/展示组（Button/Link/Icon/Text/Tag/Row/Col/Container/Space）在窄窗口、长中文、大字体、分数缩放与焦点状态下没有回归。
 - [ ] **目标桌面与发布包尚待验收。** 按 §5.5 记录 macOS、Windows、X11、Wayland，包含窗口装饰、标题栏、系统快捷键、跨屏缩放、剪贴板、IME、读屏与主题；锁定完整上游版本/归档、保留计算样式或截图。正式发布前再走 `cargo package --list`、`cargo publish --dry-run` 与干净环境启动；本次不发布。
 
@@ -57,7 +57,16 @@
 - 仍延期：文件上传仍取决于宿主需求，未提供通用实现；固定列要求显式宽度，分栏后行使用最小高度，较高自定义行内容会被裁剪。
 - 仍待外部验收：M03、T01、K02、S01 的 macOS/Windows/X11/Wayland、读屏、高 DPI、性能与发布预演；当前环境无图形会话，自动化测试不能替代。
 
-## 当前未完成清单（2026-11-29）
+## 2026-11-30 Data 组件收敛记录
+
+- 已逐项完成并严格测试 Avatar、Badge、Card、Statistic、Skeleton、Timeline、Result、Descriptions、Collapse、Image、Carousel、Calendar、Tour、InfiniteScroll；每个组件均补双语文案、稳定 ID/调试选择器、展厅页面、API/事件表与单元/交互回归。Avatar `text` 模式支持 CJK 单字/ASCII 双字母缩写与稳定自动底色。
+- Tree 增加级联勾选/半选、同步懒加载、筛选、稳定键、原生拖拽事件与虚拟窗口回归；Progress 增加 indeterminate、静态/流动条纹、文字内嵌与减少动效/失活窗口静态行为；Pagination 增加 layout、page-size、jumper、total、尺寸/背景和单页隐藏。
+- Table 增加 `CellSpan`/`span_method` 与 `row_height`，覆盖合并单元格和可变行高；两者会关闭定高行虚拟化与固定列分栏。列虚拟化经评估暂不映射，原因已写入 README 与展厅 API 差异。Empty 增加原生默认插画与可访问描述；Tag 的点击、关闭、CheckTag 键盘交互继续由严格回归覆盖。
+- 全量离线验证通过：`cargo fmt --all -- --check`、`cargo test --all-targets --offline`（库 384 通过/1 忽略，展厅 56 通过/1 忽略，集成测试通过）、`cargo test --doc --offline`（10 通过）、`cargo clippy --all-targets --offline -- -D warnings`、`cargo check --examples --offline`；`cargo package --list --offline --allow-dirty` 通过。
+- 发布预演未完成：`cargo publish --dry-run --offline --allow-dirty` 被当前 `rsproxy-sparse` 非远程 registry 替换阻断；环境 `DISPLAY` 与 `WAYLAND_DISPLAY` 均为空，未进行 Linux 图形会话、macOS/Windows、读屏、高 DPI 或 release 性能验收。
+- 仍待外部验收：M03、T01、K02、S01 的 macOS/Windows/X11/Wayland、读屏、高 DPI、release 性能与发布预演；当前环境无图形会话，自动化测试不能替代。
+
+## 当前未完成清单（2026-11-30）
 
 以下为本轮源码核对后仍未关闭的项，已完成项不再重复列出。
 
@@ -71,7 +80,7 @@
 ### 目标桌面与发布验收
 
 - [ ] **M03 Dialog**：窄窗、长中文、全屏客户区、缩放、窗口失焦、标题拖出释放，以及模态/隐藏遮罩/非模态输入。
-- [ ] **T01 Table**：release 下 1 万/10 万/30 万行 × 10 列帧百分位、内存、跨视口选区、可变行高/列虚拟化、原生保存窗口与 4 MiB/10,000 单元格阈值。
+- [ ] **T01 Table**：release 下 1 万/10 万/30 万行 × 10 列帧百分位、内存、跨视口选区、列虚拟化需求、原生保存窗口与 4 MiB/10,000 单元格阈值；可变行高与合并单元格已有源码回归，但仍需目标桌面验证。
 - [ ] **K02 读屏**：VoiceOver、Narrator、Orca 验证角色、名字、值、状态、焦点、错误与公告；当前 GPUI 版本缺少 accesskit 的 modal/disabled/read-only 状态，需按平台记录限制。
 - [ ] **S01 与 M01/M02/F02**：Scrollbar/Splitter 触控板、边界命中、键盘与焦点矩阵；Loading/Transition 在真实后端的续帧、滚动缓存、离场清理与减少动态效果；Drawer 四向、比例尺寸、窗口收缩与键盘调尺寸。
 - [ ] **发布预演**：在干净且依赖可解析的环境运行 `cargo package --list` 与 `cargo publish --dry-run`；离线 registry 替换环境下的结果不得当作发布验证。

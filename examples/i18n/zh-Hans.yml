@@ -3,6 +3,7 @@ data: 数据展示
 navigation: 导航
 feedback: 反馈
 button_intro: 用按钮触发操作。试用不同样式、尺寸、图标与键盘操作。
+calendar_intro: 在可键盘导航的月网格中浏览和选择日期，支持可选范围、禁用日期与自定义单元格。
 icon_intro: 沿用应用默认的图标库，也可以为单个图标指定来源。
 init_title: 初始化
 init_intro: 在打开窗口前，配置应用语言和默认图标库。
@@ -11,6 +12,19 @@ container_intro: 嵌套容器来组织顶栏、侧栏、主内容和底栏。
 layout_intro: 用响应式的 24 列栅格组织内容。
 link_intro: 用不同语义颜色的文字链接触发操作或打开 URL。
 space_intro: 为相邻元素设置间距和对齐方式。
+avatar_intro: 用图像、图标或字符头像表示人物或对象，并支持重叠分组。
+badge_intro: 用数字、文本或圆点徽标标记按钮、图标或任意内容。
+card_intro: 用可选标题、可滚动正文、页脚与阴影模式组织相关信息。
+carousel_intro: 用横向或纵向幻灯片展示内容，支持循环、自动播放、悬停暂停、箭头、指示器与切换事件。
+statistic_intro: 用标题、前后缀、分组、精度与自定义格式化突出显示数值。
+skeleton_intro: 用可配置行数、变体、动画与真实内容替换显示稳定的加载占位。
+timeline_intro: 用时间戳、语义或自定义节点、交替布局与逆序显示活动流程。
+tour_intro: 用目标感知步骤、遮罩、键盘焦点循环与完成/关闭事件引导用户。
+result_intro: 用语义图标、标题、副标题与可选操作传达操作结果。
+descriptions_intro: 用横向或纵向列表展示带标签字段，支持边框、尺寸、跨列跨行与对齐。
+collapse_intro: 用可键盘操作的折叠面板展示相关内容，支持手风琴、自定义标题与禁用状态。
+image_intro: 用适配模式、加载/错误占位、延迟加载与可键盘操作的预览查看器显示原生图像。
+infinite_scroll_intro: 在接近滚动边界时加载更多数据，支持禁用、加载中、结束、延迟、距离与立即加载状态。
 table_intro: 用条纹、边框、固定表头和状态色展示类型化的行列数据。
 tag_intro: 用标签标记内容，或用可选择标签切换选中状态。
 menu_intro: 试用嵌套菜单、可折叠侧栏和横向菜单。
@@ -108,11 +122,25 @@ copy: 复制代码
 show_code: 查看源码
 hide_code: 收起源码
 button_page: Button 按钮
+calendar_page: Calendar 日历
 icon_page: Icon 图标
 container_page: Container 布局容器
 layout_page: Layout 布局
 link_page: Link 文字链接
 space_page: Space 间距
+avatar_page: Avatar 头像
+badge_page: Badge 徽标
+card_page: Card 卡片
+carousel_page: Carousel 轮播图
+statistic_page: Statistic 统计值
+skeleton_page: Skeleton 骨架屏
+timeline_page: Timeline 时间线
+tour_page: Tour 引导
+result_page: Result 结果
+descriptions_page: Descriptions 描述列表
+collapse_page: Collapse 折叠面板
+image_page: Image 图像
+infinite_scroll_page: InfiniteScroll 无限滚动
 table_page: Table 表格
 tag_page: Tag 标签
 menu_page: Menu 菜单
@@ -138,6 +166,60 @@ specific_icons: 为单个图标指定图标库或字体
 container_title: 容器区域
 space_title: 间距与换行
 space_presets: 常用间距
+avatar_basic: 图像、图标与字符头像
+avatar_text: 自动生成首字缩写与底色
+avatar_sizes: 尺寸、形状与图像适配
+avatar_group: 带折叠提示的重叠头像组
+badge_basic: 数值、最大值与文本
+badge_types: 语义徽标类型
+badge_dot: 圆点、偏移与自定义颜色
+badge_custom: 自定义徽标内容
+card_basic: 标题、正文与页脚
+card_simple: 无标题的简单卡片
+card_shadow: 始终、悬停与从不显示阴影
+card_custom: 自定义区域与可滚动正文
+carousel_basic: 带箭头与指示器的横向幻灯片
+carousel_vertical: 纵向方向
+carousel_outside: 外部点击指示器
+calendar_basic: 带禁用日期的月网格
+calendar_range: 两个月显示范围
+calendar_custom: 自定义日期单元格
+statistic_basic: 标题与数值
+statistic_format: 精度、分隔符与格式化器
+statistic_custom: 前后缀、颜色与卡片组合
+skeleton_basic: 默认行数与重复模板
+skeleton_animated: 动画微光
+skeleton_custom: 自定义骨架项变体
+skeleton_loading: 切换骨架屏与真实内容
+timeline_basic: 时间戳与语义节点
+timeline_modes: 交替与末端模式
+timeline_custom: 图标、空心节点与自定义圆点
+timeline_reverse: 逆序显示
+tour_basic: 两步引导
+tour_open: 开始引导
+tour_help: 引导在窗口根层打开，关闭前焦点保持在引导内。
+tour_welcome: 欢迎
+tour_welcome_desc: 开始引导并进入下一步。
+tour_ready: 可以继续了
+tour_ready_desc: 完成引导后返回组件展厅。
+result_success: 带操作的成功结果
+result_types: 警告、错误与信息
+result_custom: 自定义图标、标题与副标题
+descriptions_basic: 横向字段列表
+descriptions_bordered: 带标题与额外操作的边框列表
+descriptions_vertical: 纵向小尺寸列表
+descriptions_span: 跨列与跨行
+collapse_basic: 默认展开面板
+collapse_accordion: 手风琴模式
+collapse_custom: 左侧图标、自定义标题与禁用面板
+image_basic: 图像适配与尺寸
+image_preview: 带导航与缩放的预览查看器
+image_error: 错误回退与延迟加载占位
+infinite_scroll_basic: 带状态控制的边界加载
+infinite_scroll_disable: 禁用加载
+infinite_scroll_enable: 启用加载
+infinite_scroll_reset: 重置列表
+infinite_scroll_count: 滚动列表以加载更多项目。
 table_basic: 基础表格
 table_stripe: 条纹与边框
 table_fixed: 固定表头
@@ -146,6 +228,7 @@ table_tree_section: 树形、展开行与汇总行
 table_status: 状态行
 table_empty_section: 空状态
 table_copy_section: 复制为 Markdown
+table_merged_section: 合并单元格与可变行高
 table_virtual_section: 3 万虚拟行、排序与导出
 table_sort_section: 按日期或姓名排序
 table_date: 日期
@@ -323,6 +406,8 @@ pagination_intro: 使用有界分页器浏览服务端数据。
 pagination_page: 分页
 pagination_basic: 基础
 pagination_window: 有界分页窗口
+pagination_more: 每页条数、跳转、总数与右对齐布局
+pagination_small: 带按钮背景的小型分页
 empty_intro: 可组合的空状态，支持可选图片、描述与操作。
 empty_page: 空状态
 empty_default: 默认
@@ -332,6 +417,8 @@ progress_page: 进度条
 progress_line: 线形
 progress_circle: 环形
 progress_status: 状态
+progress_indeterminate: 不确定进度动画
+progress_striped: 静态与流动条纹
 progress_custom: 自定义文本
 rate_intro: 用星形打分，支持半星、尺寸、颜色、图标与只读模式。
 rate_page: Rate 评分
@@ -486,6 +573,11 @@ tree_page: Tree 树
 message_box_page: MessageBox 消息框
 tree_basic: 基础树
 tree_multiple: 多选
+tree_checkbox: 带半选父节点的级联勾选
+tree_filter: 筛选节点并保留祖先路径
+tree_lazy: 首次展开时加载子节点
+tree_drag: 原生拖拽移动事件
+tree_drag_idle: 将一个节点拖到另一个节点上以报告移动。
 tree_custom: 自定义节点内容
 tree_large: 大节点集
 message_box_basic: 基础确认

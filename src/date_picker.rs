@@ -2555,7 +2555,7 @@ fn shift_year(date: NaiveDate, delta: i32) -> NaiveDate {
     .unwrap_or(date)
 }
 
-fn days_in_month(year: i32, month: u32) -> u32 {
+pub(crate) fn days_in_month(year: i32, month: u32) -> u32 {
     let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
         return 28;
     };
@@ -2570,7 +2570,7 @@ fn days_in_month(year: i32, month: u32) -> u32 {
         .unwrap_or_else(|| first.day())
 }
 
-fn shift_month(date: NaiveDate, delta: i32) -> NaiveDate {
+pub(crate) fn shift_month(date: NaiveDate, delta: i32) -> NaiveDate {
     let month = date.year() as i64 * 12 + date.month() as i64 - 1 + delta as i64;
     let year = month.div_euclid(12) as i32;
     let month = month.rem_euclid(12) as u32 + 1;
@@ -2598,7 +2598,7 @@ fn start_of_unit(date: NaiveDate, unit: DateUnit) -> NaiveDate {
     }
 }
 
-fn calendar_cells(view: NaiveDate) -> Vec<NaiveDate> {
+pub(crate) fn calendar_cells(view: NaiveDate) -> Vec<NaiveDate> {
     let Some(first) = NaiveDate::from_ymd_opt(view.year(), view.month(), 1) else {
         return Vec::new();
     };

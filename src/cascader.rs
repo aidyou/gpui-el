@@ -51,6 +51,11 @@ impl CascaderOption {
         self
     }
 
+    pub(crate) fn set_children(&mut self, children: Vec<CascaderOption>) {
+        self.children = children;
+        self.leaf = false;
+    }
+
     /// Marks this node as a leaf, so a lazy cascader does not request children.
     pub fn leaf(mut self, leaf: bool) -> Self {
         self.leaf = leaf;
@@ -75,6 +80,10 @@ impl CascaderOption {
 
     pub fn child_options(&self) -> &[CascaderOption] {
         &self.children
+    }
+
+    pub(crate) fn child_options_mut(&mut self) -> &mut [CascaderOption] {
+        &mut self.children
     }
 }
 

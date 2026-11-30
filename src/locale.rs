@@ -23,6 +23,7 @@ struct Messages {
     scrollbar: ScrollbarMessages,
     tag: TagMessages,
     table: TableMessages,
+    pagination: PaginationMessages,
     input_number: InputNumberMessages,
     select: SelectMessages,
     auto_complete: AutoCompleteMessages,
@@ -31,10 +32,26 @@ struct Messages {
     date_picker: DatePickerMessages,
     cascader: CascaderMessages,
     tree_select: TreeSelectMessages,
+    tree: TreeMessages,
     transfer: TransferMessages,
     popconfirm: PopconfirmMessages,
     form: FormMessages,
     empty: EmptyMessages,
+    avatar: AvatarMessages,
+    badge: BadgeMessages,
+    card: CardMessages,
+    statistic: StatisticMessages,
+    progress: ProgressMessages,
+    skeleton: SkeletonMessages,
+    timeline: TimelineMessages,
+    result: ResultMessages,
+    descriptions: DescriptionsMessages,
+    collapse: CollapseMessages,
+    image: ImageMessages,
+    carousel: CarouselMessages,
+    calendar: CalendarMessages,
+    tour: TourMessages,
+    infinite_scroll: InfiniteScrollMessages,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +75,116 @@ struct NavigationMessages {
 #[serde(deny_unknown_fields)]
 struct EmptyMessages {
     description: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AvatarMessages {
+    label: String,
+    group_label: String,
+    collapsed: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BadgeMessages {
+    label: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardMessages {
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatisticMessages {
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressMessages {
+    indeterminate: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkeletonMessages {
+    loading: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineMessages {
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResultMessages {
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DescriptionsMessages {
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollapseMessages {
+    label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageMessages {
+    label: String,
+    error: String,
+    preview: String,
+    previous: String,
+    next: String,
+    zoom_in: String,
+    zoom_out: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CarouselMessages {
+    label: String,
+    previous: String,
+    next: String,
+    indicator: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CalendarMessages {
+    label: String,
+    previous_month: String,
+    next_month: String,
+    today: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TourMessages {
+    label: String,
+    previous: String,
+    next: String,
+    finish: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InfiniteScrollMessages {
+    label: String,
+    loading: String,
+    finished: String,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +222,18 @@ pub(crate) struct TableMessages {
     pub(crate) sort_descending: String,
     pub(crate) sorting: String,
     pub(crate) sort_needs_snapshot: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PaginationMessages {
+    previous: String,
+    next: String,
+    page: String,
+    page_size: String,
+    jump: String,
+    go: String,
+    total: String,
 }
 
 #[derive(Deserialize)]
@@ -168,6 +307,12 @@ struct TreeSelectMessages {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TreeMessages {
+    filter_placeholder: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TransferMessages {
     left_title: String,
     right_title: String,
@@ -237,6 +382,15 @@ impl Messages {
                 sorting: "Sorting…".into(),
                 sort_needs_snapshot: "Local sorting requires shared rows for this table".into(),
             },
+            pagination: PaginationMessages {
+                previous: "Previous page".into(),
+                next: "Next page".into(),
+                page: "Page".into(),
+                page_size: "Items per page".into(),
+                jump: "Go to".into(),
+                go: "Go".into(),
+                total: "Total {total}".into(),
+            },
             input_number: InputNumberMessages {
                 increase: "Increase".into(),
                 decrease: "Decrease".into(),
@@ -301,6 +455,9 @@ impl Messages {
             tree_select: TreeSelectMessages {
                 placeholder: "Select".into(),
             },
+            tree: TreeMessages {
+                filter_placeholder: "Filter nodes".into(),
+            },
             transfer: TransferMessages {
                 left_title: "List".into(),
                 right_title: "Selected".into(),
@@ -323,6 +480,71 @@ impl Messages {
             },
             empty: EmptyMessages {
                 description: "No data".into(),
+            },
+            avatar: AvatarMessages {
+                label: "Avatar".into(),
+                group_label: "Avatar group".into(),
+                collapsed: "{count} more avatars".into(),
+            },
+            badge: BadgeMessages {
+                label: "Badge".into(),
+                value: "Badge: {value}".into(),
+            },
+            card: CardMessages {
+                label: "Card".into(),
+            },
+            statistic: StatisticMessages {
+                label: "Statistic".into(),
+            },
+            progress: ProgressMessages {
+                indeterminate: "Loading…".into(),
+            },
+            skeleton: SkeletonMessages {
+                loading: "Loading content".into(),
+            },
+            timeline: TimelineMessages {
+                label: "Timeline".into(),
+            },
+            result: ResultMessages {
+                label: "Result".into(),
+            },
+            descriptions: DescriptionsMessages {
+                label: "Descriptions".into(),
+            },
+            collapse: CollapseMessages {
+                label: "Collapse".into(),
+            },
+            image: ImageMessages {
+                label: "Image".into(),
+                error: "Failed to load image".into(),
+                preview: "Image preview".into(),
+                previous: "Previous".into(),
+                next: "Next".into(),
+                zoom_in: "Zoom in".into(),
+                zoom_out: "Zoom out".into(),
+            },
+            carousel: CarouselMessages {
+                label: "Carousel".into(),
+                previous: "Previous slide".into(),
+                next: "Next slide".into(),
+                indicator: "Slide {index}".into(),
+            },
+            calendar: CalendarMessages {
+                label: "Calendar".into(),
+                previous_month: "Previous month".into(),
+                next_month: "Next month".into(),
+                today: "Today".into(),
+            },
+            tour: TourMessages {
+                label: "Tour".into(),
+                previous: "Previous".into(),
+                next: "Next".into(),
+                finish: "Finish".into(),
+            },
+            infinite_scroll: InfiniteScrollMessages {
+                label: "Infinite scroll".into(),
+                loading: "Loading more…".into(),
+                finished: "No more data".into(),
             },
         }
     }
@@ -373,6 +595,117 @@ impl Locale {
     pub(crate) fn empty_description(self) -> &'static str {
         &self.messages().empty.description
     }
+    pub(crate) fn avatar_label(self) -> &'static str {
+        &self.messages().avatar.label
+    }
+    pub(crate) fn avatar_group_label(self) -> &'static str {
+        &self.messages().avatar.group_label
+    }
+    pub(crate) fn avatar_collapsed(self, count: usize) -> String {
+        self.messages()
+            .avatar
+            .collapsed
+            .replace("{count}", &count.to_string())
+    }
+    pub(crate) fn badge_label(self) -> &'static str {
+        &self.messages().badge.label
+    }
+    pub(crate) fn badge_value(self, value: &str) -> String {
+        self.messages().badge.value.replace("{value}", value)
+    }
+    pub(crate) fn card_label(self) -> &'static str {
+        &self.messages().card.label
+    }
+    pub(crate) fn statistic_label(self) -> &'static str {
+        &self.messages().statistic.label
+    }
+    pub(crate) fn progress_indeterminate(self) -> &'static str {
+        &self.messages().progress.indeterminate
+    }
+    pub(crate) fn skeleton_loading(self) -> &'static str {
+        &self.messages().skeleton.loading
+    }
+    pub(crate) fn timeline_label(self) -> &'static str {
+        &self.messages().timeline.label
+    }
+    pub(crate) fn result_label(self) -> &'static str {
+        &self.messages().result.label
+    }
+    pub(crate) fn descriptions_label(self) -> &'static str {
+        &self.messages().descriptions.label
+    }
+    pub(crate) fn collapse_label(self) -> &'static str {
+        &self.messages().collapse.label
+    }
+    pub(crate) fn image_label(self) -> &'static str {
+        &self.messages().image.label
+    }
+    pub(crate) fn image_error(self) -> &'static str {
+        &self.messages().image.error
+    }
+    pub(crate) fn image_preview(self) -> &'static str {
+        &self.messages().image.preview
+    }
+    pub(crate) fn image_previous(self) -> &'static str {
+        &self.messages().image.previous
+    }
+    pub(crate) fn image_next(self) -> &'static str {
+        &self.messages().image.next
+    }
+    pub(crate) fn image_zoom_in(self) -> &'static str {
+        &self.messages().image.zoom_in
+    }
+    pub(crate) fn image_zoom_out(self) -> &'static str {
+        &self.messages().image.zoom_out
+    }
+    pub(crate) fn carousel_label(self) -> &'static str {
+        &self.messages().carousel.label
+    }
+    pub(crate) fn carousel_previous(self) -> &'static str {
+        &self.messages().carousel.previous
+    }
+    pub(crate) fn carousel_next(self) -> &'static str {
+        &self.messages().carousel.next
+    }
+    pub(crate) fn carousel_indicator(self, index: usize) -> String {
+        self.messages()
+            .carousel
+            .indicator
+            .replace("{index}", &index.to_string())
+    }
+    pub(crate) fn calendar_label(self) -> &'static str {
+        &self.messages().calendar.label
+    }
+    pub(crate) fn calendar_previous_month(self) -> &'static str {
+        &self.messages().calendar.previous_month
+    }
+    pub(crate) fn calendar_next_month(self) -> &'static str {
+        &self.messages().calendar.next_month
+    }
+    pub(crate) fn calendar_today(self) -> &'static str {
+        &self.messages().calendar.today
+    }
+    pub(crate) fn tour_label(self) -> &'static str {
+        &self.messages().tour.label
+    }
+    pub(crate) fn tour_previous(self) -> &'static str {
+        &self.messages().tour.previous
+    }
+    pub(crate) fn tour_next(self) -> &'static str {
+        &self.messages().tour.next
+    }
+    pub(crate) fn tour_finish(self) -> &'static str {
+        &self.messages().tour.finish
+    }
+    pub(crate) fn infinite_scroll_label(self) -> &'static str {
+        &self.messages().infinite_scroll.label
+    }
+    pub(crate) fn infinite_scroll_loading(self) -> &'static str {
+        &self.messages().infinite_scroll.loading
+    }
+    pub(crate) fn infinite_scroll_finished(self) -> &'static str {
+        &self.messages().infinite_scroll.finished
+    }
 
     pub(crate) fn table_messages(self) -> &'static TableMessages {
         &self.messages().table
@@ -382,6 +715,30 @@ impl Locale {
     }
     pub(crate) fn table_copied(self) -> &'static str {
         &self.messages().table.copied
+    }
+    pub(crate) fn pagination_previous(self) -> &'static str {
+        &self.messages().pagination.previous
+    }
+    pub(crate) fn pagination_next(self) -> &'static str {
+        &self.messages().pagination.next
+    }
+    pub(crate) fn pagination_page(self) -> &'static str {
+        &self.messages().pagination.page
+    }
+    pub(crate) fn pagination_page_size(self) -> &'static str {
+        &self.messages().pagination.page_size
+    }
+    pub(crate) fn pagination_jump(self) -> &'static str {
+        &self.messages().pagination.jump
+    }
+    pub(crate) fn pagination_go(self) -> &'static str {
+        &self.messages().pagination.go
+    }
+    pub(crate) fn pagination_total(self, total: usize) -> String {
+        self.messages()
+            .pagination
+            .total
+            .replace("{total}", &total.to_string())
     }
     pub(crate) fn input_number_increase(self) -> &'static str {
         &self.messages().input_number.increase
@@ -471,6 +828,9 @@ impl Locale {
     pub(crate) fn tree_select_placeholder(self) -> &'static str {
         &self.messages().tree_select.placeholder
     }
+    pub(crate) fn tree_filter_placeholder(self) -> &'static str {
+        &self.messages().tree.filter_placeholder
+    }
     pub(crate) fn transfer_left_title(self) -> &'static str {
         &self.messages().transfer.left_title
     }
@@ -543,6 +903,20 @@ mod tests {
         assert_eq!(Locale::SimplifiedChinese.table_copy(), "复制为 Markdown");
         assert_eq!(Locale::default().table_copied(), "Copied");
         assert_eq!(Locale::SimplifiedChinese.table_copied(), "复制成功");
+        assert_eq!(Locale::default().pagination_previous(), "Previous page");
+        assert_eq!(Locale::SimplifiedChinese.pagination_previous(), "上一页");
+        assert_eq!(Locale::default().pagination_next(), "Next page");
+        assert_eq!(Locale::SimplifiedChinese.pagination_next(), "下一页");
+        assert_eq!(Locale::default().pagination_page(), "Page");
+        assert_eq!(Locale::SimplifiedChinese.pagination_page(), "页");
+        assert_eq!(Locale::default().pagination_page_size(), "Items per page");
+        assert_eq!(Locale::SimplifiedChinese.pagination_page_size(), "每页条数");
+        assert_eq!(Locale::default().pagination_jump(), "Go to");
+        assert_eq!(Locale::SimplifiedChinese.pagination_jump(), "前往");
+        assert_eq!(Locale::default().pagination_go(), "Go");
+        assert_eq!(Locale::SimplifiedChinese.pagination_go(), "跳转");
+        assert_eq!(Locale::default().pagination_total(42), "Total 42");
+        assert_eq!(Locale::SimplifiedChinese.pagination_total(42), "共 42 条");
         assert_eq!(Locale::default().input_number_increase(), "Increase");
         assert_eq!(Locale::SimplifiedChinese.input_number_increase(), "增加");
         assert_eq!(Locale::default().input_number_decrease(), "Decrease");
@@ -604,6 +978,11 @@ mod tests {
             Locale::SimplifiedChinese.tree_select_placeholder(),
             "请选择"
         );
+        assert_eq!(Locale::default().tree_filter_placeholder(), "Filter nodes");
+        assert_eq!(
+            Locale::SimplifiedChinese.tree_filter_placeholder(),
+            "筛选节点"
+        );
         assert_eq!(Locale::default().transfer_left_title(), "List");
         assert_eq!(Locale::SimplifiedChinese.transfer_left_title(), "列表");
         assert_eq!(Locale::default().transfer_to_right(), "Move right");
@@ -634,6 +1013,97 @@ mod tests {
         );
         assert_eq!(Locale::default().empty_description(), "No data");
         assert_eq!(Locale::SimplifiedChinese.empty_description(), "暂无数据");
+        assert_eq!(Locale::default().avatar_label(), "Avatar");
+        assert_eq!(Locale::SimplifiedChinese.avatar_label(), "头像");
+        assert_eq!(Locale::default().avatar_group_label(), "Avatar group");
+        assert_eq!(Locale::SimplifiedChinese.avatar_group_label(), "头像组");
+        assert_eq!(Locale::default().avatar_collapsed(3), "3 more avatars");
+        assert_eq!(
+            Locale::SimplifiedChinese.avatar_collapsed(3),
+            "另有 3 个头像"
+        );
+        assert_eq!(Locale::default().badge_label(), "Badge");
+        assert_eq!(Locale::SimplifiedChinese.badge_label(), "徽标");
+        assert_eq!(Locale::default().badge_value("12"), "Badge: 12");
+        assert_eq!(Locale::SimplifiedChinese.badge_value("12"), "徽标：12");
+        assert_eq!(Locale::default().card_label(), "Card");
+        assert_eq!(Locale::SimplifiedChinese.card_label(), "卡片");
+        assert_eq!(Locale::default().statistic_label(), "Statistic");
+        assert_eq!(Locale::SimplifiedChinese.statistic_label(), "统计值");
+        assert_eq!(Locale::default().progress_indeterminate(), "Loading…");
+        assert_eq!(
+            Locale::SimplifiedChinese.progress_indeterminate(),
+            "加载中…"
+        );
+        assert_eq!(Locale::default().skeleton_loading(), "Loading content");
+        assert_eq!(Locale::SimplifiedChinese.skeleton_loading(), "正在加载内容");
+        assert_eq!(Locale::default().timeline_label(), "Timeline");
+        assert_eq!(Locale::SimplifiedChinese.timeline_label(), "时间线");
+        assert_eq!(Locale::default().result_label(), "Result");
+        assert_eq!(Locale::SimplifiedChinese.result_label(), "结果");
+        assert_eq!(Locale::default().descriptions_label(), "Descriptions");
+        assert_eq!(Locale::SimplifiedChinese.descriptions_label(), "描述列表");
+        assert_eq!(Locale::default().collapse_label(), "Collapse");
+        assert_eq!(Locale::SimplifiedChinese.collapse_label(), "折叠面板");
+        assert_eq!(Locale::default().image_label(), "Image");
+        assert_eq!(Locale::SimplifiedChinese.image_label(), "图像");
+        assert_eq!(Locale::default().image_error(), "Failed to load image");
+        assert_eq!(Locale::SimplifiedChinese.image_error(), "图像加载失败");
+        assert_eq!(Locale::default().image_preview(), "Image preview");
+        assert_eq!(Locale::SimplifiedChinese.image_preview(), "图像预览");
+        assert_eq!(Locale::default().image_previous(), "Previous");
+        assert_eq!(Locale::SimplifiedChinese.image_previous(), "上一张");
+        assert_eq!(Locale::default().image_next(), "Next");
+        assert_eq!(Locale::SimplifiedChinese.image_next(), "下一张");
+        assert_eq!(Locale::default().image_zoom_in(), "Zoom in");
+        assert_eq!(Locale::SimplifiedChinese.image_zoom_in(), "放大");
+        assert_eq!(Locale::default().image_zoom_out(), "Zoom out");
+        assert_eq!(Locale::SimplifiedChinese.image_zoom_out(), "缩小");
+        assert_eq!(Locale::default().carousel_label(), "Carousel");
+        assert_eq!(Locale::SimplifiedChinese.carousel_label(), "轮播图");
+        assert_eq!(Locale::default().carousel_previous(), "Previous slide");
+        assert_eq!(Locale::SimplifiedChinese.carousel_previous(), "上一张");
+        assert_eq!(Locale::default().carousel_next(), "Next slide");
+        assert_eq!(Locale::SimplifiedChinese.carousel_next(), "下一张");
+        assert_eq!(Locale::default().carousel_indicator(2), "Slide 2");
+        assert_eq!(Locale::SimplifiedChinese.carousel_indicator(2), "第 2 张");
+        assert_eq!(Locale::default().calendar_label(), "Calendar");
+        assert_eq!(Locale::SimplifiedChinese.calendar_label(), "日历");
+        assert_eq!(
+            Locale::default().calendar_previous_month(),
+            "Previous month"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.calendar_previous_month(),
+            "上个月"
+        );
+        assert_eq!(Locale::default().calendar_next_month(), "Next month");
+        assert_eq!(Locale::SimplifiedChinese.calendar_next_month(), "下个月");
+        assert_eq!(Locale::default().calendar_today(), "Today");
+        assert_eq!(Locale::SimplifiedChinese.calendar_today(), "今天");
+        assert_eq!(Locale::default().tour_label(), "Tour");
+        assert_eq!(Locale::SimplifiedChinese.tour_label(), "引导");
+        assert_eq!(Locale::default().tour_previous(), "Previous");
+        assert_eq!(Locale::SimplifiedChinese.tour_previous(), "上一步");
+        assert_eq!(Locale::default().tour_next(), "Next");
+        assert_eq!(Locale::SimplifiedChinese.tour_next(), "下一步");
+        assert_eq!(Locale::default().tour_finish(), "Finish");
+        assert_eq!(Locale::SimplifiedChinese.tour_finish(), "完成");
+        assert_eq!(Locale::default().infinite_scroll_label(), "Infinite scroll");
+        assert_eq!(
+            Locale::SimplifiedChinese.infinite_scroll_label(),
+            "无限滚动"
+        );
+        assert_eq!(Locale::default().infinite_scroll_loading(), "Loading more…");
+        assert_eq!(
+            Locale::SimplifiedChinese.infinite_scroll_loading(),
+            "正在加载更多…"
+        );
+        assert_eq!(Locale::default().infinite_scroll_finished(), "No more data");
+        assert_eq!(
+            Locale::SimplifiedChinese.infinite_scroll_finished(),
+            "没有更多数据了"
+        );
     }
 
     #[test]
@@ -657,8 +1127,65 @@ mod tests {
             embedded.navigation.tabs_close
         );
         assert_eq!(fallback.tag.close, embedded.tag.close);
+        assert_eq!(fallback.avatar.label, embedded.avatar.label);
+        assert_eq!(fallback.avatar.group_label, embedded.avatar.group_label);
+        assert_eq!(fallback.avatar.collapsed, embedded.avatar.collapsed);
+        assert_eq!(fallback.badge.label, embedded.badge.label);
+        assert_eq!(fallback.badge.value, embedded.badge.value);
+        assert_eq!(fallback.card.label, embedded.card.label);
+        assert_eq!(fallback.statistic.label, embedded.statistic.label);
+        assert_eq!(
+            fallback.progress.indeterminate,
+            embedded.progress.indeterminate
+        );
+        assert_eq!(fallback.skeleton.loading, embedded.skeleton.loading);
+        assert_eq!(fallback.timeline.label, embedded.timeline.label);
+        assert_eq!(fallback.result.label, embedded.result.label);
+        assert_eq!(fallback.descriptions.label, embedded.descriptions.label);
+        assert_eq!(fallback.collapse.label, embedded.collapse.label);
+        assert_eq!(fallback.image.label, embedded.image.label);
+        assert_eq!(fallback.image.error, embedded.image.error);
+        assert_eq!(fallback.image.preview, embedded.image.preview);
+        assert_eq!(fallback.image.previous, embedded.image.previous);
+        assert_eq!(fallback.image.next, embedded.image.next);
+        assert_eq!(fallback.image.zoom_in, embedded.image.zoom_in);
+        assert_eq!(fallback.image.zoom_out, embedded.image.zoom_out);
+        assert_eq!(fallback.carousel.label, embedded.carousel.label);
+        assert_eq!(fallback.carousel.previous, embedded.carousel.previous);
+        assert_eq!(fallback.carousel.next, embedded.carousel.next);
+        assert_eq!(fallback.carousel.indicator, embedded.carousel.indicator);
+        assert_eq!(fallback.calendar.label, embedded.calendar.label);
+        assert_eq!(
+            fallback.calendar.previous_month,
+            embedded.calendar.previous_month
+        );
+        assert_eq!(fallback.calendar.next_month, embedded.calendar.next_month);
+        assert_eq!(fallback.calendar.today, embedded.calendar.today);
+        assert_eq!(fallback.tour.label, embedded.tour.label);
+        assert_eq!(fallback.tour.previous, embedded.tour.previous);
+        assert_eq!(fallback.tour.next, embedded.tour.next);
+        assert_eq!(fallback.tour.finish, embedded.tour.finish);
+        assert_eq!(
+            fallback.infinite_scroll.label,
+            embedded.infinite_scroll.label
+        );
+        assert_eq!(
+            fallback.infinite_scroll.loading,
+            embedded.infinite_scroll.loading
+        );
+        assert_eq!(
+            fallback.infinite_scroll.finished,
+            embedded.infinite_scroll.finished
+        );
         assert_eq!(fallback.table.copy, embedded.table.copy);
         assert_eq!(fallback.table.copied, embedded.table.copied);
+        assert_eq!(fallback.pagination.previous, embedded.pagination.previous);
+        assert_eq!(fallback.pagination.next, embedded.pagination.next);
+        assert_eq!(fallback.pagination.page, embedded.pagination.page);
+        assert_eq!(fallback.pagination.page_size, embedded.pagination.page_size);
+        assert_eq!(fallback.pagination.jump, embedded.pagination.jump);
+        assert_eq!(fallback.pagination.go, embedded.pagination.go);
+        assert_eq!(fallback.pagination.total, embedded.pagination.total);
         assert_eq!(
             fallback.input_number.increase,
             embedded.input_number.increase
@@ -697,6 +1224,10 @@ mod tests {
         assert_eq!(
             fallback.tree_select.placeholder,
             embedded.tree_select.placeholder
+        );
+        assert_eq!(
+            fallback.tree.filter_placeholder,
+            embedded.tree.filter_placeholder
         );
         assert_eq!(fallback.transfer.left_title, embedded.transfer.left_title);
         assert_eq!(fallback.transfer.right_title, embedded.transfer.right_title);

@@ -2,17 +2,17 @@
 //!
 //! Follows `progress.md` and Theme Chalk `progress.scss`: a determinate line
 //! bar or circular ring, 0–100 percentage, configurable stroke width, optional
-//! status color, and optional custom text. Indeterminate and striped animation
-//! are not reproduced; the value is always host-controlled.
+//! status color, custom text, indeterminate motion, and static/flowing stripes.
+//! Animation stops for reduced motion or inactive windows.
 
 use std::sync::Arc;
 
 use gpui::{
     App, ElementId, Hsla, IntoElement, PathBuilder, RenderOnce, SharedString, Window, canvas, div,
-    prelude::*, px, relative, rgb,
+    prelude::*, px, relative, rgb, rgba,
 };
 
-use crate::{Theme, tokens};
+use crate::{Locale, Theme, motion, tokens};
 
 /// Progress presentation.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -56,6 +56,11 @@ pub struct Progress {
     stroke_width: f32,
     diameter: f32,
     show_text: bool,
+    text_inside: bool,
+    indeterminate: bool,
+    duration: f32,
+    striped: bool,
+    striped_flow: bool,
     status: ProgressStatus,
     text: Option<SharedString>,
     format: Option<TextFormatter>,
@@ -78,6 +83,11 @@ impl Progress {
             stroke_width: 6.,
             diameter: 100.,
             show_text: true,
+            text_inside: false,
+            indeterminate: false,
+            duration: 3.,
+            striped: false,
+            striped_flow: false,
             status: ProgressStatus::Default,
             text: None,
             format: None,
@@ -118,6 +128,36 @@ impl Progress {
         self
     }
 
+    pub fn text_inside(mut self, inside: bool) -> Self {
+        self.text_inside = inside;
+        self
+    }
+
+    pub fn indeterminate(mut self, indeterminate: bool) -> Self {
+        self.indeterminate = indeterminate;
+        self
+    }
+
+    pub fn duration(mut self, seconds: f32) -> Self {
+        self.duration = if seconds.is_finite() && seconds > 0. {
+            seconds
+        } else {
+            3.
+        };
+        self
+    }
+
+    pub fn striped(mut self, striped: bool) -> Self {
+        self.striped = striped;
+        self
+    }
+
+    pub fn striped_flow(mut self, flow: bool) -> Self {
+        self.striped_flow = flow;
+        self.striped |= flow;
+        self
+    }
+
     pub fn status(mut self, status: ProgressStatus) -> Self {
         self.status = status;
         self
@@ -152,9 +192,54 @@ impl Progress {
     }
 }
 
+fn animation_enabled(
+    reduced_motion: bool,
+    window_active: bool,
+    indeterminate: bool,
+    striped_flow: bool,
+) -> bool {
+    !reduced_motion && window_active && (indeterminate || striped_flow)
+}
+
+fn indeterminate_left(phase: f32, animated: bool) -> f32 {
+    if animated { -0.4 + phase * 1.4 } else { 0.3 }
+}
+
+fn paint_stripes(bounds: gpui::Bounds<gpui::Pixels>, phase: f32, window: &mut Window) {
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    let offset = phase * 24.;
+    let mut x = -height - 24. + offset;
+    let mut path = PathBuilder::fill();
+    while x < width + 24. {
+        path.move_to(bounds.origin + gpui::point(px(x), px(0.)));
+        path.line_to(bounds.origin + gpui::point(px(x + 12.), px(0.)));
+        path.line_to(bounds.origin + gpui::point(px(x + 12. - height), px(height)));
+        path.line_to(bounds.origin + gpui::point(px(x - height), px(height)));
+        path.close();
+        x += 24.;
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, rgba(0x0000001a));
+    }
+}
+
 impl RenderOnce for Progress {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let locale = Locale::current(cx);
         let theme = Theme::current(cx);
+        let animated = animation_enabled(
+            Theme::motion_reduced(cx),
+            window.is_window_active(),
+            self.indeterminate,
+            self.striped_flow,
+        );
+        let time = if animated {
+            motion::animation_time(window, cx)
+        } else {
+            0.
+        };
+        let phase = motion::turn_phase(time, f64::from(self.duration));
         let color: Hsla = self
             .color
             .or_else(|| self.status.color(&theme).map(|color| rgb(color).into()))
@@ -165,7 +250,13 @@ impl RenderOnce for Progress {
         } else {
             color
         };
-        let label = self.show_text.then(|| self.label());
+        let label = self.show_text.then(|| {
+            if self.indeterminate {
+                locale.progress_indeterminate().into()
+            } else {
+                self.label()
+            }
+        });
         let font_size = if self.kind == ProgressType::Circle {
             16.
         } else {
@@ -173,13 +264,64 @@ impl RenderOnce for Progress {
         };
         let root = div()
             .id(self.id)
+            .debug_selector(|| "progress".into())
             .role(gpui::Role::ProgressIndicator)
-            .aria_numeric_value(f64::from(self.percentage))
+            .when(!self.indeterminate, |el| {
+                el.aria_numeric_value(f64::from(self.percentage))
+            })
             .aria_min_numeric_value(0.)
-            .aria_max_numeric_value(100.);
+            .aria_max_numeric_value(100.)
+            .when_some(label.clone(), |el, label| el.aria_label(label));
         match self.kind {
             ProgressType::Line => {
                 let stroke = self.stroke_width;
+                let width = if self.indeterminate {
+                    0.4
+                } else {
+                    self.percentage / 100.
+                };
+                let left = if self.indeterminate {
+                    indeterminate_left(phase, animated)
+                } else {
+                    0.
+                };
+                let mut fill = div()
+                    .absolute()
+                    .left(relative(left))
+                    .h_full()
+                    .w(relative(width))
+                    .rounded(px(stroke / 2.))
+                    .bg(color)
+                    .overflow_hidden();
+                if self.striped || self.striped_flow {
+                    let stripe_phase = if self.striped_flow { phase } else { 0. };
+                    fill = fill.child(
+                        canvas(
+                            move |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                paint_stripes(bounds, stripe_phase, window);
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
+                }
+                if self.text_inside
+                    && let Some(label) = label.clone()
+                {
+                    fill = fill.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .pr(px(8.))
+                            .text_size(px(12.))
+                            .text_color(rgb(0xffffff))
+                            .child(label),
+                    );
+                }
                 root.flex()
                     .w_full()
                     .items_center()
@@ -190,22 +332,19 @@ impl RenderOnce for Progress {
                             .h(px(stroke))
                             .rounded(px(stroke / 2.))
                             .bg(track)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(self.percentage / 100.))
-                                    .rounded(px(stroke / 2.))
-                                    .bg(color),
-                            ),
+                            .overflow_hidden()
+                            .child(fill),
                     )
                     .when_some(label, |el, label| {
-                        el.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(font_size))
-                                .text_color(text_color)
-                                .child(label),
-                        )
+                        el.when(!self.text_inside, |el| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(font_size))
+                                    .text_color(text_color)
+                                    .child(label),
+                            )
+                        })
                     })
                     .into_any_element()
             }
@@ -214,7 +353,16 @@ impl RenderOnce for Progress {
                 let stroke = self.stroke_width.min(diameter / 2.);
                 let radius = (diameter - stroke) / 2.;
                 let center = diameter / 2.;
-                let progress = self.percentage / 100.;
+                let progress = if self.indeterminate {
+                    0.25
+                } else {
+                    self.percentage / 100.
+                };
+                let start_angle = if self.indeterminate {
+                    phase * std::f32::consts::TAU
+                } else {
+                    0.
+                };
                 root.relative()
                     .flex_none()
                     .w(px(diameter))
@@ -249,10 +397,16 @@ impl RenderOnce for Progress {
                                 }
                                 let sweep = std::f32::consts::TAU * progress;
                                 let mut arc = PathBuilder::stroke(px(stroke));
-                                arc.move_to(origin + gpui::point(px(center), px(center - radius)));
+                                arc.move_to(
+                                    origin
+                                        + gpui::point(
+                                            px(center + radius * start_angle.sin()),
+                                            px(center - radius * start_angle.cos()),
+                                        ),
+                                );
                                 let steps = (64. * progress).ceil().max(2.) as usize;
                                 for step in 0..=steps {
-                                    let angle = sweep * step as f32 / steps as f32;
+                                    let angle = start_angle + sweep * step as f32 / steps as f32;
                                     arc.line_to(
                                         origin
                                             + gpui::point(
@@ -286,6 +440,26 @@ impl RenderOnce for Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animation_defaults_and_gates_are_bounded() {
+        let progress = el_progress(50.);
+        assert!(!progress.indeterminate);
+        assert!(!progress.striped);
+        assert!(!progress.striped_flow);
+        assert!(!progress.text_inside);
+        assert_eq!(progress.duration, 3.);
+        assert_eq!(el_progress(50.).duration(0.).duration, 3.);
+        assert_eq!(el_progress(50.).duration(f32::NAN).duration, 3.);
+        assert!(el_progress(50.).striped_flow(true).striped);
+        assert!(animation_enabled(false, true, true, false));
+        assert!(animation_enabled(false, true, false, true));
+        assert!(!animation_enabled(true, true, true, true));
+        assert!(!animation_enabled(false, false, true, true));
+        assert!(!animation_enabled(false, true, false, false));
+        assert!((indeterminate_left(0.5, true) - 0.3).abs() < 1e-6);
+        assert_eq!(indeterminate_left(0.5, false), 0.3);
+    }
 
     #[test]
     fn percentage_and_stroke_are_clamped() {

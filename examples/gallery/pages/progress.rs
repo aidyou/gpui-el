@@ -77,6 +77,38 @@ impl Gallery {
             .child(
                 self.section(
                     cx,
+                    "progress-indeterminate",
+                    &s.progress_indeterminate,
+                    || "el_progress(0.).indeterminate(true).duration(3.);".into(),
+                    div().w(px(360.)).child(
+                        el_progress(0.)
+                            .id("progress-indeterminate")
+                            .indeterminate(true),
+                    ),
+                ),
+            )
+            .child(
+                self.section(
+                    cx,
+                    "progress-striped",
+                    &s.progress_striped,
+                    || "el_progress(60.).striped(true).striped_flow(true);".into(),
+                    div()
+                        .w(px(360.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(el_progress(60.).id("progress-striped").striped(true))
+                        .child(
+                            el_progress(75.)
+                                .id("progress-striped-flow")
+                                .striped_flow(true),
+                        ),
+                ),
+            )
+            .child(
+                self.section(
+                    cx,
                     "progress-custom",
                     &s.progress_custom,
                     || "el_progress(55.).text(\"Half way\");".into(),
