@@ -784,6 +784,53 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     #[gpui::test]
+    fn hovering_into_a_hover_menu_keeps_it_open(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).child(
+                    div().debug_selector(|| "dropdown-area".into()).child(
+                        el_dropdown()
+                            .trigger(DropdownTrigger::Hover)
+                            .id("dropdown")
+                            .item(DropdownItem::new("save", "Save"))
+                            .child(div().w(px(140.)).h(px(40.))),
+                    ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view
+            .debug_bounds("dropdown-area")
+            .expect("dropdown trigger");
+        view.simulate_mouse_move(trigger.center(), None, Default::default());
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_millis(170));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        // Pump the frame requested by the popup measurement, as the app loop
+        // would before the pointer can reach the menu.
+        view.executor().advance_clock(Duration::from_millis(20));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let menu = view
+            .debug_bounds("dropdown-menu")
+            .expect("hover opens the menu");
+        // Entering the menu must cancel the trigger's pending hide.
+        view.simulate_mouse_move(menu.center(), None, Default::default());
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_millis(400));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("dropdown-menu").is_some(),
+            "the menu closed while the pointer was inside it"
+        );
+    }
+
+    #[gpui::test]
     fn hover_command_closes_and_disabled_items_do_not_fire(cx: &mut gpui::TestAppContext) {
         struct Harness {
             commands: Rc<Cell<usize>>,

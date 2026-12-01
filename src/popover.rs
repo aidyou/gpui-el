@@ -301,6 +301,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn rich_popover_content_stays_inside_the_popup_width(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_popover()
+                        .id("popover-rich")
+                        .trigger(TooltipTrigger::Click)
+                        .title("Details")
+                        .width(240.)
+                        .content(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .debug_selector(|| "popover-body".into())
+                                .child(
+                                    "Popovers can contain native controls and structured content.",
+                                )
+                                .child(crate::el_button().small().label("Action")),
+                        )
+                        .child(crate::el_button().label("Open")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("tooltip-popup").expect("popover popup");
+        let body = view.debug_bounds("popover-body").expect("popover body");
+        assert!(
+            body.size.width <= popup.size.width,
+            "body {} is wider than popup {}",
+            body.size.width,
+            popup.size.width
+        );
+        assert!(
+            body.right() <= popup.right(),
+            "body right {} exceeds popup right {}",
+            body.right(),
+            popup.right()
+        );
+    }
+
+    #[gpui::test]
     fn keyboard_opens_reaches_content_and_restores_the_trigger(cx: &mut gpui::TestAppContext) {
         use std::cell::Cell;
 

@@ -9,6 +9,8 @@ pub(crate) struct State {
     rgb: Option<SharedString>,
     sized: Option<SharedString>,
     disabled: Option<SharedString>,
+    /// The clear-disabled demo is still a live picker.
+    no_clear: Option<SharedString>,
 }
 
 impl Default for State {
@@ -19,6 +21,7 @@ impl Default for State {
             rgb: Some("#67c23a".into()),
             sized: Some("#e6a23c".into()),
             disabled: Some("#f56c6c".into()),
+            no_clear: Some("#909399".into()),
         }
     }
 }
@@ -135,10 +138,19 @@ impl Gallery {
         let no_clear = row().child(
             el_color_picker()
                 .id("color-picker-no-clear")
-                .value(Some("#909399".into()))
+                .value(self.color_picker.no_clear.clone())
                 .recent_colors(true)
                 .clearable(false)
-                .predefine(presets()),
+                .predefine(presets())
+                .onchange({
+                    let view = view.clone();
+                    move |value, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.color_picker.no_clear = value;
+                            cx.notify();
+                        });
+                    }
+                }),
         );
 
         div()

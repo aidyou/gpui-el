@@ -292,6 +292,10 @@ struct TooltipState {
     pointer_anchor: Option<gpui::Point<Pixels>>,
     popup_bounds: Option<Bounds<Pixels>>,
     popup_size: Option<Size<Pixels>>,
+    /// The pointer is inside an enterable popup. The trigger reports its own
+    /// hover-out as the pointer crosses into the popup, so without this flag
+    /// that leave schedules a hide that nothing later cancels.
+    popup_hovered: bool,
     show_task: Option<gpui::Task<()>>,
     hide_task: Option<gpui::Task<()>>,
     auto_task: Option<gpui::Task<()>>,
@@ -479,6 +483,7 @@ impl RenderOnce for Tooltip {
                     move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                         if measure.read(cx).target_bounds != Some(bounds) {
                             measure.update(cx, |state, _| state.target_bounds = Some(bounds));
+                            window.request_animation_frame();
                             window.refresh();
                         }
                     },
@@ -614,13 +619,18 @@ impl RenderOnce for Tooltip {
                                 cx,
                             );
                         } else if enterable {
-                            schedule_hide(
-                                state.clone(),
-                                hide_after,
-                                onshow.clone(),
-                                onhide.clone(),
-                                cx,
-                            );
+                            // The pointer may already be inside the popup when
+                            // this leave is delivered; the popup's own leave
+                            // schedules the hide then.
+                            if !state.read(cx).popup_hovered {
+                                schedule_hide(
+                                    state.clone(),
+                                    hide_after,
+                                    onshow.clone(),
+                                    onhide.clone(),
+                                    cx,
+                                );
+                            }
                         } else {
                             apply_open(
                                 state.clone(),
@@ -748,6 +758,7 @@ impl RenderOnce for Tooltip {
                 .role(gpui::Role::Tooltip)
                 .relative()
                 .flex()
+                .min_w_0()
                 .px(px(self.padding_x))
                 .py(px(self.padding_y))
                 .max_w(px(320.).min(viewport.width - px(8.)))
@@ -781,6 +792,9 @@ impl RenderOnce for Tooltip {
                     let onshow = self.onshow.clone();
                     let onhide = self.onhide.clone();
                     move |hovered, window, cx| {
+                        if enterable {
+                            state.update(cx, |state, _| state.popup_hovered = *hovered);
+                        }
                         if *hovered && enterable {
                             state.update(cx, |state, _| {
                                 state.hide_task.take();
@@ -797,8 +811,21 @@ impl RenderOnce for Tooltip {
                         }
                         window.refresh();
                     }
-                })
-                .child(self.content);
+                });
+            // A fixed width must constrain the content box as well: a flexible
+            // child otherwise keeps its max-content width and paints outside
+            // the popup.
+            if self.width.is_some() {
+                popup = popup.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(self.content)
+                        .into_any_element(),
+                );
+            } else {
+                popup = popup.child(self.content);
+            }
             if self.show_arrow && !unmeasured {
                 popup = popup.child(arrow(placement, measured_size, background, resolved.anchor));
             }
@@ -813,7 +840,14 @@ impl RenderOnce for Tooltip {
                                 state.popup_bounds = Some(bounds);
                                 state.popup_size = Some(bounds.size);
                             });
+                            window.request_animation_frame();
                             window.refresh();
+                            // A paint callback runs after this frame's layout,
+                            // so the new size cannot affect the frame that
+                            // measured it. Ask for one more frame explicitly:
+                            // otherwise the popup keeps its fallback anchor
+                            // until some other event re-renders the owner.
+                            window.defer(cx, |window, _| window.refresh());
                         }
                     },
                     |_, _, _, _| {},

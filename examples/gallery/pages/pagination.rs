@@ -6,6 +6,10 @@ use crate::{Gallery, copy::Copy};
 pub(crate) struct State {
     current: usize,
     page_size: usize,
+    /// The windowed pager demo keeps its own page (300 pages, start at 12).
+    window: usize,
+    /// The compact pager demo keeps its own page.
+    small: usize,
 }
 
 impl Default for State {
@@ -13,6 +17,8 @@ impl Default for State {
         Self {
             current: 1,
             page_size: 10,
+            window: 12,
+            small: 1,
         }
     }
 }
@@ -56,12 +62,21 @@ impl Gallery {
                     cx,
                     "pagination-window",
                     &s.pagination_window,
-                    || "el_pagination(300).current(12).page_size(10).pager_count(7);".into(),
+                    || "el_pagination(300).current(page).page_size(10).pager_count(7).onchange(...);".into(),
                     el_pagination(300)
                         .id("pagination-window")
-                        .current(12)
+                        .current(self.pagination.window)
                         .page_size(10)
-                        .pager_count(7),
+                        .pager_count(7)
+                        .onchange({
+                            let view = view.clone();
+                            move |page, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.pagination.window = page;
+                                    cx.notify();
+                                });
+                            }
+                        }),
                 ),
             )
             .child(
@@ -101,13 +116,23 @@ impl Gallery {
                     cx,
                     "pagination-small",
                     &s.pagination_small,
-                    || "el_pagination(100).small().compact(true).background(true).layout(\"prev, pager, next\");".into(),
+                    || "el_pagination(100).current(page).small().compact(true).background(true).layout(\"prev, pager, next\").onchange(...);".into(),
                     el_pagination(100)
                         .id("pagination-small")
+                        .current(self.pagination.small)
                         .small()
                         .compact(true)
                         .background(true)
-                        .layout("prev, pager, next"),
+                        .layout("prev, pager, next")
+                        .onchange({
+                            let view = view.clone();
+                            move |page, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.pagination.small = page;
+                                    cx.notify();
+                                });
+                            }
+                        }),
                 ),
             )
     }

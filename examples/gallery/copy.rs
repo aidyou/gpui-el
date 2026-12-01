@@ -624,6 +624,8 @@ copy_fields!(
     popconfirm_delete,
     popconfirm_yes,
     popconfirm_no,
+    popconfirm_confirmed,
+    popconfirm_cancelled,
     rate_bad,
     rate_poor,
     rate_fair,

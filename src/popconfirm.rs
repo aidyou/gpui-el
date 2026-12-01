@@ -6,8 +6,9 @@
 //!
 //! Native differences: Enter/Space on a focused trigger opens the popup and
 //! moves focus to the confirm action; closing restores the previous focus.
-//! The popup content sizes itself between 180 and 320 px unless
-//! [`Popconfirm::width`] sets a fixed width.
+//! The popup content sizes itself between 240 and 320 px unless
+//! [`Popconfirm::width`] sets a fixed width, and it opens aligned to the
+//! trigger's leading edge like a desktop context confirmation.
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
@@ -66,7 +67,10 @@ impl Default for Popconfirm {
             icon_color: None,
             hide_icon: false,
             width: None,
-            placement: PopupPlacement::Bottom,
+            // Desktop convention: a contextual confirmation hangs from the
+            // trigger's leading edge instead of being centered on it, so a
+            // narrow trigger does not sit under the middle of the panel.
+            placement: PopupPlacement::BottomStart,
             effect: TooltipEffect::Light,
             visible: None,
             disabled: false,
@@ -261,12 +265,13 @@ impl RenderOnce for Popconfirm {
             .cancel_text
             .clone()
             .unwrap_or_else(|| locale.popconfirm_cancel().into());
-        let mut main = div().flex().items_center().gap(px(5.));
+        let theme = Theme::current(cx);
+        let mut main = div().flex().items_start().gap(px(10.));
         if !self.hide_icon {
-            let warning = Theme::current(cx).colors().warning;
+            let warning = theme.colors().warning;
             main = main.child(
                 el_icon("question-filled")
-                    .size(16.)
+                    .size(20.)
                     .color(self.icon_color.map_or(warning, |color| rgb(color).into())),
             );
         }
@@ -274,7 +279,9 @@ impl RenderOnce for Popconfirm {
             div()
                 .debug_selector(|| "popconfirm-question-text".into())
                 .min_w_0()
-                .flex_auto()
+                .flex_1()
+                .line_height(px(22.))
+                .text_color(rgb(theme.regular_text()))
                 .whitespace_normal()
                 .child(self.title),
         );
@@ -284,10 +291,12 @@ impl RenderOnce for Popconfirm {
             .debug_selector(|| "popconfirm-content".into())
             .flex()
             .flex_col()
+            // The empty/auto case matches MessageBox's compact dialog width;
+            // an explicit width is applied to the popup itself.
             .when(self.width.is_none(), |el| {
-                el.min_w(px(180.).min(content_width))
+                el.min_w(px(240.).min(content_width))
+                    .max_w(px(320.).min(content_width))
             })
-            .max_w(px(294.).min(content_width))
             .on_key_down({
                 let state = state.clone();
                 move |event, window, cx| {
@@ -313,11 +322,11 @@ impl RenderOnce for Popconfirm {
             )
             .child(
                 div()
-                    .mt(px(8.))
+                    .mt(px(12.))
                     .flex()
                     .flex_wrap()
                     .justify_end()
-                    .gap(px(8.))
+                    .gap(px(10.))
                     .child(
                         div().debug_selector(|| "popconfirm-cancel".into()).child(
                             button_with_type(
@@ -375,8 +384,8 @@ impl RenderOnce for Popconfirm {
             .trigger(TooltipTrigger::Click)
             .visible(open)
             .disabled(self.disabled)
-            .offset(0.)
-            .padding(12.)
+            .offset(8.)
+            .padding(16.)
             // A question is read like Popover body copy, not a 12 LP hint.
             .content_text_size(14.)
             .shadow(true)
@@ -529,6 +538,63 @@ mod tests {
                 "{selector}: {bounds:?}"
             );
         }
+    }
+
+    #[gpui::test]
+    fn desktop_popconfirm_is_a_compact_dialog_under_the_trigger(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(40.)).child(
+                    el_popconfirm()
+                        .id("desktop-confirm")
+                        .visible(true)
+                        .title("Delete this item?")
+                        .child(el_button().id("desktop-trigger").label("Delete")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        for _ in 0..3 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        let popup = view
+            .debug_bounds("tooltip-popup")
+            .expect("popconfirm popup");
+        let trigger = view
+            .debug_bounds("tooltip-root")
+            .expect("popconfirm trigger");
+        assert!(
+            popup.size.width >= px(240.),
+            "a confirmation is a compact dialog, not a 180 px strip: {}",
+            popup.size.width
+        );
+        // BottomStart hangs from the trigger's leading edge.
+        assert!(
+            (popup.left() - trigger.left()).abs() <= px(2.),
+            "popup left {} vs trigger left {}",
+            popup.left(),
+            trigger.left()
+        );
+        let question = view
+            .debug_bounds("popconfirm-question")
+            .expect("popconfirm question");
+        let text = view
+            .debug_bounds("popconfirm-question-text")
+            .expect("popconfirm question text");
+        assert!(
+            text.left() >= popup.left() + px(30.),
+            "the 20 px icon plus 10 px gap inset the question"
+        );
+        let confirm = view
+            .debug_bounds("popconfirm-confirm")
+            .expect("confirm action");
+        assert!(
+            confirm.top() >= question.bottom() + px(8.),
+            "actions sit below the question with dialog spacing"
+        );
     }
 
     #[gpui::test]

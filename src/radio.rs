@@ -639,8 +639,11 @@ impl RadioGroup {
                 radio.button = true;
             }
             let value = radio.value.clone().or_else(|| radio.label.clone());
-            if let Some(value) = &value {
-                radio.checked = selected.as_ref() == Some(value);
+            // Only a controlled group owns the selection. Without a group
+            // value each radio keeps its own `.checked()`, like upstream's
+            // optional group model, so an uncontrolled group stays operable.
+            if let (Some(selected), Some(value)) = (&selected, &value) {
+                radio.checked = selected == value;
             }
             if let Some(handler) = group_handler.clone()
                 && let Some(value) = value
@@ -897,6 +900,27 @@ mod tests {
         assert_eq!(second.active_color, Some(rgb(0x13ce66).into()));
         assert_eq!(second.inactive_color, Some(rgb(0xff4949).into()));
         // The 30 px sibling gap is the render default, not a stored setting.
+    }
+
+    #[test]
+    fn an_uncontrolled_group_keeps_each_child_selection() {
+        let mut group = el_radio_group()
+            .radio(el_radio().id("a").value("a"))
+            .radio(el_radio().id("b").value("b").checked(true));
+        group.apply_defaults();
+        assert!(!group.radios[0].checked);
+        assert!(
+            group.radios[1].checked,
+            "without a group value the child keeps its checked flag"
+        );
+        // A controlled group still owns the selection.
+        let mut controlled = el_radio_group()
+            .value("a")
+            .radio(el_radio().id("a").value("a"))
+            .radio(el_radio().id("b").value("b").checked(true));
+        controlled.apply_defaults();
+        assert!(controlled.radios[0].checked);
+        assert!(!controlled.radios[1].checked);
     }
 
     #[gpui::test]

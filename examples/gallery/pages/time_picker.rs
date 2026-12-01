@@ -10,6 +10,8 @@ pub(crate) struct State {
     sized: Option<SharedString>,
     readonly: Option<SharedString>,
     disabled: Option<SharedString>,
+    /// The custom stepper demo is still a live picker.
+    custom: Option<SharedString>,
 }
 
 impl Default for State {
@@ -21,6 +23,7 @@ impl Default for State {
             sized: Some("12:00".into()),
             readonly: Some("08:15".into()),
             disabled: Some("23:59".into()),
+            custom: Some("10:20".into()),
         }
     }
 }
@@ -146,11 +149,20 @@ impl Gallery {
             div().w(px(240.)).child(
                 el_time_picker()
                     .id("time-picker-custom")
-                    .value(Some("10:20".into()))
+                    .value(self.time_picker.custom.clone())
                     .prefix_icon(el_icon("timer"))
                     .stepper(true)
                     .editable(false)
-                    .clearable(false),
+                    .clearable(false)
+                    .onchange({
+                        let view = view.clone();
+                        move |value, _, cx| {
+                            view.update(cx, |this, cx| {
+                                this.time_picker.custom = value;
+                                cx.notify();
+                            });
+                        }
+                    }),
             ),
         );
 

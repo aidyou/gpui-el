@@ -738,6 +738,8 @@ popconfirm_danger_title: 永久删除此项？
 popconfirm_delete: 删除
 popconfirm_yes: 是
 popconfirm_no: 否
+popconfirm_confirmed: 已确认
+popconfirm_cancelled: 已取消
 rate_bad: 很差
 rate_poor: 较差
 rate_fair: 一般

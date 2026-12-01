@@ -566,11 +566,12 @@ fn gallery_time_picker_panel_is_visible_and_selects_hours(cx: &mut gpui::TestApp
         panel.top() >= target.bottom() && panel.top() < target.bottom() + px(20.),
         "panel={panel:?}, target={target:?}"
     );
-    // The opened panel centers 09:30; two rows below the center is hour 10.
-    view.simulate_click(
-        gpui::point(panel.left() + px(40.), panel.top() + px(128.)),
-        gpui::Modifiers::default(),
-    );
+    // Click the hour the panel reports for 10 rather than assuming a row
+    // height, so a density change cannot silently break this check.
+    let hour = view
+        .debug_bounds("time-picker-0-hour-10")
+        .expect("hour 10 cell");
+    view.simulate_click(hour.center(), gpui::Modifiers::default());
     gallery.update(cx, |gallery, _| {
         assert_eq!(
             pages::time_picker::basic_value(&gallery.time_picker).map(|value| value.as_ref()),
@@ -853,6 +854,47 @@ fn gallery_message_and_notification_stacks_render_and_clear(cx: &mut gpui::TestA
         notification_view
             .debug_bounds("notification-stack")
             .is_none()
+    );
+}
+
+#[gpui::test]
+fn gallery_radio_demos_stay_operable(cx: &mut gpui::TestAppContext) {
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Radio,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(900.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let demo = view
+        .debug_bounds("radio-disabled-demo")
+        .expect("radio demo");
+    // Rows are 32 LP tall with a 12 LP gap: the third row selects it.
+    view.simulate_click(
+        gpui::point(demo.left() + px(8.), demo.top() + px(104.)),
+        gpui::Modifiers::default(),
+    );
+    assert_eq!(
+        gallery.read_with(view, |gallery, _| pages::radio::disabled_value(
+            &gallery.radio
+        )),
+        2
+    );
+    // The disabled middle row does not take the selection.
+    view.simulate_click(
+        gpui::point(demo.left() + px(8.), demo.top() + px(60.)),
+        gpui::Modifiers::default(),
+    );
+    assert_eq!(
+        gallery.read_with(view, |gallery, _| pages::radio::disabled_value(
+            &gallery.radio
+        )),
+        2
     );
 }
 

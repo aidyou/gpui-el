@@ -738,6 +738,8 @@ popconfirm_danger_title: Delete this item permanently?
 popconfirm_delete: Delete
 popconfirm_yes: Yes
 popconfirm_no: No
+popconfirm_confirmed: Confirmed
+popconfirm_cancelled: Cancelled
 rate_bad: Bad
 rate_poor: Poor
 rate_fair: Fair

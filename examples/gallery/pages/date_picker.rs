@@ -15,6 +15,8 @@ pub(crate) struct State {
     sized: Option<SharedString>,
     readonly: Option<SharedString>,
     disabled: Option<SharedString>,
+    /// The custom-trigger demo is still a live picker.
+    custom: Option<SharedString>,
 }
 
 impl Default for State {
@@ -30,6 +32,7 @@ impl Default for State {
             sized: Some("2026-01-01".into()),
             readonly: Some("2026-06-15".into()),
             disabled: Some("2026-12-31".into()),
+            custom: Some("2026-11-28".into()),
         }
     }
 }
@@ -240,10 +243,19 @@ impl Gallery {
             div().w(px(240.)).child(
                 el_date_picker()
                     .id("date-picker-custom")
-                    .value(Some("2026-11-28".into()))
+                    .value(self.date_picker.custom.clone())
                     .prefix_icon(el_icon("calendar"))
                     .editable(false)
-                    .clearable(false),
+                    .clearable(false)
+                    .onchange({
+                        let view = view.clone();
+                        move |value, _, cx| {
+                            view.update(cx, |this, cx| {
+                                this.date_picker.custom = value;
+                                cx.notify();
+                            });
+                        }
+                    }),
             ),
         );
 

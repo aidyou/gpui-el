@@ -69,6 +69,8 @@ struct Gallery {
     tree: pages::tree::State,
     tree_select: pages::tree_select::State,
     message_box: pages::message_box::State,
+    popconfirm: pages::popconfirm::State,
+    popover: pages::popover::State,
     tour: pages::tour::State,
     scenario: pages::scenario::State,
     transfer: pages::transfer::State,

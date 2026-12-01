@@ -3,6 +3,13 @@ use gpui_el::{TooltipTrigger, el_button, el_popover};
 
 use crate::{Gallery, copy::Copy};
 
+#[derive(Default)]
+pub(crate) struct State {
+    /// Clicks on the action inside the rich popover, so the nested control has
+    /// visible feedback without closing the panel.
+    actions: usize,
+}
+
 impl Gallery {
     pub(crate) fn popovers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
         div()
@@ -39,7 +46,19 @@ impl Gallery {
                             .flex_col()
                             .gap(px(8.))
                             .child(s.popover_rich_body.as_str())
-                            .child(el_button().id("popover-rich-action").small().label(s.popover_action.as_str())),
+                            .child(
+                                el_button()
+                                    .id("popover-rich-action")
+                                    .small()
+                                    .label(format!(
+                                        "{} ({})",
+                                        s.popover_action, self.popover.actions
+                                    ))
+                                    .onclick(cx.listener(|this, _, _, cx| {
+                                        this.popover.actions += 1;
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .child(el_button().label(s.popover_rich.as_str())),
             ))

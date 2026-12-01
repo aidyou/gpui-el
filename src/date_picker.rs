@@ -1595,16 +1595,6 @@ fn render_range_field(
                 });
             }
         })
-        .on_mouse_down_filter({
-            let state = state.clone();
-            move |_, window, cx| {
-                if !disabled && !readonly {
-                    state.update(cx, |state, cx| state.open_at_side(is_end, window, cx));
-                    window.refresh();
-                }
-                false
-            }
-        })
         .onfocus({
             let state = state.clone();
             move |window, cx| {
@@ -1640,7 +1630,25 @@ fn render_range_field(
     if let Some(label) = accessibility_label {
         input = input.aria_label(label);
     }
-    div().flex_1().min_w_0().child(input)
+    let wrapper = div().flex_1().min_w_0();
+    // The end half opens the end side and stops the container from opening the
+    // start side; the start half relies on the container handler so clicks on
+    // the shared border and separator still open the picker.
+    let wrapper = if is_end {
+        wrapper.on_mouse_down(MouseButton::Left, {
+            let state = state.clone();
+            move |_, window, cx| {
+                if !disabled && !readonly {
+                    state.update(cx, |state, cx| state.open_at_side(true, window, cx));
+                    window.refresh();
+                }
+                cx.stop_propagation();
+            }
+        })
+    } else {
+        wrapper
+    };
+    wrapper.child(input)
 }
 
 /// Renders the range picker as start and end fields sharing one container,
@@ -1748,6 +1756,17 @@ fn render_range_control(
         .bg(bg)
         .when(!disabled && !open, |el| {
             el.hover(|style| style.border_color(hover_border))
+        })
+        // A click anywhere in the control (border, separator, arrow) opens the
+        // start side; the end half consumes its own click first.
+        .on_mouse_down(MouseButton::Left, {
+            let state = state.clone();
+            move |_, window, cx| {
+                if !disabled && !readonly {
+                    state.update(cx, |state, cx| state.open_at_side(false, window, cx));
+                    window.refresh();
+                }
+            }
         })
         .child(render_range_field(
             state.clone(),

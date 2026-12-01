@@ -25,6 +25,11 @@ impl Default for State {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn disabled_value(state: &State) -> usize {
+    state.disabled
+}
+
 impl Gallery {
     pub(crate) fn radios(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
         let view = cx.entity();
@@ -62,17 +67,30 @@ impl Gallery {
             .gap(px(12.))
             .child(make_group(false))
             .child(make_group(true));
-        let disabled =
-            el_radio_group()
-                .vertical()
-                .gap(12.)
-                .radios(options.into_iter().enumerate().map(|(index, label)| {
-                    el_radio()
-                        .id(("radio-disabled", index))
-                        .label(label)
-                        .checked(self.radio.disabled == index)
-                        .disabled(index == 1)
-                }));
+        let disabled = {
+            let view = view.clone();
+            div().debug_selector(|| "radio-disabled-demo".into()).child(
+                el_radio_group()
+                    .vertical()
+                    .gap(12.)
+                    .value(SharedString::from(self.radio.disabled.to_string()))
+                    .radios(options.into_iter().enumerate().map(|(index, label)| {
+                        el_radio()
+                            .id(("radio-disabled", index))
+                            .value(index.to_string())
+                            .label(label)
+                            .disabled(index == 1)
+                    }))
+                    .onchange(move |value, _, cx| {
+                        if let Ok(index) = value.parse::<usize>() {
+                            view.update(cx, |this, cx| {
+                                this.radio.disabled = index;
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+        };
         let sizes = el_radio_group().radios(
             [RadioSize::Large, RadioSize::Default, RadioSize::Small]
                 .into_iter()
@@ -177,9 +195,18 @@ el_radio_group().button(true).options(options);"#,
             .child(section(
                 "radio-disabled",
                 &s.radio_disabled,
-                r#"el_radio().label("Prepare").checked(selected == 0);
-el_radio().label("Ship").disabled(true);
-el_radio().label("Pickup");"#,
+                r#"el_radio_group().vertical().gap(12.)
+    .value(self.radio.disabled.to_string())
+    .radios(options.iter().enumerate().map(|(index, label)| {
+        el_radio().id(("radio-disabled", index)).value(index.to_string())
+            .label(label).disabled(index == 1)
+    }))
+    .onchange(move |value, _, cx| {
+        view.update(cx, |this, cx| {
+            this.radio.disabled = value.parse().unwrap_or(0);
+            cx.notify();
+        });
+    });"#,
                 disabled.into_any_element(),
             ))
             .child(section(
