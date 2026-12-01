@@ -1798,10 +1798,18 @@ impl RenderOnce for Input {
         let has_suffix = !suffix_items.is_empty();
 
         let handler_state = state.clone();
+        // gpui-fast applies a div's `tab_stop` only to focus handles it
+        // creates itself; a tracked handle keeps its own flag. Keep the
+        // state handle in sync so the field stays reachable by keyboard Tab
+        // navigation and is skipped while disabled.
+        let tab_stop = !disabled;
+        state.update(cx, |state, _| {
+            crate::sync_tab_stop(&mut state.focus, tab_stop);
+        });
         let root = div()
             .id(id.clone())
             .track_focus(&state.read(cx).focus)
-            .tab_stop(!disabled)
+            .tab_stop(tab_stop)
             .flex()
             .items_center()
             .when(textarea, |el| el.items_stretch())
@@ -3403,6 +3411,36 @@ mod tests {
             Modifiers::default(),
         );
         assert_eq!(committed.borrow().as_str(), "");
+    }
+
+    #[gpui::test]
+    fn fields_are_keyboard_tab_stops(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .p(px(20.))
+                    .child(el_input().id("first"))
+                    .child(div().h(px(20.)))
+                    .child(el_input().id("second"))
+            }
+        }
+        let (_harness, view) = cx.add_window_view(|_, cx| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(gpui::point(px(40.), px(36.)), Modifiers::default());
+        let first = view.update(|window, cx| window.focused(cx));
+        view.update(|window, cx| window.focus_next(cx));
+        assert_ne!(
+            view.update(|window, cx| window.focused(cx)),
+            first,
+            "Tab must move focus between fields"
+        );
+        view.update(|window, cx| window.focus_prev(cx));
+        assert_eq!(
+            view.update(|window, cx| window.focused(cx)),
+            first,
+            "Shift+Tab returns to the first field"
+        );
     }
 
     fn type_text(view: &mut gpui::VisualTestContext, text: &str) {

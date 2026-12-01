@@ -191,6 +191,16 @@ impl RenderOnce for CapsuleSegments {
         let roving_index = selected_index
             .unwrap_or(0)
             .min(values.len().saturating_sub(1));
+        // gpui-fast's div `tab_stop` doesn't apply to a tracked handle; keep
+        // the roving tab stop in sync so exactly one radio per group is
+        // reachable by Tab navigation.
+        let roving = roving_index;
+        let group_disabled = disabled;
+        state.update(cx, |state, _| {
+            for (index, focus) in state.focuses.iter_mut().enumerate() {
+                crate::sync_tab_stop(focus, !group_disabled && index == roving);
+            }
+        });
         let key_focuses = state.read(cx).focuses.clone();
         let key_values = values.clone();
         let key_selected = selected.clone();

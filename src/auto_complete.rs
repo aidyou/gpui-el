@@ -245,7 +245,7 @@ impl AutoCompleteState {
         self.set_open(false, window, cx);
     }
 
-    fn key(&mut self, key: &str, window: &mut Window, cx: &mut App) -> bool {
+    fn key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut App) -> bool {
         if self.props.disabled {
             return false;
         }
@@ -271,8 +271,22 @@ impl AutoCompleteState {
                 }
                 true
             }
-            "escape" | "tab" => {
+            "escape" => {
                 self.set_open(false, window, cx);
+                true
+            }
+            // Tab closes the list and keeps moving focus: the platform has no
+            // default Tab navigation, so focus is stepped explicitly, with
+            // Shift stepping backwards.
+            "tab" => {
+                if self.open {
+                    self.set_open(false, window, cx);
+                }
+                if shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
                 true
             }
             "home" if self.open => {
@@ -724,8 +738,14 @@ impl RenderOnce for AutoComplete {
             .on_key_down_filter({
                 let state = state.clone();
                 move |event, window, cx| {
-                    let handled =
-                        state.update(cx, |state, cx| state.key(&event.keystroke.key, window, cx));
+                    let handled = state.update(cx, |state, cx| {
+                        state.key(
+                            &event.keystroke.key,
+                            event.keystroke.modifiers.shift,
+                            window,
+                            cx,
+                        )
+                    });
                     if handled {
                         window.refresh();
                     }
@@ -1080,6 +1100,55 @@ mod tests {
         view.simulate_click(option, gpui::Modifiers::default());
         assert_eq!(selected.borrow().len(), 2);
         assert_eq!(value.borrow().as_str(), "rust");
+    }
+
+    #[gpui::test]
+    fn tab_closes_the_list_and_keeps_moving_focus(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<AutoCompleteState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .p(px(20.))
+                    .child(
+                        el_auto_complete()
+                            .id("tab-autocomplete")
+                            .state(self.state.clone())
+                            .options(options()),
+                    )
+                    .child(div().h(px(20.)))
+                    .child(
+                        el_input()
+                            .id("after-autocomplete")
+                            .placeholder(SharedString::from("after")),
+                    )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| AutoCompleteState::default()),
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        // Open the suggestion list, then Tab away.
+        view.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        press_key(view, "down");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.update(|_, cx| cx.read_entity(&state, |state, _| state.open)),
+            "the suggestion list is open"
+        );
+        let before = view.update(|window, cx| window.focused(cx));
+        press_key(view, "tab");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            !view.update(|_, cx| cx.read_entity(&state, |state, _| state.open)),
+            "Tab closes the suggestion list"
+        );
+        assert_ne!(
+            view.update(|window, cx| window.focused(cx)),
+            before,
+            "Tab kept moving focus instead of being swallowed by the list"
+        );
     }
 
     #[gpui::test]

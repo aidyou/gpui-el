@@ -400,6 +400,19 @@ pub use tree::{Tree, TreeNode, el_tree};
 pub use tree_select::{TreeSelect, TreeSelectValue, el_tree_select};
 pub use window_frame::{WINDOW_SHADOW_SIZE, WindowFrame, el_window_frame};
 
+/// Keeps a `track_focus` handle's tab-stop flag in sync.
+///
+/// gpui-fast applies a div's `tab_stop` only to focus handles the div creates
+/// itself; a handle passed to `track_focus` keeps its own flag, so a component
+/// that tracks its own handle would never be reachable by Tab navigation.
+/// Components call this each render so the flag follows the same condition as
+/// the div. The handle keeps its `FocusId`, so focus state is unaffected.
+pub(crate) fn sync_tab_stop(handle: &mut gpui::FocusHandle, tab_stop: bool) {
+    if handle.tab_stop != tab_stop {
+        *handle = handle.clone().tab_stop(tab_stop);
+    }
+}
+
 /// Sets the defaults for one GPUI application. Individual controls may still
 /// override their icon source. Register custom fonts before opening windows.
 pub fn init(

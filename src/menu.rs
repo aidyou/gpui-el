@@ -1208,6 +1208,15 @@ impl RenderOnce for Menu {
                     .cloned()
             })
             .or(first);
+        // gpui-fast's div `tab_stop` doesn't apply to a tracked handle; keep
+        // the roving tab stop in sync so exactly one row is reachable by Tab
+        // navigation.
+        let roving_key = roving.clone();
+        state.update(cx, |s, _| {
+            for (key, handle) in s.focus.iter_mut() {
+                crate::sync_tab_stop(handle, roving_key.as_ref() == Some(key));
+            }
+        });
         let shared = Rc::new(Frame {
             state,
             options,

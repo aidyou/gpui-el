@@ -15,7 +15,12 @@
 //! `option_render` supplies custom option content. Imperative focus/blur
 //! exposes are not mapped.
 
-use std::{collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
@@ -176,8 +181,16 @@ struct SelectState {
     reveal: Option<Reveal>,
     filter_task: Option<gpui::Task<()>>,
     typeahead: String,
+    /// When the last typeahead character arrived, so a pause longer than
+    /// [`TYPEAHEAD_TIMEOUT`] restarts the buffer instead of extending a stale
+    /// prefix.
+    typeahead_at: Option<Instant>,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
 }
+
+/// Keyboard typeahead restarts once typing pauses for this long, matching
+/// desktop menu and list conventions.
+const TYPEAHEAD_TIMEOUT: Duration = Duration::from_millis(500);
 
 impl SelectState {
     fn sync_value(&mut self, value: SelectValue) {
@@ -503,14 +516,16 @@ impl SelectState {
                 self.reveal = self.active.map(Reveal::Nearest);
                 true
             }
-            "backspace" if !self.open && self.props.clearable && self.props.value.has_value() => {
-                self.clear(window, cx);
-                true
-            }
+            // A multiple field removes one tag per Backspace; clearing the
+            // whole group stays with the explicit clear affordance.
             "backspace"
                 if self.props.multiple && self.query.is_empty() && self.props.filterable =>
             {
                 self.remove_last(window, cx);
+                true
+            }
+            "backspace" if !self.open && self.props.clearable && self.props.value.has_value() => {
+                self.clear(window, cx);
                 true
             }
             _ => {
@@ -518,11 +533,22 @@ impl SelectState {
                     ch.chars().count() == 1 && !ch.chars().next().is_some_and(char::is_control)
                 }) else {
                     self.typeahead.clear();
+                    self.typeahead_at = None;
                     return false;
                 };
                 if self.open || self.props.filterable {
                     return false;
                 }
+                // A pause longer than the timeout restarts the buffer, so a
+                // stale prefix can't absorb a fresh search.
+                let now = Instant::now();
+                if self
+                    .typeahead_at
+                    .is_some_and(|at| now.duration_since(at) > TYPEAHEAD_TIMEOUT)
+                {
+                    self.typeahead.clear();
+                }
+                self.typeahead_at = Some(now);
                 self.typeahead.push_str(ch);
                 let needle = self.typeahead.to_lowercase();
                 let Some(option) = self
@@ -534,6 +560,10 @@ impl SelectState {
                     })
                     .cloned()
                 else {
+                    // No match: drop the buffer so the next keystroke opens a
+                    // fresh single-character search.
+                    self.typeahead.clear();
+                    self.typeahead_at = None;
                     return false;
                 };
                 self.select_option(option, window, cx);
@@ -2243,5 +2273,157 @@ mod tests {
         assert!((selected_row.center().y - popup.center().y).abs() <= px(1.));
         assert!(popup.contains(&next_row.center()));
         assert!(view.debug_bounds("select-checkmark-5000").is_none());
+    }
+
+    #[gpui::test]
+    fn multiple_backspace_removes_one_tag_not_the_group(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| SelectState::default());
+                state.update(cx, |state, _| {
+                    state.props.options = options();
+                    state.props.multiple = true;
+                    state.props.filterable = true;
+                    state.props.clearable = true;
+                    state.props.value =
+                        SelectValue::Multiple(vec!["daily".into(), "interval".into()]);
+                    state.last_value = state.props.value.clone();
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            // Backspace with the panel closed still removes a single tag;
+            // clearing the whole group stays with the explicit clear button.
+            state.update(cx, |state, cx| {
+                assert!(state.key("backspace", None, window, cx))
+            });
+            assert_eq!(
+                state.read(cx).props.value,
+                SelectValue::Multiple(vec!["daily".into()])
+            );
+            state.update(cx, |state, cx| {
+                assert!(state.key("backspace", None, window, cx))
+            });
+            assert_eq!(state.read(cx).props.value, SelectValue::Multiple(vec![]));
+        });
+        assert_eq!(
+            *changes.borrow(),
+            [
+                SelectValue::Multiple(vec!["daily".into()]),
+                SelectValue::Multiple(vec![])
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn multiple_backspace_skips_a_disabled_tag(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| {
+            let state = cx.new(|_| SelectState::default());
+            state.update(cx, |state, _| {
+                state.props.options = options();
+                state.props.multiple = true;
+                state.props.filterable = true;
+                // "once" is a disabled option and must not be removable.
+                state.props.value = SelectValue::Multiple(vec!["once".into(), "daily".into()]);
+                state.last_value = state.props.value.clone();
+            });
+            Harness { state }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.key("backspace", None, window, cx));
+            assert_eq!(
+                state.read(cx).props.value,
+                SelectValue::Multiple(vec!["once".into()])
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn typeahead_restarts_after_no_match_and_after_a_pause(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| SelectState::default());
+                state.update(cx, |state, _| {
+                    state.props.options = options();
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            // "da" matches Daily, then "x" misses and drops the buffer, so
+            // the next "d" starts a fresh single-character search.
+            state.update(cx, |state, cx| state.key("d", Some("d"), window, cx));
+            state.update(cx, |state, cx| state.key("a", Some("a"), window, cx));
+            assert_eq!(
+                state.read(cx).props.value,
+                SelectValue::Single(Some("daily".into()))
+            );
+            state.update(cx, |state, cx| {
+                assert!(!state.key("x", Some("x"), window, cx))
+            });
+            state.update(cx, |state, cx| state.key("i", Some("i"), window, cx));
+            assert_eq!(
+                state.read(cx).props.value,
+                SelectValue::Single(Some("interval".into()))
+            );
+            // A stale buffer older than the timeout restarts the search.
+            state.update(cx, |state, _| {
+                state.typeahead = "dai".into();
+                state.typeahead_at =
+                    Some(Instant::now() - TYPEAHEAD_TIMEOUT - Duration::from_millis(1));
+            });
+            state.update(cx, |state, cx| state.key("i", Some("i"), window, cx));
+            assert_eq!(
+                state.read(cx).props.value,
+                SelectValue::Single(Some("interval".into()))
+            );
+        });
+        assert_eq!(
+            *changes.borrow(),
+            [
+                SelectValue::Single(Some("daily".into())),
+                SelectValue::Single(Some("interval".into()))
+            ]
+        );
     }
 }

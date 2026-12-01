@@ -299,7 +299,7 @@ fn paint(style: StyleRefinement, colors: Paint) -> StyleRefinement {
 }
 
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let metrics = self.size.metrics(self.shape);
         let font_size = self.resolved_font_size();
@@ -426,9 +426,14 @@ impl RenderOnce for Button {
         let Some(id) = id else {
             return root.into_any_element();
         };
+        let mut root = root;
         let root = root
             .id(id)
-            .when_some(self.focus_handle.as_ref(), |el, focus| {
+            .when_some(self.focus_handle.as_mut(), |el, focus| {
+                // gpui-fast's div `tab_stop` doesn't apply to a tracked
+                // handle; keep the host handle in sync so the button stays
+                // reachable by Tab navigation.
+                crate::sync_tab_stop(focus, !disabled);
                 el.track_focus(focus)
             })
             .role(gpui::Role::Button)
