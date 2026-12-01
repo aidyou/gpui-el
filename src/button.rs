@@ -426,7 +426,7 @@ impl RenderOnce for Button {
         let Some(id) = id else {
             return root.into_any_element();
         };
-        let mut root = root;
+        let root = root;
         let root = root
             .id(id)
             .when_some(self.focus_handle.as_mut(), |el, focus| {
