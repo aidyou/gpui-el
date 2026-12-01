@@ -511,62 +511,6 @@ const RESULT: &[Row] = &[
         "覆盖状态区域的可访问名称。",
     ),
 ];
-const DESCRIPTIONS: &[Row] = &[
-    (
-        "el_descriptions(), Descriptions::new, id",
-        "ElementId · call site",
-        "Create a descriptions list with a stable sibling-unique ID.",
-        "创建描述列表；同一调用位置重复生成时需提供同级唯一 ID。",
-    ),
-    (
-        "item, items",
-        "DescriptionsItem / IntoIterator<Item = DescriptionsItem> · []",
-        "Add labeled fields in display order.",
-        "按显示顺序添加带标签字段。",
-    ),
-    (
-        "border, column, direction, vertical",
-        "bool / usize / DescriptionsDirection · false / 3 / Horizontal",
-        "Choose borders, 1..=12 columns, and horizontal or vertical layout.",
-        "选择边框、1..=12 列，以及横向或纵向布局。",
-    ),
-    (
-        "size, large, small",
-        "DescriptionsSize · Default",
-        "Select the Theme Chalk size preset.",
-        "选择 Theme Chalk 尺寸预设。",
-    ),
-    (
-        "title, title_content, extra, extra_content",
-        "SharedString / IntoElement · —",
-        "Set the header title and right-side extra content.",
-        "设置标题与右侧额外内容。",
-    ),
-    (
-        "el_descriptions_item(), label, label_content, content",
-        "SharedString / IntoElement · —",
-        "Create a field with text or custom label and content.",
-        "创建带文字或自定义标签与内容的字段。",
-    ),
-    (
-        "span, rowspan, width, min_width, label_width",
-        "usize / usize / f32 · 1 / 1 / —",
-        "Reserve columns and rows, and set fixed/minimum/label widths.",
-        "预留列与行，并设置固定、最小与标签宽度。",
-    ),
-    (
-        "align, label_align",
-        "DescriptionsAlign · Left / inherited",
-        "Align content and labels independently.",
-        "分别对齐内容与标签。",
-    ),
-    (
-        "accessibility_label",
-        "SharedString · title / locale",
-        "Override the table's accessible name.",
-        "覆盖表格的可访问名称。",
-    ),
-];
 const COLLAPSE: &[Row] = &[
     (
         "el_collapse(), Collapse::new, id",
@@ -4371,7 +4315,6 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::Skeleton => (SKELETON, &[]),
         Page::Timeline => (TIMELINE, &[]),
         Page::Result => (RESULT, &[]),
-        Page::Descriptions => (DESCRIPTIONS, &[]),
         Page::Collapse => (COLLAPSE, COLLAPSE_EVENTS),
         Page::Image => (IMAGE, IMAGE_EVENTS),
         Page::Carousel => (CAROUSEL, CAROUSEL_EVENTS),
@@ -4508,7 +4451,6 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         .when(page == Page::Carousel, |el| el.child(if zh { "原生差异：使用轨道位移与显式续帧实现切换；card 类型与 motion-blur 滤镜未映射；减少动效或窗口非活动时停止自动播放。" } else { "Native differences: slide changes use track translation and explicit frame requests. Card type and motion-blur filters are not mapped. Autoplay stops for reduced motion or inactive windows." }))
         .when(page == Page::Image, |el| el.child(if zh { "原生差异：lazy 为延迟一帧的原生加载，不是 Web intersection observer；预览复用 Dialog 的焦点与层级，crossorigin、z-index 与 Web teleport 未映射。" } else { "Native differences: lazy is a native one-frame deferral, not a Web intersection observer. Preview reuses Dialog focus and layer handling; crossorigin, z-index, and Web teleport are not mapped." }))
         .when(page == Page::Collapse, |el| el.child(if zh { "原生差异：before_collapse 为同步谓词，异步 Promise 拦截由宿主自行调度；onchange 在手风琴模式下也返回名称向量；无独立 update 事件。" } else { "Native differences: before_collapse is a synchronous predicate; async Promise gating is scheduled by the host. onchange returns a name vector in accordion mode too; there is no separate update event." }))
-        .when(page == Page::Descriptions, |el| el.child(if zh { "原生差异：使用显式 DescriptionsItem 列表与弹性行布局；rowspan 预留后续行并采用最小多行高度，CSS class 未映射；无事件。" } else { "Native differences: uses an explicit DescriptionsItem list and flex rows. Rowspan reserves following rows and uses a minimum multi-row height; CSS classes are not mapped. There are no events." }))
         .when(page == Page::Result, |el| el.child(if zh { "原生差异：组件类型命名为 ResultView，避免与 gpui_el::Result 错误别名冲突；插槽映射为 title_content、subtitle_content、icon 与 extra；无事件。" } else { "Native differences: the component type is named ResultView to avoid colliding with the gpui_el::Result error alias. Slots map to title_content, subtitle_content, icon, and extra. There are no events." }))
         .when(page == Page::Timeline, |el| el.child(if zh { "原生差异：时间线使用显式 TimelineItem 列表而非 Vue 插槽注入；节点、连接线与时间戳按桌面逻辑像素绘制；无事件。" } else { "Native differences: timeline uses an explicit TimelineItem list instead of Vue slot injection. Nodes, connectors, and timestamps are drawn in desktop logical pixels. There are no events." }))
         .when(page == Page::Progress, |el| el.child(if zh { "原生差异：indeterminate 与 striped-flow 使用单调时钟和显式续帧；减少动效或窗口非活动时显示静态进度。dashboard 与 stroke-linecap 未映射；不确定进度不暴露 aria-valuenow。" } else { "Native differences: indeterminate and striped-flow use a monotonic clock and explicit frame requests; reduced motion or inactive windows show a static state. Dashboard and stroke-linecap are not mapped. Indeterminate progress omits aria-valuenow." }))

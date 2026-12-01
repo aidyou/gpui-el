@@ -21,7 +21,6 @@ skeleton_intro: Show stable loading placeholders with configurable rows, variant
 timeline_intro: Display ordered activity with timestamps, semantic or custom nodes, alternate layouts, and reverse order.
 tour_intro: Guide users through a product with target-aware steps, masks, keyboard focus trapping, and finish/close events.
 result_intro: Communicate an operation outcome with a semantic icon, title, subtitle, and optional actions.
-descriptions_intro: Present labeled fields in horizontal or vertical lists with borders, sizes, spans, and alignment.
 collapse_intro: Disclose related content in keyboard-accessible panels with accordion mode, custom titles, and disabled states.
 image_intro: Display native images with fit modes, loading/error placeholders, lazy start, and a keyboard-accessible preview viewer.
 infinite_scroll_intro: Load more data near the scroll boundary with disabled, loading, finished, delay, distance, and immediate states.
@@ -135,7 +134,6 @@ skeleton_page: Skeleton
 timeline_page: Timeline
 tour_page: Tour
 result_page: Result
-descriptions_page: Descriptions
 collapse_page: Collapse
 image_page: Image
 infinite_scroll_page: InfiniteScroll
@@ -226,7 +224,11 @@ badge_custom: Custom badge content
 card_basic: Header, body, and footer
 card_simple: Simple card without header
 card_shadow: Always, hover, and never shadow
-card_custom: Custom regions and scrolling body
+card_custom: Custom regions
+card_details: Read-only details
+card_detail_owner: Owner
+card_detail_status: Status
+card_detail_updated: Updated and scrolling body
 carousel_basic: Horizontal slides with arrows and indicators
 carousel_vertical: Vertical direction
 carousel_outside: Outside click-only indicators
@@ -255,10 +257,6 @@ tour_ready_desc: Finish the tour to return to the component gallery.
 result_success: Success with actions
 result_types: Warning, error, and info
 result_custom: Custom icon, title, and subtitle
-descriptions_basic: Horizontal field list
-descriptions_bordered: Bordered list with title and extra action
-descriptions_vertical: Vertical small list
-descriptions_span: Column and row spans
 collapse_basic: Default active panel
 collapse_accordion: Accordion mode
 collapse_custom: Left icon, custom title, and disabled panel

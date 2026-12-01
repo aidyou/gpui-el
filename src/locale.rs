@@ -47,7 +47,6 @@ struct Messages {
     skeleton: SkeletonMessages,
     timeline: TimelineMessages,
     result: ResultMessages,
-    descriptions: DescriptionsMessages,
     collapse: CollapseMessages,
     image: ImageMessages,
     carousel: CarouselMessages,
@@ -135,12 +134,6 @@ struct ResultMessages {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DescriptionsMessages {
-    label: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CollapseMessages {
     label: String,
 }
@@ -215,6 +208,8 @@ struct TagMessages {
 pub(crate) struct TableMessages {
     pub(crate) resize_column: String,
     pub(crate) move_column: String,
+    pub(crate) row_details: String,
+    pub(crate) child_rows: String,
     copy: String,
     copied: String,
     pub(crate) empty: String,
@@ -416,6 +411,8 @@ impl Messages {
             table: TableMessages {
                 resize_column: "Resize column".into(),
                 move_column: "Move column".into(),
+                row_details: "Row details".into(),
+                child_rows: "Child rows".into(),
                 copy: "Copy as markdown".into(),
                 copied: "Copied".into(),
                 empty: "No data".into(),
@@ -581,9 +578,6 @@ impl Messages {
             result: ResultMessages {
                 label: "Result".into(),
             },
-            descriptions: DescriptionsMessages {
-                label: "Descriptions".into(),
-            },
             collapse: CollapseMessages {
                 label: "Collapse".into(),
             },
@@ -715,9 +709,6 @@ impl Locale {
     }
     pub(crate) fn result_label(self) -> &'static str {
         &self.messages().result.label
-    }
-    pub(crate) fn descriptions_label(self) -> &'static str {
-        &self.messages().descriptions.label
     }
     pub(crate) fn collapse_label(self) -> &'static str {
         &self.messages().collapse.label
@@ -1207,8 +1198,6 @@ mod tests {
         assert_eq!(Locale::SimplifiedChinese.timeline_label(), "时间线");
         assert_eq!(Locale::default().result_label(), "Result");
         assert_eq!(Locale::SimplifiedChinese.result_label(), "结果");
-        assert_eq!(Locale::default().descriptions_label(), "Descriptions");
-        assert_eq!(Locale::SimplifiedChinese.descriptions_label(), "描述列表");
         assert_eq!(Locale::default().collapse_label(), "Collapse");
         assert_eq!(Locale::SimplifiedChinese.collapse_label(), "折叠面板");
         assert_eq!(Locale::default().image_label(), "Image");
@@ -1311,7 +1300,6 @@ mod tests {
         assert_eq!(fallback.skeleton.loading, embedded.skeleton.loading);
         assert_eq!(fallback.timeline.label, embedded.timeline.label);
         assert_eq!(fallback.result.label, embedded.result.label);
-        assert_eq!(fallback.descriptions.label, embedded.descriptions.label);
         assert_eq!(fallback.collapse.label, embedded.collapse.label);
         assert_eq!(fallback.image.label, embedded.image.label);
         assert_eq!(fallback.image.error, embedded.image.error);

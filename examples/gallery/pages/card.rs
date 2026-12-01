@@ -1,5 +1,5 @@
 use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{CardShadow, el_button, el_card};
+use gpui_el::{CardShadow, el_button, el_card, el_col, el_row, el_text};
 
 use crate::{Gallery, copy::Copy, demo::row};
 
@@ -86,6 +86,86 @@ el_card().never_shadow().body(div().child("Never"));"#,
                             )
                             .body_max_height(120.)
                             .footer(el_button().id("card-save").primary().label("Save")),
+                    ),
+                ),
+            ))
+            .child(section(
+                "card-details",
+                &s.card_details,
+                r#"// Descriptions is removed; a compact read-only detail block is a Card
+// with ordinary rows, not a second table component.
+el_card().header_label("Project").body(
+    div().flex().flex_col().gap(8.)
+        .child(el_row().gutter(8.)
+            .col(el_col().span(8).child(el_text().small().info().label("Owner")))
+            .col(el_col().span(16).child(el_text().label("Ada Lovelace"))))
+        .child(el_row().gutter(8.)
+            .col(el_col().span(8).child(el_text().small().info().label("Status")))
+            .col(el_col().span(16).child(el_text().success().label("Active")))),
+);"#,
+                row().child(
+                    div().w(px(360.)).child(
+                        el_card()
+                            .id("card-details")
+                            .header_label(s.card_details.as_str())
+                            .body(
+                                div()
+                                    .debug_selector(|| "card-detail-rows".into())
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.))
+                                    .child(
+                                        el_row()
+                                            .gutter(8.)
+                                            .col(
+                                                el_col().span(8).child(
+                                                    el_text()
+                                                        .small()
+                                                        .info()
+                                                        .label(s.card_detail_owner.as_str()),
+                                                ),
+                                            )
+                                            .col(
+                                                el_col()
+                                                    .span(16)
+                                                    .child(el_text().label("Ada Lovelace")),
+                                            ),
+                                    )
+                                    .child(
+                                        el_row()
+                                            .gutter(8.)
+                                            .col(
+                                                el_col().span(8).child(
+                                                    el_text()
+                                                        .small()
+                                                        .info()
+                                                        .label(s.card_detail_status.as_str()),
+                                                ),
+                                            )
+                                            .col(
+                                                el_col()
+                                                    .span(16)
+                                                    .child(el_text().success().label("Active")),
+                                            ),
+                                    )
+                                    .child(
+                                        el_row()
+                                            .gutter(8.)
+                                            .col(
+                                                el_col().span(8).child(
+                                                    el_text()
+                                                        .small()
+                                                        .info()
+                                                        .label(s.card_detail_updated.as_str()),
+                                                ),
+                                            )
+                                            .col(
+                                                el_col()
+                                                    .span(16)
+                                                    .child(el_text().label("2026-12-02")),
+                                            ),
+                                    ),
+                            ),
                     ),
                 ),
             ))

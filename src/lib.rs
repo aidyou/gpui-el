@@ -228,7 +228,6 @@ mod checkbox;
 mod collapse;
 mod color_picker;
 mod date_picker;
-mod descriptions;
 mod dialog;
 mod dialog_window;
 mod drawer;
@@ -312,10 +311,6 @@ pub use collapse::{Collapse, CollapseIconPosition, CollapseItem, el_collapse, el
 pub use color_picker::{ColorFormat, ColorPicker, ColorPickerSource, el_color_picker};
 pub use date_picker::{
     DatePicker, DatePickerShortcut, DatePickerShortcutValue, DatePickerType, el_date_picker,
-};
-pub use descriptions::{
-    Descriptions, DescriptionsAlign, DescriptionsDirection, DescriptionsItem, DescriptionsSize,
-    el_descriptions, el_descriptions_item,
 };
 pub use dialog::{Dialog, DialogPresentation, el_dialog};
 pub use dialog_window::{

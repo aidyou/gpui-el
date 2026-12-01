@@ -56,7 +56,7 @@ LC_ALL=C tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-o
 
 ## Data 展示组件收敛（2026-11-30）
 
-上游 Data 分类的独立展示能力已逐项补齐，虚拟表格继续融入 `Table`，不另建 Table V2。Avatar、Badge、Card、Statistic、Skeleton、Timeline、Result、Descriptions、Collapse、Image、Carousel、Calendar、Tour、InfiniteScroll 均提供稳定 ID、双语文案、展厅页面、API/事件表与单元/交互回归；Avatar 的 `text` 模式支持 CJK 单字/ASCII 双字母缩写与稳定自动底色。Tree 增加级联勾选、懒加载、筛选和拖拽事件，Progress 增加 indeterminate/striped，Pagination 增加 layout/page-size/jumper/单页隐藏，Table 增加合并单元格与可变行高，Empty 增加原生默认插画。列虚拟化因当前共享表头和固定/弹性列几何依赖完整列集合，暂不映射，已在 Table API 差异中说明。
+上游 Data 分类的独立展示能力已逐项补齐，虚拟表格继续融入 `Table`，不另建 Table V2。Avatar、Badge、Card、Statistic、Skeleton、Timeline、Result、Collapse、Image、Carousel、Calendar、Tour、InfiniteScroll 均提供稳定 ID、双语文案、展厅页面、API/事件表与单元/交互回归；Avatar 的 `text` 模式支持 CJK 单字/ASCII 双字母缩写与稳定自动底色。Tree 增加级联勾选、懒加载、筛选和拖拽事件，Progress 增加 indeterminate/striped，Pagination 增加 layout/page-size/jumper/单页隐藏，Table 增加合并单元格与可变行高，Empty 增加原生默认插画。列虚拟化因当前共享表头和固定/弹性列几何依赖完整列集合，暂不映射，已在 Table API 差异中说明。Descriptions 已按审计决定移除，只读键值布局请用 `Card` + `Row/Col` + `Text`，迁移说明见[组件排除清单](COMPONENT_EXCLUSIONS.md#已实现但决定移除)。
 
 各组件严格验证使用 `cargo fmt`、`cargo clippy --lib --tests --offline -- -D warnings`、对应库测试、展厅测试与 `cargo check --examples --offline`。动画组件在减少动效或窗口非活动时停止续帧。上述结果不等于 macOS/Windows/X11/Wayland、读屏、高 DPI、release 性能或发布包验收。
 

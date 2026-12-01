@@ -11,9 +11,19 @@ use gpui::{
     App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{Icon, Locale, Theme, tokens};
+use crate::{Icon, Locale, Theme};
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Clickable non-final crumbs use the bold link weight; static crumbs and the
+/// current page stay regular.
+fn item_weight(last: bool, clickable: bool) -> gpui::FontWeight {
+    if !last && clickable {
+        gpui::FontWeight::BOLD
+    } else {
+        gpui::FontWeight::NORMAL
+    }
+}
 
 /// One breadcrumb level.
 #[derive(Clone)]
@@ -151,11 +161,14 @@ impl RenderOnce for Breadcrumb {
                         .truncate()
                         .when(last || clickable, |el| el.aria_label(full_label))
                         .when(last, |el| el.aria_description(locale.breadcrumb_current()))
-                        .when(!last, |el| el.font_weight(tokens::FONT_WEIGHT_PRIMARY))
-                        .text_color(rgb(if last {
-                            theme.regular_text()
-                        } else {
+                        // Upstream bolds clickable links, not every non-final
+                        // item: a static crumb keeps the regular weight and
+                        // color so position alone does not imply navigation.
+                        .font_weight(item_weight(last, clickable))
+                        .text_color(rgb(if !last && clickable {
                             theme.primary_text()
+                        } else {
+                            theme.regular_text()
                         }))
                         .when(clickable, |el| {
                             el.role(gpui::Role::Link)
@@ -185,7 +198,7 @@ impl RenderOnce for Breadcrumb {
                 } else {
                     div()
                         .mx(px(9.))
-                        .font_weight(tokens::FONT_WEIGHT_PRIMARY)
+                        .font_weight(gpui::FontWeight::BOLD)
                         .text_color(rgb(theme.disabled_text()))
                         .child(self.separator.clone())
                         .into_any_element()

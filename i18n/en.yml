@@ -30,8 +30,6 @@ timeline:
   label: Timeline
 result:
   label: Result
-descriptions:
-  label: Descriptions
 collapse:
   label: Collapse
 image:
@@ -70,6 +68,8 @@ tag:
 table:
   resize_column: Resize column
   move_column: Move column
+  row_details: Row details
+  child_rows: Child rows
   copy: Copy as markdown
   copied: Copied
   empty: No data

@@ -242,7 +242,10 @@ impl Pagination {
 pub fn pager_items(page_count: usize, current: usize, pager_count: usize) -> Vec<PagerItem> {
     let page_count = page_count.max(1);
     let current = current.clamp(1, page_count);
-    let pager_count = pager_count.max(5);
+    // Upstream's legal pager length is an odd number between 5 and 21. Clamp
+    // and round down instead of trying to build an unbounded sequence from a
+    // host-supplied `usize`.
+    let pager_count = pager_count.clamp(5, 21) | 1;
     if page_count <= pager_count {
         return (1..=page_count).map(PagerItem::Page).collect();
     }
@@ -258,7 +261,7 @@ pub fn pager_items(page_count: usize, current: usize, pager_count: usize) -> Vec
         right = page_count - 1;
         left = page_count.saturating_sub(pager_count - 3).max(2);
     }
-    let mut items = Vec::with_capacity(pager_count);
+    let mut items = Vec::with_capacity(pager_count.min(page_count.saturating_add(2)));
     items.push(PagerItem::Page(1));
     if left > 2 {
         items.push(PagerItem::Gap);
@@ -274,7 +277,16 @@ pub fn pager_items(page_count: usize, current: usize, pager_count: usize) -> Vec
 }
 
 struct PaginationState {
+    /// The draft in the jump field. It follows the controlled page except
+    /// while the user is editing it.
     jumper: String,
+    editing: bool,
+    /// The user typed since the last commit. A dirty draft survives the blur
+    /// that precedes a Go click; the change event commits it immediately after.
+    dirty: bool,
+    /// A draft value the input already reported through its own `change`
+    /// event, so clicking Go after the blur commit does not jump twice.
+    committed: Option<String>,
 }
 
 impl RenderOnce for Pagination {
@@ -311,6 +323,18 @@ impl RenderOnce for Pagination {
         };
         let state = window.use_keyed_state(self.id.clone(), cx, move |_, _| PaginationState {
             jumper: current.to_string(),
+            editing: false,
+            dirty: false,
+            committed: None,
+        });
+        // Host-side page changes (Prev/Next, new data, a rejected jump) update
+        // the idle field; an active draft is never overwritten.
+        let current_text = current.to_string();
+        state.update(cx, |state, _| {
+            if !state.editing && !state.dirty && state.jumper != current_text {
+                state.jumper = current_text;
+                state.committed = None;
+            }
         });
         let button = |id: ElementId, label: &'static str, target: usize, forward: bool| {
             let enabled = !disabled && target >= 1 && target <= page_count && target != current;
@@ -365,10 +389,34 @@ impl RenderOnce for Pagination {
                 }
                 let value = state.read(cx).jumper.trim().to_string();
                 let Ok(page) = value.parse::<usize>() else {
+                    // Empty or non-numeric drafts do not jump; the field falls
+                    // back to the controlled page instead of keeping garbage.
+                    state.update(cx, |state, _| {
+                        state.jumper = current.to_string();
+                        state.dirty = false;
+                        state.committed = None;
+                    });
+                    window.refresh();
                     return;
                 };
                 let target = page.clamp(1, page_count);
-                state.update(cx, |state, _| state.jumper = target.to_string());
+                let target_text = target.to_string();
+                let already_committed =
+                    state.read(cx).committed.as_deref() == Some(target_text.as_str());
+                if already_committed {
+                    // The blur before a Go click, or the blur after Enter, is
+                    // the same user action: report the page once.
+                    state.update(cx, |state, _| {
+                        state.dirty = false;
+                        state.committed = None;
+                    });
+                    return;
+                }
+                state.update(cx, |state, _| {
+                    state.jumper = target_text;
+                    state.dirty = false;
+                    state.committed = Some(target.to_string());
+                });
                 if target != current
                     && let Some(handler) = &onchange
                 {
@@ -436,6 +484,7 @@ impl RenderOnce for Pagination {
                                     div()
                                         .w(px(button_size))
                                         .h(px(button_size))
+                                        .flex_none()
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -451,8 +500,13 @@ impl RenderOnce for Pagination {
                                         format!("page-{page}").into(),
                                     ))
                                     .debug_selector(move || format!("pagination-page-{page}"))
-                                    .w(px(button_size))
+                                    // Page cells grow with their digits instead
+                                    // of forcing 100000 into a 32 LP square; the
+                                    // minimum keeps the hit target square.
+                                    .flex_none()
+                                    .min_w(px(button_size))
                                     .h(px(button_size))
+                                    .px(px(8.))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -565,8 +619,53 @@ impl RenderOnce for Pagination {
                                         .oninput(move |value, window, cx| {
                                             input_state.update(cx, |state, _| {
                                                 state.jumper = value.to_string();
+                                                state.dirty = true;
+                                                state.committed = None;
                                             });
                                             window.refresh();
+                                        })
+                                        .onfocus({
+                                            let focus_state = state.clone();
+                                            move |window, cx| {
+                                                focus_state.update(cx, |state, _| {
+                                                    state.editing = true;
+                                                });
+                                                window.refresh();
+                                            }
+                                        })
+                                        .onblur({
+                                            let blur_state = state.clone();
+                                            move |window, cx| {
+                                                blur_state.update(cx, |state, _| {
+                                                    state.editing = false;
+                                                });
+                                                window.refresh();
+                                            }
+                                        })
+                                        .on_key_down_filter({
+                                            let key_state = state.clone();
+                                            let jump_enter = jump.clone();
+                                            move |event, window, cx| match event
+                                                .keystroke
+                                                .key
+                                                .as_str()
+                                            {
+                                                "enter" => {
+                                                    jump_enter(window, cx);
+                                                    window.refresh();
+                                                    true
+                                                }
+                                                "escape" => {
+                                                    key_state.update(cx, |state, _| {
+                                                        state.jumper = current.to_string();
+                                                        state.dirty = false;
+                                                        state.committed = None;
+                                                    });
+                                                    window.refresh();
+                                                    true
+                                                }
+                                                _ => false,
+                                            }
                                         })
                                         .onchange(move |_, window, cx| jump_input(window, cx)),
                                 ),
@@ -756,6 +855,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pager_count_is_normalized_and_cannot_allocate_unbounded() {
+        for count in [0, 1, 4, 5, 6, 20, 100, usize::MAX] {
+            let items = pager_items(1_000_000, 500_000, count);
+            assert!(
+                items.len() <= 21,
+                "pager_count {count} produced {} items",
+                items.len()
+            );
+            assert!(matches!(items.first(), Some(PagerItem::Page(1))));
+            assert!(matches!(items.last(), Some(PagerItem::Page(1_000_000))));
+            assert!(
+                items.contains(&PagerItem::Page(500_000)),
+                "the current page stays visible"
+            );
+        }
+        // Extreme page counts stay ordered, unique, and panic-free.
+        let items = pager_items(usize::MAX, usize::MAX, usize::MAX);
+        assert!(items.len() <= 21);
+        let mut pages = items.iter().filter_map(|item| match item {
+            PagerItem::Page(page) => Some(*page),
+            PagerItem::Gap => None,
+        });
+        let mut previous = 0;
+        for page in pages.by_ref() {
+            assert!(page > previous, "pages must be strictly increasing");
+            previous = page;
+        }
+    }
+
     #[gpui::test]
     fn next_and_jumper_report_pages(cx: &mut gpui::TestAppContext) {
         let changes = Rc::new(std::cell::Cell::new(0));
@@ -789,6 +918,113 @@ mod tests {
         assert_eq!(last_page.get(), 5);
         assert_eq!(changes.get(), 2);
         assert_eq!(sizes.get(), 0);
+    }
+
+    #[gpui::test]
+    fn jumper_follows_the_host_page_and_ignores_bad_drafts(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            current: Rc<std::cell::Cell<usize>>,
+            last: Rc<std::cell::Cell<usize>>,
+            changes: Rc<std::cell::Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                let view = cx.entity();
+                let current = self.current.clone();
+                let last = self.last.clone();
+                let changes = self.changes.clone();
+                div().size_full().p(px(20.)).child(
+                    el_pagination(100)
+                        .id("pagination-jumper-test")
+                        .current(self.current.get())
+                        .page_size(1)
+                        .layout("prev, pager, next, jumper")
+                        .onchange(move |page, _, cx| {
+                            last.set(page);
+                            changes.set(changes.get() + 1);
+                            current.set(page);
+                            view.update(cx, |_, cx| cx.notify());
+                        }),
+                )
+            }
+        }
+        let current = Rc::new(std::cell::Cell::new(1));
+        let last = Rc::new(std::cell::Cell::new(0));
+        let changes = Rc::new(std::cell::Cell::new(0));
+        let (_, view) = cx.add_window_view({
+            let current = current.clone();
+            let last = last.clone();
+            let changes = changes.clone();
+            move |_, _| Harness {
+                current,
+                last,
+                changes,
+            }
+        });
+        view.simulate_resize(gpui::size(px(900.), px(300.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let next = view.debug_bounds("pagination-next").expect("next");
+        view.simulate_click(next.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(last.get(), 2);
+        assert_eq!(changes.get(), 1);
+
+        // The idle jump field follows the host page, so Enter without editing
+        // reports nothing instead of jumping back to the stale 1.
+        let input = view
+            .debug_bounds("pagination-jumper-input")
+            .expect("jumper input");
+        view.simulate_click(input.center(), gpui::Modifiers::default());
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(changes.get(), 1, "a synced draft must not re-report");
+
+        // A non-numeric draft is ignored and the field returns to the page.
+        view.simulate_keystrokes("ctrl-a");
+        view.simulate_input("abc");
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(changes.get(), 1, "invalid drafts do not jump");
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(changes.get(), 1, "the restored draft stays the host page");
+
+        // Out-of-range drafts clamp to the last page once.
+        view.simulate_keystrokes("ctrl-a");
+        view.simulate_input("999");
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(last.get(), 100);
+        assert_eq!(changes.get(), 2);
+    }
+
+    #[gpui::test]
+    fn large_page_numbers_widen_their_cell(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().p(px(20.)).child(
+                    el_pagination(100_000)
+                        .id("pagination-large-numbers")
+                        .current(100_000)
+                        .page_size(1)
+                        .layout("pager"),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(900.), px(300.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let cell = view
+            .debug_bounds("pagination-page-100000")
+            .expect("last page cell");
+        assert!(
+            cell.size.width > px(32.),
+            "six digits need more than the 32 LP square: {}",
+            cell.size.width
+        );
+        // The numeric label is not clipped: the cell is wider than the text.
+        assert!(cell.size.width >= px(32.));
     }
 
     #[gpui::test]

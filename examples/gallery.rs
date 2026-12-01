@@ -139,7 +139,6 @@ enum Page {
     Timeline,
     Tour,
     Result,
-    Descriptions,
     Collapse,
     Image,
     InfiniteScroll,
@@ -186,7 +185,7 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 65] = [
+    const ALL: [Self; 64] = [
         Self::Init,
         Self::Button,
         Self::Calendar,
@@ -208,7 +207,6 @@ impl Page {
         Self::Timeline,
         Self::Tour,
         Self::Result,
-        Self::Descriptions,
         Self::Collapse,
         Self::Image,
         Self::InfiniteScroll,
@@ -277,7 +275,6 @@ impl Page {
             Self::Timeline => &s.timeline_intro,
             Self::Tour => &s.tour_intro,
             Self::Result => &s.result_intro,
-            Self::Descriptions => &s.descriptions_intro,
             Self::Collapse => &s.collapse_intro,
             Self::Image => &s.image_intro,
             Self::InfiniteScroll => &s.infinite_scroll_intro,
@@ -347,7 +344,6 @@ impl Page {
             Self::Timeline => "timeline",
             Self::Tour => "tour",
             Self::Result => "result",
-            Self::Descriptions => "descriptions",
             Self::Collapse => "collapse",
             Self::Image => "image",
             Self::InfiniteScroll => "infinite-scroll",
@@ -417,7 +413,6 @@ impl Page {
             Self::Timeline => &s.timeline_page,
             Self::Tour => &s.tour_page,
             Self::Result => &s.result_page,
-            Self::Descriptions => &s.descriptions_page,
             Self::Collapse => &s.collapse_page,
             Self::Image => &s.image_page,
             Self::InfiniteScroll => &s.infinite_scroll_page,
@@ -493,7 +488,6 @@ impl Page {
             Self::Timeline => &["el-timeline", "el-timeline-item"],
             Self::Tour => &["el-tour", "el-tour-step"],
             Self::Result => &["el-result"],
-            Self::Descriptions => &["el-descriptions", "el-descriptions-item"],
             Self::Collapse => &["el-collapse", "el-collapse-item"],
             Self::Image => &["el-image"],
             Self::InfiniteScroll => &["v-infinite-scroll"],
@@ -652,7 +646,6 @@ impl Render for Gallery {
                                                 Page::Timeline,
                                                 Page::Tour,
                                                 Page::Result,
-                                                Page::Descriptions,
                                                 Page::Collapse,
                                                 Page::Image,
                                                 Page::InfiniteScroll,
@@ -738,7 +731,6 @@ impl Render for Gallery {
             Page::Timeline => self.timelines(s, cx),
             Page::Tour => self.tours(s, cx),
             Page::Result => self.results(s, cx),
-            Page::Descriptions => self.descriptions(s, cx),
             Page::Collapse => self.collapses(s, cx),
             Page::Image => self.images(s, cx),
             Page::InfiniteScroll => self.infinite_scrolls(s, cx),

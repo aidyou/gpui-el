@@ -193,6 +193,9 @@ impl<T> Rows<T> {
 }
 
 type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
+
+/// A disclosure toggle shared by the pointer and keyboard handlers.
+type DisclosureAction = Rc<dyn Fn(&mut Window, &mut App)>;
 type RowKey<T> = Rc<dyn Fn(&T) -> ElementId>;
 type SortChange = Rc<dyn Fn(Option<TableSort>, &mut Window, &mut App)>;
 type SelectionChange = Rc<dyn Fn(&[ElementId], &mut Window, &mut App)>;
@@ -3019,6 +3022,29 @@ impl<T: 'static> RenderOnce for Table<T> {
                         let click_state = detail_state_cell.clone();
                         let click_key = row_id.clone();
                         let click_handler = row_expand_handler.clone();
+                        // One action serves pointer and keyboard, with its own
+                        // name and expanded state for assistive technology.
+                        let action: DisclosureAction = Rc::new(move |window, cx| {
+                            let next = !expanded;
+                            if !detail_controlled && let Some(state) = &click_state {
+                                state.update(cx, |state, cx| {
+                                    if next {
+                                        state.expanded.insert(click_key.clone());
+                                    } else {
+                                        state.expanded.remove(&click_key);
+                                    }
+                                    cx.notify();
+                                });
+                            }
+                            if let Some(handler) = &click_handler {
+                                handler(&click_key, next, window, cx);
+                            }
+                            cx.stop_propagation();
+                            cx.notify(owner);
+                            window.refresh();
+                        });
+                        let click_action = action.clone();
+                        let focus_color = row_theme.colors().focus;
                         row_base = row_base.child(
                             div()
                                 .id(ElementId::NamedChild(
@@ -3032,29 +3058,32 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 .flex()
                                 .items_center()
                                 .justify_center()
+                                .role(gpui::Role::Button)
+                                .aria_label(locale.table_messages().row_details.clone())
+                                .aria_expanded(expanded)
+                                .focusable()
+                                .tab_stop(true)
+                                .focus_visible(move |style| {
+                                    style.shadow(vec![gpui::BoxShadow {
+                                        color: focus_color,
+                                        offset: gpui::point(px(0.), px(0.)),
+                                        blur_radius: px(0.),
+                                        spread_radius: px(1.),
+                                        inset: false,
+                                    }])
+                                })
                                 .child(Icon::named("caret-right").size(12.).rotate(if expanded {
                                     std::f32::consts::FRAC_PI_2
                                 } else {
                                     0.
                                 }))
-                                .on_click(move |_, window, cx| {
-                                    let next = !expanded;
-                                    if !detail_controlled && let Some(state) = &click_state {
-                                        state.update(cx, |state, cx| {
-                                            if next {
-                                                state.expanded.insert(click_key.clone());
-                                            } else {
-                                                state.expanded.remove(&click_key);
-                                            }
-                                            cx.notify();
-                                        });
+                                .on_click(move |_, window, cx| click_action(window, cx))
+                                .on_key_down(move |event, window, cx| {
+                                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                        action(window, cx);
+                                        window.prevent_default();
+                                        cx.stop_propagation();
                                     }
-                                    if let Some(handler) = &click_handler {
-                                        handler(&click_key, next, window, cx);
-                                    }
-                                    cx.stop_propagation();
-                                    cx.notify(owner);
-                                    window.refresh();
                                 }),
                         );
                     }
@@ -3069,6 +3098,27 @@ impl<T: 'static> RenderOnce for Table<T> {
                             let click_state = tree_state_cell.clone();
                             let click_key = tree_key.clone();
                             let click_handler = tree_expand_handler.clone();
+                            let action: DisclosureAction = Rc::new(move |window, cx| {
+                                let next = !expanded;
+                                if !tree_controlled && let Some(state) = &click_state {
+                                    state.update(cx, |state, cx| {
+                                        if next {
+                                            state.expanded.insert(click_key.clone());
+                                        } else {
+                                            state.expanded.remove(&click_key);
+                                        }
+                                        cx.notify();
+                                    });
+                                }
+                                if let Some(handler) = &click_handler {
+                                    handler(&click_key, next, window, cx);
+                                }
+                                cx.stop_propagation();
+                                cx.notify(owner);
+                                window.refresh();
+                            });
+                            let click_action = action.clone();
+                            let focus_color = row_theme.colors().focus;
                             row_base = row_base.child(
                                 div()
                                     .id(ElementId::NamedChild(
@@ -3082,6 +3132,20 @@ impl<T: 'static> RenderOnce for Table<T> {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .role(gpui::Role::Button)
+                                    .aria_label(locale.table_messages().child_rows.clone())
+                                    .aria_expanded(expanded)
+                                    .focusable()
+                                    .tab_stop(true)
+                                    .focus_visible(move |style| {
+                                        style.shadow(vec![gpui::BoxShadow {
+                                            color: focus_color,
+                                            offset: gpui::point(px(0.), px(0.)),
+                                            blur_radius: px(0.),
+                                            spread_radius: px(1.),
+                                            inset: false,
+                                        }])
+                                    })
                                     .child(Icon::named("caret-right").size(12.).rotate(
                                         if expanded {
                                             std::f32::consts::FRAC_PI_2
@@ -3089,24 +3153,14 @@ impl<T: 'static> RenderOnce for Table<T> {
                                             0.
                                         },
                                     ))
-                                    .on_click(move |_, window, cx| {
-                                        let next = !expanded;
-                                        if !tree_controlled && let Some(state) = &click_state {
-                                            state.update(cx, |state, cx| {
-                                                if next {
-                                                    state.expanded.insert(click_key.clone());
-                                                } else {
-                                                    state.expanded.remove(&click_key);
-                                                }
-                                                cx.notify();
-                                            });
+                                    .on_click(move |_, window, cx| click_action(window, cx))
+                                    .on_key_down(move |event, window, cx| {
+                                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                        {
+                                            action(window, cx);
+                                            window.prevent_default();
+                                            cx.stop_propagation();
                                         }
-                                        if let Some(handler) = &click_handler {
-                                            handler(&click_key, next, window, cx);
-                                        }
-                                        cx.stop_propagation();
-                                        cx.notify(owner);
-                                        window.refresh();
                                     }),
                             );
                         } else {
@@ -5606,6 +5660,56 @@ mod tests {
         assert!(events[0].1);
         assert!(events[1].1);
         assert!(!events[2].1);
+    }
+
+    #[gpui::test]
+    fn table_disclosure_toggles_activate_from_the_keyboard(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            events: Rc<RefCell<Vec<(ElementId, bool)>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let events = self.events.clone();
+                div().w(px(420.)).child(
+                    el_table(tree_rows())
+                        .id("tree-keyboard-test")
+                        .row_key(|row: &TreeNode| ElementId::Name(format!("id-{}", row.id).into()))
+                        .tree_parent(|row| {
+                            row.parent
+                                .map(|id| ElementId::Name(format!("id-{id}").into()))
+                        })
+                        .on_tree_expand(move |key, expanded, _, _| {
+                            events.borrow_mut().push((key.clone(), expanded));
+                        })
+                        .column(
+                            Column::<TreeNode>::new("Name")
+                                .text(|row: &TreeNode, _| row.label.into()),
+                        ),
+                )
+            }
+        }
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let events = events.clone();
+            move |_, _| Harness { events }
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let toggle = view.debug_bounds("table-tree-toggle-0").unwrap();
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(events.borrow().len(), 1);
+        // The toggle keeps focus and Enter collapses the same row.
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(events.borrow().len(), 2);
+        assert!(!events.borrow()[1].1);
+        assert!(view.debug_bounds("table-row-1").is_none());
+        // Space expands it again; the pointer path never fired a second event.
+        view.simulate_keystrokes("space");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(events.borrow().len(), 3);
+        assert!(events.borrow()[2].1);
+        assert!(view.debug_bounds("table-row-1").is_some());
     }
 
     #[gpui::test]

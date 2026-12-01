@@ -187,24 +187,6 @@ fn gallery_result_page_renders_feedback(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn gallery_descriptions_page_renders_fields(cx: &mut gpui::TestAppContext) {
-    let (_, view) = cx.add_window_view(|_, cx| {
-        Locale::English.set(cx);
-        cx.set_reduce_motion(true);
-        let gallery = Gallery {
-            page: Page::Descriptions,
-            ..Gallery::default()
-        };
-        gallery.apply_theme(cx);
-        gallery
-    });
-    view.simulate_resize(size(px(1040.), px(660.)));
-    view.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(view.debug_bounds("descriptions").is_some());
-    assert!(view.debug_bounds("description-item").is_some());
-}
-
-#[gpui::test]
 fn gallery_collapse_page_renders_and_toggles(cx: &mut gpui::TestAppContext) {
     let (_, view) = cx.add_window_view(|_, cx| {
         Locale::English.set(cx);

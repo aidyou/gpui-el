@@ -60,7 +60,9 @@ impl Card {
             body: None,
             footer_label: None,
             footer: None,
-            padding: 20.,
+            // Desktop density: 16 LP body/horizontal padding instead of the
+            // upstream 20; header and footer keep a compact vertical inset.
+            padding: 16.,
             body_max_height: None,
             shadow: CardShadow::Always,
             accessibility_label: None,
@@ -106,7 +108,9 @@ impl Card {
         self
     }
 
-    /// Sets header, body, and footer padding in logical pixels.
+    /// Sets the body and horizontal header/footer padding in logical pixels.
+    /// Header and footer also keep a compact 8 LP vertical inset and a 40 LP
+    /// minimum height, so action rows stay denser than the body.
     pub fn padding(mut self, padding: f32) -> Self {
         self.padding = padding.max(0.);
         self
@@ -154,7 +158,9 @@ impl RenderOnce for Card {
         let locale = Locale::current(cx);
         let colors = theme.colors();
         let padding = self.padding;
-        let region_padding = (padding - 2.).max(0.);
+        // Header/footer are regions, not body: a smaller vertical inset keeps a
+        // text title and a 32 LP action row from inflating the card.
+        let region_vertical = 8.;
         let shadow = theme.shadow_light();
         let mut root = div()
             .id(self.id.clone())
@@ -179,7 +185,10 @@ impl RenderOnce for Card {
                 div()
                     .debug_selector(|| "card-header".into())
                     .px(px(padding))
-                    .py(px(region_padding))
+                    .py(px(region_vertical))
+                    .min_h(px(40.))
+                    .flex()
+                    .items_center()
                     .border_b_1()
                     .border_color(colors.border_light)
                     .child(header),
@@ -189,10 +198,14 @@ impl RenderOnce for Card {
                 div()
                     .debug_selector(|| "card-header".into())
                     .px(px(padding))
-                    .py(px(region_padding))
+                    .py(px(region_vertical))
+                    .min_h(px(40.))
+                    .flex()
+                    .items_center()
                     .border_b_1()
                     .border_color(colors.border_light)
                     .text_size(px(tokens::font_size::MEDIUM))
+                    .line_height(px(22.))
                     .font_weight(tokens::FONT_WEIGHT_PRIMARY)
                     .child(label),
             );
@@ -216,7 +229,10 @@ impl RenderOnce for Card {
                 div()
                     .debug_selector(|| "card-footer".into())
                     .px(px(padding))
-                    .py(px(region_padding))
+                    .py(px(region_vertical))
+                    .min_h(px(40.))
+                    .flex()
+                    .items_center()
                     .border_t_1()
                     .border_color(colors.border_light)
                     .child(footer),
@@ -226,7 +242,10 @@ impl RenderOnce for Card {
                 div()
                     .debug_selector(|| "card-footer".into())
                     .px(px(padding))
-                    .py(px(region_padding))
+                    .py(px(region_vertical))
+                    .min_h(px(40.))
+                    .flex()
+                    .items_center()
                     .border_t_1()
                     .border_color(colors.border_light)
                     .child(label),
@@ -243,11 +262,43 @@ mod tests {
     #[test]
     fn defaults_match_theme_chalk() {
         let card = el_card();
-        assert_eq!(card.padding, 20.);
+        assert_eq!(card.padding, 16.);
         assert_eq!(card.shadow, CardShadow::Always);
         assert!(card.header.is_none());
         assert!(card.body.is_none());
         assert!(card.footer.is_none());
+    }
+
+    #[gpui::test]
+    fn header_stays_compact_while_the_body_keeps_its_padding(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).child(
+                    el_card()
+                        .id("card-density")
+                        .header_label("Title")
+                        .body(div().debug_selector(|| "card-content".into()).child("Body")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(600.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let card = view.debug_bounds("card").expect("card");
+        let header = view.debug_bounds("card-header").expect("card header");
+        assert!(
+            header.size.height >= px(38.) && header.size.height <= px(44.),
+            "a text header is a compact region: {}",
+            header.size.height
+        );
+        let content = view
+            .debug_bounds("card-content")
+            .expect("card body content");
+        assert!(
+            content.left() - card.left() >= px(16.),
+            "body keeps its horizontal padding"
+        );
     }
 
     #[test]

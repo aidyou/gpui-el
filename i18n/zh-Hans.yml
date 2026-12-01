@@ -30,8 +30,6 @@ timeline:
   label: 时间线
 result:
   label: 结果
-descriptions:
-  label: 描述列表
 collapse:
   label: 折叠面板
 image:
@@ -70,6 +68,8 @@ tag:
 table:
   resize_column: 调整列宽
   move_column: 移动列
+  row_details: 行详情
+  child_rows: 子行
   copy: 复制为 Markdown
   copied: 复制成功
   empty: 暂无数据

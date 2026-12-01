@@ -718,8 +718,14 @@ impl RenderOnce for Tabs {
                         .iter()
                         .position(|(name, _)| Some(name) == state.read(cx).active.as_ref())
                         .unwrap_or(0);
-                    let forward = matches!(event.keystroke.key.as_ref(), "right" | "down");
-                    let backward = matches!(event.keystroke.key.as_ref(), "left" | "up");
+                    // Horizontal strips move with Left/Right, vertical strips
+                    // with Up/Down, like the platform's tab controls.
+                    let key = event.keystroke.key.as_str();
+                    let (forward, backward) = if vertical {
+                        (key == "down", key == "up")
+                    } else {
+                        (key == "right", key == "left")
+                    };
                     let next = if forward || backward {
                         let mut candidate = index;
                         for _ in 0..panes.len() {
@@ -1499,6 +1505,60 @@ mod tests {
         view.simulate_click(disabled.center(), gpui::Modifiers::default());
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("pane-active-1").is_some());
+    }
+
+    #[gpui::test]
+    fn arrow_keys_follow_the_tab_axis(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            vertical: bool,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let position = if self.vertical {
+                    TabsPosition::Left
+                } else {
+                    TabsPosition::Top
+                };
+                div().p(px(20.)).child(
+                    el_tabs()
+                        .id(("axis-tabs", self.vertical as u32))
+                        .position(position)
+                        .pane(TabPane::new("first", "First").content("First pane"))
+                        .pane(TabPane::new("second", "Second").content("Second pane")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness { vertical: false });
+        view.simulate_resize(gpui::size(px(600.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let first = view.debug_bounds("tab-0").expect("first tab");
+        view.simulate_click(first.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_keystrokes("down");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("pane-active-0").is_some(),
+            "a horizontal strip ignores Up/Down"
+        );
+        view.simulate_keystrokes("right");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("pane-active-1").is_some());
+
+        let (_, vertical) = cx.add_window_view(|_, _| Harness { vertical: true });
+        vertical.simulate_resize(gpui::size(px(600.), px(400.)));
+        vertical.update(|window, cx| window.draw(cx).clear(cx));
+        let first = vertical.debug_bounds("tab-0").expect("first tab");
+        vertical.simulate_click(first.center(), gpui::Modifiers::default());
+        vertical.update(|window, cx| window.draw(cx).clear(cx));
+        vertical.simulate_keystrokes("right");
+        vertical.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            vertical.debug_bounds("pane-active-0").is_some(),
+            "a vertical strip ignores Left/Right"
+        );
+        vertical.simulate_keystrokes("down");
+        vertical.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(vertical.debug_bounds("pane-active-1").is_some());
     }
 
     #[gpui::test]

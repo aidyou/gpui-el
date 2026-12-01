@@ -14,7 +14,6 @@ pub(super) mod collapse;
 pub(super) mod color_picker;
 pub(super) mod container;
 pub(super) mod date_picker;
-pub(super) mod descriptions;
 pub(super) mod dialog;
 pub(super) mod drawer;
 pub(super) mod dropdown;

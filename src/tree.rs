@@ -14,8 +14,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, RenderOnce,
-    SharedString, Window, div, prelude::*, px, rgb,
+    AnyElement, App, Div, ElementId, Entity, FocusHandle, Hsla, IntoElement, KeyDownEvent,
+    RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{CascaderOption, Icon, Locale, Theme, el_checkbox, el_input, tokens};
@@ -63,6 +63,9 @@ struct VisibleRow {
     path: Vec<SharedString>,
     has_children: bool,
     parent: Option<SharedString>,
+    /// For every level up to and including this row, whether that node is the
+    /// last visible sibling. Drives the optional connector lines.
+    last_flags: Vec<bool>,
 }
 
 #[derive(Clone)]
@@ -300,23 +303,28 @@ impl TreeState {
 }
 
 fn flatten_visible(nodes: &[TreeNode], expanded: &BTreeSet<SharedString>) -> Vec<VisibleRow> {
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         nodes: &[TreeNode],
         expanded: &BTreeSet<SharedString>,
         depth: usize,
         prefix: &[SharedString],
         parent: Option<&SharedString>,
+        parent_flags: &[bool],
         out: &mut Vec<VisibleRow>,
     ) {
-        for node in nodes {
+        for (index, node) in nodes.iter().enumerate() {
             let mut path = prefix.to_vec();
             path.push(node.value().clone());
+            let mut flags = parent_flags.to_vec();
+            flags.push(index + 1 == nodes.len());
             out.push(VisibleRow {
                 node: node.clone(),
                 depth,
                 path: path.clone(),
                 has_children: !node.child_options().is_empty(),
                 parent: parent.cloned(),
+                last_flags: flags.clone(),
             });
             if expanded.contains(node.value()) {
                 walk(
@@ -325,14 +333,80 @@ fn flatten_visible(nodes: &[TreeNode], expanded: &BTreeSet<SharedString>) -> Vec
                     depth + 1,
                     &path,
                     Some(node.value()),
+                    &flags,
                     out,
                 );
             }
         }
     }
     let mut out = Vec::new();
-    walk(nodes, expanded, 0, &[], None, &mut out);
+    walk(nodes, expanded, 0, &[], None, &[], &mut out);
     out
+}
+
+/// Dashed geometry for the optional tree connectors: `│` through ancestors
+/// that still have visible siblings, `├`/`└` into the row itself. The segments
+/// are plain divs so they never join the text, hit testing, or clipboard.
+fn connector_lines(row: &VisibleRow, color: Hsla) -> Div {
+    let mut lines = div()
+        .relative()
+        .flex_none()
+        .h(px(ROW_HEIGHT))
+        .w(px(row.depth as f32 * INDENT));
+    let half = ROW_HEIGHT / 2.;
+    for level in 0..row.depth {
+        let x = level as f32 * INDENT + INDENT / 2.;
+        let last = row.last_flags.get(level).copied().unwrap_or(true);
+        if level + 1 == row.depth {
+            let vertical = if last { half } else { ROW_HEIGHT };
+            lines = lines
+                .child(dashed_line(x, 0., 1., vertical, color))
+                .child(dashed_line(x, half - 0.5, INDENT / 2., 1., color));
+        } else if !last {
+            lines = lines.child(dashed_line(x, 0., 1., ROW_HEIGHT, color));
+        }
+    }
+    lines
+}
+
+/// One dashed 1 LP line: 2 LP ink, 2 LP gap, repeated along `length`.
+fn dashed_line(x: f32, y: f32, width: f32, length: f32, color: Hsla) -> Div {
+    let vertical = width <= 1.;
+    let mut line = if vertical {
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(1.))
+            .h(px(length))
+    } else {
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(width))
+            .h(px(1.))
+    };
+    line = line.flex().when(vertical, |el| el.flex_col());
+    let mut offset = 0.;
+    while offset < length {
+        let ink = (length - offset).min(2.);
+        let segment = if vertical {
+            div().flex_none().w(px(1.)).h(px(ink))
+        } else {
+            div().flex_none().w(px(ink)).h(px(1.))
+        };
+        line = line.child(segment.bg(color));
+        if offset + ink < length {
+            line = line.child(if vertical {
+                div().flex_none().w(px(1.)).h(px(2.))
+            } else {
+                div().flex_none().w(px(2.)).h(px(1.))
+            });
+        }
+        offset += ink + 2.;
+    }
+    line
 }
 
 fn find_node<'a>(nodes: &'a [TreeNode], key: &SharedString) -> Option<&'a TreeNode> {
@@ -392,65 +466,120 @@ fn flatten_filtered(
     query: &str,
     matcher: Option<&FilterMethod>,
 ) -> Vec<VisibleRow> {
-    fn matches(node: &TreeNode, query: &str, matcher: Option<&FilterMethod>) -> bool {
-        matcher.is_some_and(|matcher| matcher(node, query))
-            || node.label().to_lowercase().contains(&query.to_lowercase())
-            || node.value().to_lowercase().contains(&query.to_lowercase())
-    }
-    fn contains_match(node: &TreeNode, query: &str, matcher: Option<&FilterMethod>) -> bool {
-        matches(node, query, matcher)
-            || node
-                .child_options()
-                .iter()
-                .any(|child| contains_match(child, query, matcher))
-    }
-    fn walk(
-        nodes: &[TreeNode],
-        expanded: &BTreeSet<SharedString>,
-        query: &str,
-        matcher: Option<&FilterMethod>,
-        depth: usize,
-        prefix: &[SharedString],
-        out: &mut Vec<VisibleRow>,
-    ) {
-        for node in nodes {
-            let child_matches = node
-                .child_options()
-                .iter()
-                .any(|child| contains_match(child, query, matcher));
-            if !matches(node, query, matcher) && !child_matches {
-                continue;
-            }
-            let mut path = prefix.to_vec();
-            path.push(node.value().clone());
-            out.push(VisibleRow {
-                node: node.clone(),
-                depth,
-                path: path.clone(),
-                has_children: !node.child_options().is_empty(),
-                parent: prefix.last().cloned(),
-            });
-            if expanded.contains(node.value()) {
-                walk(
-                    node.child_options(),
-                    expanded,
-                    query,
-                    matcher,
-                    depth + 1,
-                    &path,
-                    out,
-                );
+    let lowered = query.to_lowercase();
+    fn matches(node: &TreeNode, raw: &str, lower: &str, matcher: Option<&FilterMethod>) -> bool {
+        match matcher {
+            // An explicit host predicate decides alone: a deliberate false must
+            // not be overridden by the default label/value match.
+            Some(matcher) => matcher(node, raw),
+            None => {
+                node.label().to_lowercase().contains(lower)
+                    || node.value().to_lowercase().contains(lower)
             }
         }
     }
+    /// Appends the visible rows in order and returns whether this subtree has
+    /// a match. Descendants under a collapsed ancestor are collected too, so a
+    /// deep match is reachable without mutating the user's expanded set.
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        nodes: &[TreeNode],
+        expanded: &BTreeSet<SharedString>,
+        raw: &str,
+        lower: &str,
+        matcher: Option<&FilterMethod>,
+        depth: usize,
+        prefix: &[SharedString],
+        parent_flags: &[bool],
+        out: &mut Vec<VisibleRow>,
+    ) -> bool {
+        // Collect each child's projected rows first: the last visible sibling
+        // is only known after the whole sibling list is filtered.
+        let mut entries: Vec<(bool, Vec<VisibleRow>)> = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let self_match = matches(node, raw, lower, matcher);
+            let mut path = prefix.to_vec();
+            path.push(node.value().clone());
+            let mut flags = parent_flags.to_vec();
+            // Patched to the real value once visible siblings are counted.
+            flags.push(false);
+            let mut child_rows = Vec::new();
+            let child_match = walk(
+                node.child_options(),
+                expanded,
+                raw,
+                lower,
+                matcher,
+                depth + 1,
+                &path,
+                &flags,
+                &mut child_rows,
+            );
+            let visible = self_match || child_match;
+            let mut rows = Vec::new();
+            if visible {
+                rows.push(VisibleRow {
+                    node: node.clone(),
+                    depth,
+                    path,
+                    has_children: !node.child_options().is_empty(),
+                    parent: prefix.last().cloned(),
+                    last_flags: flags,
+                });
+                // A collapsed branch stays closed until the query is cleared,
+                // but its matching path is shown while filtering.
+                if expanded.contains(node.value()) || child_match {
+                    rows.extend(child_rows);
+                }
+            }
+            entries.push((visible, rows));
+        }
+        let last_visible = entries.iter().rposition(|(visible, _)| *visible);
+        let mut any = false;
+        for (index, (visible, rows)) in entries.into_iter().enumerate() {
+            if !visible {
+                continue;
+            }
+            any = true;
+            let last = last_visible == Some(index);
+            for mut row in rows {
+                if let Some(slot) = row.last_flags.get_mut(depth) {
+                    *slot = last;
+                }
+                out.push(row);
+            }
+        }
+        any
+    }
     let mut out = Vec::new();
-    walk(nodes, expanded, query, matcher, 0, &[], &mut out);
+    walk(
+        nodes,
+        expanded,
+        query,
+        &lowered,
+        matcher,
+        0,
+        &[],
+        &[],
+        &mut out,
+    );
     out
 }
 
 fn visible_window(rows_len: usize, offset: f32, max_height: f32) -> (usize, usize) {
+    if rows_len == 0 {
+        return (0, 0);
+    }
+    // Filtering can shrink the list under a stale scroll offset. Clamp to the
+    // real content height, then to the last row, so the first painted frame
+    // still shows rows instead of an empty placeholder.
+    let content_height = rows_len as f32 * ROW_HEIGHT;
+    let max_offset = (content_height - max_height).max(0.);
+    let offset = offset.clamp(0., max_offset);
     let visible = (max_height / ROW_HEIGHT).ceil() as usize + 4;
-    let first = ((offset / ROW_HEIGHT).floor().max(0.) as usize).saturating_sub(2);
+    let first = ((offset / ROW_HEIGHT).floor() as usize)
+        .saturating_sub(2)
+        .min(rows_len - 1);
     (first, (first + visible).min(rows_len))
 }
 
@@ -542,6 +671,8 @@ pub struct Tree {
     multiple: bool,
     disabled: bool,
     show_checkbox: bool,
+    /// Draws dashed connector lines for the visible hierarchy; off by default.
+    show_lines: bool,
     filterable: bool,
     filter: Option<String>,
     default_filter: String,
@@ -567,6 +698,7 @@ impl Default for Tree {
             multiple: false,
             disabled: false,
             show_checkbox: false,
+            show_lines: false,
             filterable: false,
             filter: None,
             default_filter: String::new(),
@@ -620,6 +752,14 @@ impl Tree {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Draws `│`, `├` and `└` connector lines for the projected hierarchy
+    /// (filtered rows included). Off by default; lines never join selection,
+    /// clipboard, or the accessibility tree.
+    pub fn show_lines(mut self, show: bool) -> Self {
+        self.show_lines = show;
         self
     }
 
@@ -840,7 +980,11 @@ impl RenderOnce for Tree {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .pl(px(8. + row.depth as f32 * INDENT))
+                .pl(px(if self.show_lines {
+                    8.
+                } else {
+                    8. + row.depth as f32 * INDENT
+                }))
                 .pr(px(8.))
                 .text_size(px(14.))
                 .whitespace_nowrap()
@@ -888,6 +1032,9 @@ impl RenderOnce for Tree {
                     }
                     window.refresh();
                 });
+            if self.show_lines && row.depth > 0 {
+                item = item.child(connector_lines(row, rgb(theme.border(false)).into()));
+            }
             if self.show_checkbox {
                 let check = checkbox_state(&row.node, &selected);
                 let checkbox_key = key.clone();
@@ -1102,6 +1249,65 @@ mod tests {
         assert_eq!(open[0].node.value().as_ref(), "src");
         assert_eq!(open[1].depth, 1);
         assert_eq!(open[1].parent.as_deref(), Some("src"));
+    }
+
+    #[test]
+    fn connector_flags_follow_visible_siblings() {
+        let mut expanded = BTreeSet::new();
+        expanded.insert(SharedString::from("src"));
+        let rows = flatten_visible(&nodes(), &expanded);
+        // src still has readme after it; main still has lib after it.
+        assert_eq!(rows[1].last_flags, [false, false]);
+        assert_eq!(rows[2].last_flags, [false, true]);
+        assert_eq!(rows[3].last_flags, [true]);
+        // Filtering projects only visible siblings: src and main are both last
+        // in the filtered view even though readme/lib exist.
+        let rows = flatten_filtered(&nodes(), &expanded, "main", None);
+        assert_eq!(rows[1].last_flags, [true, true]);
+        assert!(!el_tree().show_lines);
+        assert!(el_tree().show_lines(true).show_lines);
+    }
+
+    #[test]
+    fn filtering_defers_to_the_host_predicate_and_reveals_deep_matches() {
+        let expanded = BTreeSet::new();
+        // The default matcher matches labels; a host predicate that rejects
+        // everything must win instead of the label match leaking through.
+        let reject: FilterMethod = Rc::new(|_, _| false);
+        let rows = flatten_filtered(&nodes(), &expanded, "main", Some(&reject));
+        assert!(
+            rows.is_empty(),
+            "a host false must not fall back to the label match"
+        );
+        // A deep match is visible even though its ancestors are collapsed.
+        let rows = flatten_filtered(&nodes(), &expanded, "main", None);
+        let values: Vec<_> = rows
+            .iter()
+            .map(|row| row.node.value().to_string())
+            .collect();
+        assert_eq!(values, ["src", "main"]);
+        assert_eq!(rows[1].depth, 1);
+        assert_eq!(rows[1].parent.as_deref(), Some("src"));
+        // The caller's expanded set is untouched, so clearing restores it.
+        assert!(expanded.is_empty());
+        let accept: FilterMethod = Rc::new(|node, query| node.value().as_ref() == query);
+        let rows = flatten_filtered(&nodes(), &expanded, "lib", Some(&accept));
+        let values: Vec<_> = rows
+            .iter()
+            .map(|row| row.node.value().to_string())
+            .collect();
+        assert_eq!(values, ["src", "lib"]);
+    }
+
+    #[test]
+    fn virtual_window_clamps_a_stale_offset_after_filtering() {
+        assert_eq!(visible_window(0, 500., 320.), (0, 0));
+        let (first, last) = visible_window(60, 1_000_000., 320.);
+        assert!(first < 60, "first {first} must address a real row");
+        assert_eq!(last, 60);
+        let (first, last) = visible_window(60, 0., 320.);
+        assert_eq!(first, 0);
+        assert!(last > first);
     }
 
     #[gpui::test]

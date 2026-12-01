@@ -7,7 +7,7 @@
 
 use gpui::{
     AnyElement, App, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Window, div,
-    prelude::*, px,
+    prelude::*, px, rgb,
 };
 
 use crate::{Locale, TagType, Theme, tokens};
@@ -85,6 +85,9 @@ pub struct Badge {
     kind: BadgeType,
     show_zero: bool,
     color: Option<Hsla>,
+    /// The separating ring; defaults to the host surface instead of the fill,
+    /// so the marker keeps an outline over avatars and cards.
+    ring_color: Option<Hsla>,
     offset: (f32, f32),
     inset: bool,
 }
@@ -110,6 +113,7 @@ impl Badge {
             kind: BadgeType::Danger,
             show_zero: true,
             color: None,
+            ring_color: None,
             offset: (0., 0.),
             inset: false,
         }
@@ -190,6 +194,14 @@ impl Badge {
         self
     }
 
+    /// Overrides the separating ring for a badge on a non-default surface.
+    /// The default is the host surface color, not the badge fill, so the marker
+    /// stays outlined over avatars and images.
+    pub fn ring_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.ring_color = Some(color.into());
+        self
+    }
+
     /// Keeps the top and right edges of an attached badge inside its anchor.
     /// Use for badges next to clipping boundaries; the default allows overlap.
     pub fn inset(mut self, inset: bool) -> Self {
@@ -259,6 +271,9 @@ impl RenderOnce for Badge {
         let accessible_name = self.accessible_name(locale);
         let display_content = self.display_content();
         let background = self.background(&theme);
+        let ring = self
+            .ring_color
+            .unwrap_or_else(|| rgb(theme.background()).into());
         let fixed = self.child.is_some();
         let mut root = div()
             .id(self.id.clone())
@@ -291,7 +306,7 @@ impl RenderOnce for Badge {
             .px(px(if self.dot { 0. } else { 6. }))
             .rounded(px(radius))
             .border_1()
-            .border_color(background)
+            .border_color(ring)
             .bg(background)
             .text_color(colors.on_brand)
             .text_size(px(tokens::font_size::SMALL))
@@ -322,6 +337,16 @@ impl RenderOnce for Badge {
 mod tests {
     use super::*;
     use gpui::rgb;
+
+    #[test]
+    fn the_separating_ring_is_independent_of_the_fill() {
+        let fill = rgb(0xff4949);
+        let surface = rgb(0xffffff);
+        let badge = el_badge().value(3_usize).color(fill).ring_color(surface);
+        assert_eq!(badge.color, Some(fill.into()));
+        assert_eq!(badge.ring_color, Some(surface.into()));
+        assert_ne!(badge.color, badge.ring_color);
+    }
 
     #[test]
     fn numeric_content_applies_max_and_zero_rules() {

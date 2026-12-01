@@ -33,6 +33,15 @@ pub enum ProgressStatus {
 }
 
 impl ProgressStatus {
+    fn icon(self) -> Option<&'static str> {
+        match self {
+            ProgressStatus::Default => None,
+            ProgressStatus::Success => Some("circle-check"),
+            ProgressStatus::Warning => Some("warning"),
+            ProgressStatus::Exception => Some("circle-close"),
+        }
+    }
+
     fn color(self, theme: &Theme) -> Option<u32> {
         let colors = theme.colors();
         match self {
@@ -62,6 +71,8 @@ pub struct Progress {
     striped: bool,
     striped_flow: bool,
     status: ProgressStatus,
+    /// Replaces the description with the status icon for non-default states.
+    show_status_icon: bool,
     text: Option<SharedString>,
     format: Option<TextFormatter>,
     color: Option<Hsla>,
@@ -89,6 +100,7 @@ impl Progress {
             striped: false,
             striped_flow: false,
             status: ProgressStatus::Default,
+            show_status_icon: true,
             text: None,
             format: None,
             color: None,
@@ -155,6 +167,14 @@ impl Progress {
     pub fn striped_flow(mut self, flow: bool) -> Self {
         self.striped_flow = flow;
         self.striped |= flow;
+        self
+    }
+
+    /// Shows the success/warning/exception icon instead of the description for
+    /// non-default states; the accessible value stays the percentage. On by
+    /// default; disable to keep the number visible.
+    pub fn show_status_icon(mut self, show: bool) -> Self {
+        self.show_status_icon = show;
         self
     }
 
@@ -258,10 +278,12 @@ impl RenderOnce for Progress {
             }
         });
         let font_size = if self.kind == ProgressType::Circle {
-            16.
+            // The center label scales with the ring but stays legible.
+            (self.diameter * 0.16).clamp(12., 28.)
         } else {
             tokens::font_size::BASE
         };
+        let show_status_icon = self.status != ProgressStatus::Default && self.show_status_icon;
         let root = div()
             .id(self.id)
             .debug_selector(|| "progress".into())
@@ -335,10 +357,23 @@ impl RenderOnce for Progress {
                             .overflow_hidden()
                             .child(fill),
                     )
+                    .when(show_status_icon && !self.text_inside, |el| {
+                        el.child(
+                            div()
+                                .debug_selector(|| "progress-status-icon".into())
+                                .flex_none()
+                                .child(
+                                    crate::el_icon(self.status.icon().unwrap_or("circle-check"))
+                                        .size(16.)
+                                        .color(color),
+                                ),
+                        )
+                    })
                     .when_some(label, |el, label| {
-                        el.when(!self.text_inside, |el| {
+                        el.when(!self.text_inside && !show_status_icon, |el| {
                             el.child(
                                 div()
+                                    .debug_selector(|| "progress-label".into())
                                     .flex_none()
                                     .text_size(px(font_size))
                                     .text_color(text_color)
@@ -423,13 +458,27 @@ impl RenderOnce for Progress {
                         .absolute()
                         .inset_0(),
                     )
-                    .when_some(label, |el, label| {
+                    .when(show_status_icon, |el| {
                         el.child(
                             div()
-                                .text_size(px(font_size))
-                                .text_color(text_color)
-                                .child(label),
+                                .debug_selector(|| "progress-status-icon".into())
+                                .child(
+                                    crate::el_icon(self.status.icon().unwrap_or("circle-check"))
+                                        .size((diameter * 0.28).clamp(16., 40.))
+                                        .color(color),
+                                ),
                         )
+                    })
+                    .when_some(label, |el, label| {
+                        el.when(!show_status_icon, |el| {
+                            el.child(
+                                div()
+                                    .debug_selector(|| "progress-label".into())
+                                    .text_size(px(font_size))
+                                    .text_color(text_color)
+                                    .child(label),
+                            )
+                        })
                     })
                     .into_any_element()
             }
@@ -470,6 +519,53 @@ mod tests {
         assert_eq!(progress.percentage, 0.);
         assert_eq!(progress.diameter, 16.);
         assert_eq!(progress.kind, ProgressType::Circle);
+    }
+
+    #[gpui::test]
+    fn a_status_icon_replaces_the_description_unless_disabled(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            status: ProgressStatus,
+            icon: bool,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(240.)).child(
+                    el_progress(60.)
+                        .id(("progress-status", self.icon as u32))
+                        .status(self.status)
+                        .show_status_icon(self.icon),
+                )
+            }
+        }
+        let (_, synced) = cx.add_window_view(|_, _| Harness {
+            status: ProgressStatus::Default,
+            icon: true,
+        });
+        synced.simulate_resize(gpui::size(px(400.), px(200.)));
+        synced.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(synced.debug_bounds("progress-label").is_some());
+        assert!(synced.debug_bounds("progress-status-icon").is_none());
+
+        let (_, success) = cx.add_window_view(|_, _| Harness {
+            status: ProgressStatus::Success,
+            icon: true,
+        });
+        success.simulate_resize(gpui::size(px(400.), px(200.)));
+        success.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(success.debug_bounds("progress-status-icon").is_some());
+        assert!(
+            success.debug_bounds("progress-label").is_none(),
+            "the finishing state reports through the icon"
+        );
+
+        let (_, number) = cx.add_window_view(|_, _| Harness {
+            status: ProgressStatus::Success,
+            icon: false,
+        });
+        number.simulate_resize(gpui::size(px(400.), px(200.)));
+        number.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(number.debug_bounds("progress-label").is_some());
+        assert!(number.debug_bounds("progress-status-icon").is_none());
     }
 
     #[test]
