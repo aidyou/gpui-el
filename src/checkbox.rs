@@ -89,6 +89,15 @@ pub fn el_checkbox_button() -> Checkbox {
     el_checkbox().button(true)
 }
 
+/// Where a button-style checkbox sits inside a connected group, so the
+/// group draws one shared outline instead of one per item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Segment {
+    First,
+    Middle,
+    Last,
+}
+
 /// A box that toggles a boolean, like upstream `el-checkbox`.
 ///
 /// The application owns the checked state and feeds it back through
@@ -123,6 +132,12 @@ pub struct Checkbox {
     inactive_color: Option<Hsla>,
     /// The check/dash color, separate from the filled box; white by default.
     mark_color: Option<Hsla>,
+    /// Set by a button group: the item joins a shared outline and only draws
+    /// its inner seam.
+    segment: Option<Segment>,
+    /// Whether a connected group stacks vertically, so the seam runs along
+    /// the bottom instead of the right.
+    segment_vertical: bool,
     onchange: Option<ChangeHandler>,
     ondoubleclick: Option<DoubleClickHandler>,
 }
@@ -322,7 +337,7 @@ impl RenderOnce for Checkbox {
             .or_else(|| self.label.map(|label| label.into_any_element()));
         let root = if self.button {
             let active = self.checked || self.indeterminate;
-            div()
+            let mut item = div()
                 .flex()
                 .flex_none()
                 .items_center()
@@ -330,9 +345,6 @@ impl RenderOnce for Checkbox {
                 .h(px(metrics.height))
                 .px(px(metrics.padding_left + metrics.padding_right))
                 .text_size(px(metrics.font_size))
-                .rounded(px(metrics.radius))
-                .border_1()
-                .border_color(if active { active_color } else { inactive_color })
                 .bg(if active {
                     active_color
                 } else {
@@ -344,8 +356,25 @@ impl RenderOnce for Checkbox {
                     rgb(theme.disabled_text())
                 } else {
                     rgb(theme.regular_text())
-                })
-                .when_some(content, |el, content| el.child(content))
+                });
+            if let Some(segment) = self.segment {
+                // Connected segments rely on the group's shared outline and
+                // rounded ends; an item only draws its inner seam, so the
+                // middle never doubles the border.
+                if !matches!(segment, Segment::Last) {
+                    item = if self.segment_vertical {
+                        item.border_b_1().border_color(inactive_color)
+                    } else {
+                        item.border_r_1().border_color(inactive_color)
+                    };
+                }
+            } else {
+                item = item
+                    .rounded(px(metrics.radius))
+                    .border_1()
+                    .border_color(if active { active_color } else { inactive_color });
+            }
+            item.when_some(content, |el, content| el.child(content))
         } else {
             div()
                 .flex()
@@ -665,6 +694,12 @@ impl CheckboxGroup {
             if let Some(value) = &value {
                 checkbox.checked = current.contains(value);
             }
+            // A group at its selection maximum disables the remaining
+            // unchecked boxes so the limit reads visually and from the
+            // keyboard; checked boxes stay available as the removal path.
+            if max > 0 && current.len() >= max && !checkbox.checked && !checkbox.explicit_disabled {
+                checkbox.disabled = true;
+            }
             if let Some(handler) = group_handler.clone()
                 && let Some(value) = value
             {
@@ -706,18 +741,54 @@ impl CheckboxGroup {
         self.checkboxes.extend(checkboxes);
         self
     }
+
+    /// Marks connected button children as first/middle/last so the group can
+    /// draw a single outline and each child only its inner seam.
+    fn apply_segments(&mut self, vertical: bool) {
+        let last = self.checkboxes.len().saturating_sub(1);
+        for (index, checkbox) in self.checkboxes.iter_mut().enumerate() {
+            checkbox.segment = Some(if index == last {
+                // The last segment never draws an inner seam; a lone item is
+                // therefore both ends.
+                Segment::Last
+            } else if index == 0 {
+                Segment::First
+            } else {
+                Segment::Middle
+            });
+            checkbox.segment_vertical = vertical;
+        }
+    }
 }
 
 impl RenderOnce for CheckboxGroup {
     fn render(mut self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let direction = self.direction.unwrap_or(Direction::Horizontal);
-        let gap = self.gap.unwrap_or(30.);
+        // Connected button groups join their items; plain groups keep the
+        // upstream 30px spacing.
+        let gap = self.gap.unwrap_or(if self.button { 0. } else { 30. });
+        let button = self.button;
+        let size = self.size.unwrap_or_default();
+        let inactive_color: Hsla = self
+            .inactive_color
+            .unwrap_or_else(|| rgb(Theme::current(_cx).border(false)).into());
         self.apply_defaults();
+        if button {
+            self.apply_segments(direction == Direction::Vertical);
+        }
         let group = div()
             .flex()
             .flex_none()
             .when(direction == Direction::Vertical, |el| el.flex_col())
             .gap(px(gap))
+            .when(button, |el| {
+                // One shared outline with rounded ends clips the connected
+                // items; each only draws its inner seam.
+                el.rounded(px(size.metrics().radius))
+                    .border_1()
+                    .border_color(inactive_color)
+                    .overflow_hidden()
+            })
             .children(self.checkboxes);
         // The accessibility role and label need an element ID, which the
         // `el_checkbox_group` constructor always supplies.
@@ -885,6 +956,63 @@ mod tests {
         assert_eq!(values.borrow().as_slice(), ["a".to_string()]);
         view.simulate_click(gpui::point(px(8.), px(16.)), gpui::Modifiers::default());
         assert!(values.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_group_at_its_maximum_disables_unchecked_options_only() {
+        let mut group = el_checkbox_group()
+            .values([SharedString::from("a")])
+            .limits(0, 1)
+            .checkbox(el_checkbox().id("a").value("a"))
+            .checkbox(el_checkbox().id("b").value("b"))
+            .checkbox(el_checkbox().id("c").value("c").disabled(true))
+            .checkbox(el_checkbox().id("d").value("d").disabled(false));
+        group.apply_defaults();
+        assert!(group.checkboxes[0].checked);
+        assert!(
+            !group.checkboxes[0].disabled,
+            "a checked option must keep its removal path at the limit"
+        );
+        assert!(
+            group.checkboxes[1].disabled,
+            "an unchecked option must be disabled once the maximum is reached"
+        );
+        assert!(group.checkboxes[2].disabled);
+        assert!(
+            !group.checkboxes[3].disabled,
+            "an explicitly enabled child keeps the host's decision"
+        );
+    }
+
+    #[test]
+    fn a_connected_group_marks_first_middle_and_last_segments() {
+        let mut horizontal = el_checkbox_group()
+            .button(true)
+            .checkbox(el_checkbox().id("a"))
+            .checkbox(el_checkbox().id("b"))
+            .checkbox(el_checkbox().id("c"));
+        horizontal.apply_segments(false);
+        let segments: Vec<_> = horizontal
+            .checkboxes
+            .iter()
+            .map(|checkbox| (checkbox.segment, checkbox.segment_vertical))
+            .collect();
+        assert_eq!(
+            segments,
+            [
+                (Some(Segment::First), false),
+                (Some(Segment::Middle), false),
+                (Some(Segment::Last), false),
+            ]
+        );
+        // A single item is both ends, so it keeps the rounded pair and never
+        // draws a seam.
+        let mut single = el_checkbox_group()
+            .button(true)
+            .checkbox(el_checkbox().id("only"));
+        single.apply_segments(true);
+        assert_eq!(single.checkboxes[0].segment, Some(Segment::Last));
+        assert!(single.checkboxes[0].segment_vertical);
     }
 
     struct Harness {
