@@ -485,6 +485,33 @@ fn quantize_marks(percent: f32, min: f32, max: f32, marks: &[f32]) -> f32 {
         .unwrap_or(target)
 }
 
+/// The keyboard target for one step of movement. With marks the handle moves
+/// to the adjacent mark strictly beyond the current value — quantizing
+/// `value + step` would round back to the same mark on a sparse set — and
+/// without marks it moves by `steps` × `step`. Home/End call sites use the
+/// bounds directly.
+fn keyboard_target(value: f32, steps: i32, min: f32, max: f32, step: f32, marks: &[f32]) -> f32 {
+    if marks.is_empty() {
+        return (value + steps as f32 * step).clamp(min, max);
+    }
+    let mut sorted: Vec<f32> = marks.to_vec();
+    sorted.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+    let direction = if steps >= 0 { 1 } else { -1 };
+    let mut target = value;
+    for _ in 0..steps.unsigned_abs() {
+        let next = if direction > 0 {
+            sorted.iter().copied().find(|mark| *mark > target)
+        } else {
+            sorted.iter().rev().copied().find(|mark| *mark < target)
+        };
+        target = match next {
+            Some(mark) => mark,
+            None => return if direction > 0 { max } else { min },
+        };
+    }
+    target.clamp(min, max)
+}
+
 /// The handle a click at this percent should move: the nearest end of the
 /// current bar, like upstream's `getButtonRefByPercent`.
 fn handle_at(
@@ -760,6 +787,7 @@ impl RenderOnce for Slider {
                     let key_state = state.clone();
                     let key_oninput = oninput.clone();
                     let key_onchange = onchange.clone();
+                    let key_marks = mark_points.clone();
                     div()
                         .id(ElementId::NamedChild(
                             Arc::new(id.clone()),
@@ -847,16 +875,27 @@ impl RenderOnce for Slider {
                             if disabled {
                                 return;
                             }
+                            // With marks the keyboard walks the adjacent mark
+                            // instead of quantizing a plain step, which would
+                            // round back to the same mark on a sparse set.
                             let next = match event.keystroke.key.as_str() {
-                                "left" | "down" => Some(value - step),
-                                "right" | "up" => Some(value + step),
-                                "pagedown" => Some(value - step * 4.),
-                                "pageup" => Some(value + step * 4.),
+                                "left" | "down" => {
+                                    Some(keyboard_target(value, -1, min, max, step, &key_marks))
+                                }
+                                "right" | "up" => {
+                                    Some(keyboard_target(value, 1, min, max, step, &key_marks))
+                                }
+                                "pagedown" => {
+                                    Some(keyboard_target(value, -4, min, max, step, &key_marks))
+                                }
+                                "pageup" => {
+                                    Some(keyboard_target(value, 4, min, max, step, &key_marks))
+                                }
                                 "home" => Some(min),
                                 "end" => Some(max),
                                 _ => None,
                             };
-                            let Some(next) = next.map(|next| next.clamp(min, max)) else {
+                            let Some(next) = next else {
                                 return;
                             };
                             key_state.update(cx, |state, cx| {
@@ -1448,6 +1487,90 @@ mod tests {
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
         assert_eq!(value.get(), 30., "a step right advances by the step size");
+    }
+
+    #[gpui::test]
+    fn keyboard_walks_the_adjacent_mark_on_a_sparse_set(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell as StdCell;
+        struct Harness(Rc<StdCell<f32>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let value = self.0.clone();
+                div().id("sparse-harness").w(px(400.)).child(
+                    el_slider()
+                        .id("sparse-slider")
+                        .value(value.get())
+                        .step(1.)
+                        .marks(
+                            [0., 25., 50., 75., 100.]
+                                .into_iter()
+                                .map(|point| SliderMark {
+                                    point,
+                                    label: format!("{point}").into(),
+                                }),
+                        )
+                        .oninput(move |reported, _, _| {
+                            let SliderValue::Single(reported) = reported else {
+                                return;
+                            };
+                            value.set(reported);
+                        }),
+                )
+            }
+        }
+        let value = Rc::new(StdCell::new(25.));
+        let (_, view) = cx.add_window_view({
+            let value = value.clone();
+            move |_, _| Harness(value)
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        // Focus the handle at 25 (25 % of the 400 px harness).
+        view.simulate_mouse_down(
+            gpui::point(px(100.), px(16.)),
+            MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        view.simulate_mouse_up(
+            gpui::point(px(100.), px(16.)),
+            MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        let press = |view: &mut gpui::VisualTestContext, key: &str| {
+            let keystroke = view.update(|_, cx| {
+                gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap()
+            });
+            view.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            view.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+        // A plain step (25 + 1 = 26) would quantize back to 25; the keyboard
+        // must move to the next mark instead.
+        press(view, "right");
+        assert_eq!(value.get(), 50., "right moves to the next mark");
+        press(view, "left");
+        assert_eq!(value.get(), 25., "left moves back to the previous mark");
+        press(view, "pageup");
+        // Only three marks sit above 25, so four steps run into the maximum.
+        assert_eq!(
+            value.get(),
+            100.,
+            "pageup skips marks and clamps at the max"
+        );
+        press(view, "end");
+        assert_eq!(value.get(), 100., "end reaches the maximum");
+        press(view, "home");
+        assert_eq!(value.get(), 0., "home reaches the minimum");
+    }
+
+    #[test]
+    fn keyboard_target_falls_back_to_the_step_without_marks() {
+        assert_eq!(keyboard_target(20., 1, 0., 100., 10., &[]), 30.);
+        assert_eq!(keyboard_target(20., -1, 0., 100., 10., &[]), 10.);
+        assert_eq!(keyboard_target(95., 1, 0., 100., 10., &[]), 100.);
+        assert_eq!(keyboard_target(5., -1, 0., 100., 10., &[]), 0.);
     }
 
     #[test]

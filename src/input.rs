@@ -828,21 +828,27 @@ fn value_byte_to_display(value: &str, display: &str, byte: usize) -> usize {
 }
 
 /// Reports the new value for an edit, blocked when the field is disabled or
-/// read-only. `maxlength` prevents growth by character, but an already
-/// overlong controlled value can still be shortened or replaced at the same
-/// length instead of becoming impossible to edit.
+/// read-only. `maxlength` prevents growth by character: an edit that
+/// overruns the limit keeps the characters that fit (a paste never loses the
+/// whole field), while an already overlong controlled value can still be
+/// shortened or replaced at the same length.
 fn clamped_edit(props: &InputProps, new_value: &str) -> Option<SharedString> {
     if props.disabled || props.readonly {
         return None;
     }
-    if let Some(maxlength) = props.maxlength {
-        let current_length = props.value.chars().count();
-        let new_length = new_value.chars().count();
-        if new_length > maxlength && new_length > current_length {
-            return None;
-        }
+    let Some(maxlength) = props.maxlength else {
+        return Some(SharedString::from(new_value));
+    };
+    let current_length = props.value.chars().count();
+    let new_length = new_value.chars().count();
+    if new_length <= maxlength || new_length <= current_length {
+        return Some(SharedString::from(new_value));
     }
-    Some(SharedString::from(new_value))
+    // A paste or IME commit overrunning the limit keeps the characters that
+    // fit instead of losing the whole edit, matching the web attribute.
+    // Character boundaries are respected, so a surrogate pair is never split.
+    let truncated = new_value.chars().take(maxlength).collect::<String>();
+    Some(SharedString::from(truncated))
 }
 
 /// One restore point for undo. The marked range is kept so a cancelled
@@ -2626,8 +2632,14 @@ mod tests {
             clamped_edit(&props, "ab").map(|value| value.to_string()),
             Some("ab".into())
         );
-        assert!(clamped_edit(&props, "abcd").is_none());
-        // A surrogate pair counts as one character, like the web attribute.
+        // An overrunning paste keeps the characters that fit instead of
+        // losing the whole edit, like the web attribute.
+        assert_eq!(
+            clamped_edit(&props, "abcd").map(|value| value.to_string()),
+            Some("abc".into())
+        );
+        // A surrogate pair counts as one character, like the web attribute,
+        // and truncation never splits a pair.
         let props = InputProps {
             value: "".into(),
             maxlength: Some(2),
@@ -2635,7 +2647,10 @@ mod tests {
             disabled: false,
         };
         assert!(clamped_edit(&props, "𝄞𝄞").is_some());
-        assert!(clamped_edit(&props, "𝄞𝄞𝄞").is_none());
+        assert_eq!(
+            clamped_edit(&props, "𝄞𝄞𝄞").map(|value| value.to_string()),
+            Some("𝄞𝄞".into())
+        );
         let overlong = InputProps {
             value: "abcd".into(),
             maxlength: Some(3),
@@ -2644,7 +2659,7 @@ mod tests {
         };
         assert!(clamped_edit(&overlong, "abc").is_some());
         assert!(clamped_edit(&overlong, "wxyz").is_some());
-        assert!(clamped_edit(&overlong, "abcde").is_none());
+        assert!(clamped_edit(&overlong, "abcde").is_some());
         let readonly = InputProps {
             value: "".into(),
             maxlength: None,
@@ -3425,7 +3440,7 @@ mod tests {
                     .child(el_input().id("second"))
             }
         }
-        let (_harness, view) = cx.add_window_view(|_, cx| Harness);
+        let (_harness, view) = cx.add_window_view(|_window, _cx| Harness);
         view.update(|window, cx| window.draw(cx).clear(cx));
         view.simulate_click(gpui::point(px(40.), px(36.)), Modifiers::default());
         let first = view.update(|window, cx| window.focused(cx));

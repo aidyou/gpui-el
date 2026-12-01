@@ -63,6 +63,10 @@ pub struct FormRule {
     required: bool,
     min: Option<usize>,
     max: Option<usize>,
+    /// Whether `min`/`max` compare the field as a number instead of by text
+    /// length: an age field with `min(18)` must accept 25 (two characters)
+    /// and reject 17.
+    numeric: bool,
     message: Option<SharedString>,
     validator: Option<Validator>,
     trigger: FormValidateTrigger,
@@ -75,6 +79,7 @@ impl FormRule {
             required: false,
             min: None,
             max: None,
+            numeric: false,
             message: None,
             validator: None,
             trigger: FormValidateTrigger::Change,
@@ -93,6 +98,14 @@ impl FormRule {
 
     pub fn max(mut self, max: usize) -> Self {
         self.max = Some(max);
+        self
+    }
+
+    /// Compares `min`/`max` against the field's numeric value instead of its
+    /// text length. Empty or non-numeric text skips the range check; pair
+    /// with `required` or a `validator` to report those.
+    pub fn numeric(mut self, numeric: bool) -> Self {
+        self.numeric = numeric;
         self
     }
 
@@ -314,6 +327,38 @@ impl FormState {
                 rule.message
                     .clone()
                     .unwrap_or_else(|| locale.form_required().replace("{label}", label).into())
+            } else if rule.numeric {
+                // Numeric range rules compare the parsed value, not the text
+                // length; empty or non-numeric text leaves the range to
+                // `required` and `validator`.
+                match value.trim().parse::<f64>() {
+                    Ok(number) if number.is_finite() => {
+                        if let Some(min) = rule.min
+                            && number < min as f64
+                        {
+                            rule.message.clone().unwrap_or_else(|| {
+                                locale
+                                    .form_min()
+                                    .replace("{label}", label)
+                                    .replace("{min}", &min.to_string())
+                                    .into()
+                            })
+                        } else if let Some(max) = rule.max
+                            && number > max as f64
+                        {
+                            rule.message.clone().unwrap_or_else(|| {
+                                locale
+                                    .form_max()
+                                    .replace("{label}", label)
+                                    .replace("{max}", &max.to_string())
+                                    .into()
+                            })
+                        } else {
+                            continue;
+                        }
+                    }
+                    _ => continue,
+                }
             } else if let Some(min) = rule.min
                 && value.chars().count() < min
             {
@@ -342,7 +387,11 @@ impl FormState {
             } else {
                 continue;
             };
-            self.errors.insert(rule.prop.clone(), message.clone());
+            // The displayed message is stable: the first failing rule for a
+            // field wins, while the returned list keeps every error.
+            self.errors
+                .entry(rule.prop.clone())
+                .or_insert(message.clone());
             errors.push(FormError {
                 prop: rule.prop.clone(),
                 message,
@@ -1120,5 +1169,60 @@ mod tests {
             Some(&"initial".into())
         );
         assert!(state.borrow().errors.is_empty());
+    }
+
+    #[test]
+    fn numeric_range_rules_compare_values_not_lengths() {
+        let mut form = FormState::default();
+        form.set_rules([FormRule::new("age").min(18).max(120).numeric(true)]);
+        let validate = |form: &mut FormState, value: &str| {
+            form.set_field("age", value);
+            form.validate_with_locale(None, Locale::default(), None)
+        };
+        // 25 is two characters but a valid age; 17 and 200 are out of range.
+        assert!(validate(&mut form, "25").is_empty());
+        assert_eq!(validate(&mut form, "17").len(), 1);
+        assert_eq!(validate(&mut form, "200").len(), 1);
+        // Fractional values compare numerically too.
+        assert_eq!(validate(&mut form, "17.5").len(), 1);
+        assert!(validate(&mut form, "18.5").is_empty());
+        // Empty and non-numeric text leave the range to required/validator.
+        assert!(validate(&mut form, "").is_empty());
+        assert!(validate(&mut form, "abc").is_empty());
+        form.set_rules([FormRule::new("age").required(true).min(18).numeric(true)]);
+        assert_eq!(validate(&mut form, "").len(), 1);
+    }
+
+    #[test]
+    fn length_rules_keep_their_semantics() {
+        let mut form = FormState::default();
+        form.set_rules([FormRule::new("name").min(2).max(4)]);
+        let validate = |form: &mut FormState, value: &str| {
+            form.set_field("name", value);
+            form.validate_with_locale(None, Locale::default(), None)
+        };
+        assert!(validate(&mut form, "abc").is_empty());
+        assert_eq!(validate(&mut form, "a").len(), 1);
+        assert_eq!(validate(&mut form, "abcde").len(), 1);
+    }
+
+    #[test]
+    fn the_first_failing_rule_keeps_the_displayed_message() {
+        let mut form = FormState::default();
+        form.set_rules([
+            FormRule::new("name").min(2).message("too short"),
+            FormRule::new("name")
+                .validator(|_| Err("rejected".into()))
+                .message("rejected"),
+        ]);
+        form.set_field("name", "a");
+        let errors = form.validate_with_locale(None, Locale::default(), None);
+        // Both rules fail; the returned list keeps both, but the field shows
+        // the first one.
+        assert_eq!(errors.len(), 2);
+        assert_eq!(
+            form.error(&"name".into()).map(SharedString::as_ref),
+            Some("too short")
+        );
     }
 }
