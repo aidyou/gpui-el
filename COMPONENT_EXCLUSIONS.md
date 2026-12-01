@@ -14,6 +14,10 @@
 
 主题定制、暗色模式、国际化等上游指南也不按页面立组件；相应能力由本库的主题和应用配置承担。Vue 的 CSS 命名空间、SSR 和 DOM Teleport 不直接移植；这不排除 GPUI 浮层、焦点管理等桌面能力。
 
+## 已实现但决定移除
+
+- **Descriptions（描述列表）**：不再对齐上游，待移除现有公开 API 和展厅。只读键值布局以 `Row/Col`、`Space` 等现有组件组合；需要比较多条记录时用 Table。进度及迁移验收见[对照审计 D01](ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md#2-用户指定的整改)。
+
 ## 不要误排
 
 - `ColorPicker`／`ColorPickerPanel` 是颜色输入控件，不是 `Color` 色板；`Divider` 是独立的内容分隔组件，不是 `Border` 样式页；`Text` 有省略等组件行为，不是 `Typography` 规范页。

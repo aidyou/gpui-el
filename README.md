@@ -62,7 +62,7 @@ LC_ALL=C tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-o
 
 ## 当前未完成（2026-12-01）
 
-完整清单与验收条件见 [DESKTOP_AUDIT_BACKLOG.md](DESKTOP_AUDIT_BACKLOG.md#当前未完成清单2026-12-01)。
+完整清单与验收条件见 [DESKTOP_AUDIT_BACKLOG.md](DESKTOP_AUDIT_BACKLOG.md#当前未完成清单2026-12-01)。新一轮的 [Element Plus 功能对照与桌面组件整改](ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md) 单独记录：按组件列出已支持能力、功能差异、源码缺陷与修法，并把所有展厅页面使用本库组件列为验收要求。
 
 - **源码/测试仍开放：** 文件上传按宿主需求提供集成契约（当前无具体宿主需求，未虚构通用传输 API）。
 - **必须实机验收：** M03 Dialog、T01 Table 大数据 release 性能与导出、K02 VoiceOver/Narrator/Orca 读屏、S01 滚动/动效、M01/M02/F02 模态与 Drawer；以及 macOS、Windows、X11、Wayland、高 DPI 和减少动态效果。
