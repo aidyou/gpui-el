@@ -486,21 +486,26 @@ impl RenderOnce for MessageStack {
                     );
                 }
                 if repeats > 1 {
-                    message = message.child(
-                        div()
-                            .absolute()
-                            .top(px(-8.))
-                            .right(px(-8.))
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded_full()
-                            .bg(theme.colors().danger)
-                            .text_color(theme.colors().on_brand)
-                            .text_size(px(12.))
-                            .child(repeats.to_string()),
+                    // GPUI paints a div's border after its children. Paint the
+                    // badge as a sibling so the border can't cross it.
+                    stack = stack.child(
+                        div().relative().child(message).child(
+                            div()
+                                .absolute()
+                                .top(px(-8.))
+                                .right(px(-8.))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded_full()
+                                .bg(theme.colors().danger)
+                                .text_color(theme.colors().on_brand)
+                                .text_size(px(12.))
+                                .child(repeats.to_string()),
+                        ),
                     );
+                } else {
+                    stack = stack.child(message);
                 }
-                stack = stack.child(message);
             }
             root = root.child(stack);
         }
@@ -536,6 +541,64 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(60));
         cx.run_until_parked();
         assert!(cx.update(|cx| state.read(cx).is_empty()));
+    }
+
+    #[gpui::test]
+    fn grouped_badge_paints_above_message_border(cx: &mut gpui::TestAppContext) {
+        struct Harness(Entity<MessageState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(el_message_stack(self.0.clone()))
+            }
+        }
+
+        let queue = cx.update(MessageState::new);
+        let options = MessageOptions::new("Grouped message")
+            .grouping(true)
+            .show_close(true)
+            .duration(Duration::ZERO);
+        queue.update(cx, |state, cx| {
+            state.push(options.clone(), cx);
+        });
+        let (_, view) = cx.add_window_view(|_, _| Harness(queue.clone()));
+        view.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let badge_fill = gpui::solid_background(Theme::current(cx).colors().danger);
+            assert!(
+                !window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.background == badge_fill)
+            );
+
+            queue.update(cx, |state, cx| {
+                for _ in 0..11 {
+                    state.push(options.clone(), cx);
+                }
+            });
+            window.draw(cx).clear(cx);
+            let quads = window.painted_quads();
+            let outline_color: gpui::Hsla = rgb(options.kind.tint(&Theme::current(cx), 8)).into();
+            let outline = quads
+                .iter()
+                .find(|quad| quad.border_color == outline_color)
+                .unwrap();
+            let badge = quads
+                .iter()
+                .find(|quad| quad.background == badge_fill)
+                .unwrap();
+            assert!(badge.bounds.top() < outline.bounds.top());
+            assert!(badge.bounds.bottom() > outline.bounds.top());
+            assert!(badge.bounds.left() < outline.bounds.right());
+            assert!(badge.bounds.right() > outline.bounds.right());
+            assert!(
+                badge.order > outline.order,
+                "the message border must not paint over the badge"
+            );
+        });
+        let close = view.debug_bounds("message-close").unwrap();
+        view.simulate_click(close.center(), gpui::Modifiers::default());
+        assert!(view.update(|_, cx| queue.read(cx).is_empty()));
     }
 
     #[gpui::test]
