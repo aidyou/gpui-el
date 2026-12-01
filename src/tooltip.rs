@@ -61,6 +61,9 @@ pub struct Tooltip {
     width: Option<f32>,
     padding_x: f32,
     padding_y: f32,
+    /// Body text size; pure tooltips stay at 12 LP, interactive popovers ask
+    /// for a larger reading size.
+    pub(crate) content_text_size: f32,
     show_arrow: bool,
     enterable: bool,
     shadow: bool,
@@ -104,6 +107,7 @@ impl Default for Tooltip {
             width: None,
             padding_x: 11.,
             padding_y: 5.,
+            content_text_size: 12.,
             show_arrow: false,
             enterable: false,
             shadow: true,
@@ -187,6 +191,13 @@ impl Tooltip {
     pub fn padding(mut self, padding: f32) -> Self {
         self.padding_x = padding.max(0.);
         self.padding_y = padding.max(0.);
+        self
+    }
+
+    /// Sets the popup body text size without touching the 12 LP tooltip
+    /// default used by short explanatory hints.
+    pub fn content_text_size(mut self, size: f32) -> Self {
+        self.content_text_size = size.max(0.);
         self
     }
 
@@ -745,7 +756,7 @@ impl RenderOnce for Tooltip {
                 .border_color(rgb(border))
                 .bg(rgb(background))
                 .text_color(rgb(foreground))
-                .text_size(px(12.))
+                .text_size(px(self.content_text_size))
                 .line_height(px(20.))
                 .when(self.width.is_some(), |el| {
                     el.w(px(self.width.unwrap_or(0.)))

@@ -534,7 +534,7 @@ impl RenderOnce for Switch {
             // Upstream dims the whole control while disabled; loading only
             // replaces the knob content and blocks activation.
             root = root.when(self.disabled, |el| el.opacity(0.6));
-            return root.cursor_not_allowed().into_any_element();
+            return root.into_any_element();
         }
         let checked = self.checked;
         let guard = self.before_change;

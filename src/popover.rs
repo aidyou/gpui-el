@@ -15,6 +15,10 @@ use crate::{PopupPlacement, Theme, Tooltip, TooltipEffect, TooltipTrigger};
 
 type Handler = Rc<dyn Fn(&mut App)>;
 
+/// Popover body text is 14 LP (`popover.scss`), unlike the 12 LP pure
+/// tooltip; the shared popup payload keeps 20 LP line height.
+const POPOVER_BODY_TEXT_SIZE: f32 = 14.;
+
 /// An Element Plus popover.
 #[derive(IntoElement)]
 #[must_use]
@@ -217,6 +221,7 @@ impl RenderOnce for Popover {
             .disabled(self.disabled)
             .offset(self.offset)
             .padding(12.)
+            .content_text_size(POPOVER_BODY_TEXT_SIZE)
             .show_arrow(self.show_arrow)
             .enterable(self.enterable)
             .shadow(true)
@@ -247,6 +252,12 @@ impl RenderOnce for Popover {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_text_is_larger_than_a_pure_tooltip() {
+        assert_eq!(POPOVER_BODY_TEXT_SIZE, 14.);
+        assert!(POPOVER_BODY_TEXT_SIZE > Tooltip::default().content_text_size);
+    }
 
     #[test]
     fn hover_delay_defaults_to_100ms_and_remains_configurable() {

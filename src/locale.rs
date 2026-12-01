@@ -28,6 +28,7 @@ struct Messages {
     input_number: InputNumberMessages,
     select: SelectMessages,
     auto_complete: AutoCompleteMessages,
+    rate: RateMessages,
     color_picker: ColorPickerMessages,
     time_picker: TimePickerMessages,
     date_picker: DatePickerMessages,
@@ -68,6 +69,7 @@ struct NavigationMessages {
     breadcrumb: String,
     breadcrumb_current: String,
     dropdown_toggle: String,
+    dropdown_actions: String,
     tabs_add: String,
     tabs_close: String,
     tabs_scroll_left: String,
@@ -280,12 +282,22 @@ struct AutoCompleteMessages {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RateMessages {
+    default_label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ColorPickerMessages {
     system_panel: String,
     eyedropper: String,
     clear: String,
     confirm: String,
     default_label: String,
+    saturation: String,
+    hue: String,
+    alpha: String,
+    invalid: String,
 }
 
 #[derive(Deserialize)]
@@ -383,6 +395,7 @@ impl Messages {
                 breadcrumb: "Breadcrumb".into(),
                 breadcrumb_current: "Current page".into(),
                 dropdown_toggle: "Toggle dropdown".into(),
+                dropdown_actions: "Actions".into(),
                 tabs_add: "Add tab".into(),
                 tabs_close: "Close tab".into(),
                 tabs_scroll_left: "Scroll tabs left".into(),
@@ -453,12 +466,19 @@ impl Messages {
             auto_complete: AutoCompleteMessages {
                 loading: "Loading".into(),
             },
+            rate: RateMessages {
+                default_label: "Rating".into(),
+            },
             color_picker: ColorPickerMessages {
                 system_panel: "System Colors…".into(),
                 eyedropper: "Sample Screen Color…".into(),
                 clear: "Clear".into(),
                 confirm: "Confirm".into(),
                 default_label: "Color picker".into(),
+                saturation: "Saturation and brightness".into(),
+                hue: "Hue".into(),
+                alpha: "Opacity".into(),
+                invalid: "Enter a valid color".into(),
             },
             time_picker: TimePickerMessages {
                 confirm: "Confirm".into(),
@@ -635,6 +655,9 @@ impl Locale {
     }
     pub(crate) fn dropdown_toggle(self) -> &'static str {
         &self.messages().navigation.dropdown_toggle
+    }
+    pub(crate) fn dropdown_actions(self) -> &'static str {
+        &self.messages().navigation.dropdown_actions
     }
     pub(crate) fn tabs_add(self) -> &'static str {
         &self.messages().navigation.tabs_add
@@ -863,6 +886,21 @@ impl Locale {
     pub(crate) fn color_picker_default_label(self) -> &'static str {
         &self.messages().color_picker.default_label
     }
+    pub(crate) fn rate_default_label(self) -> &'static str {
+        &self.messages().rate.default_label
+    }
+    pub(crate) fn color_picker_saturation(self) -> &'static str {
+        &self.messages().color_picker.saturation
+    }
+    pub(crate) fn color_picker_hue(self) -> &'static str {
+        &self.messages().color_picker.hue
+    }
+    pub(crate) fn color_picker_alpha(self) -> &'static str {
+        &self.messages().color_picker.alpha
+    }
+    pub(crate) fn color_picker_invalid(self) -> &'static str {
+        &self.messages().color_picker.invalid
+    }
     pub(crate) fn time_picker_confirm(self) -> &'static str {
         &self.messages().time_picker.confirm
     }
@@ -1047,6 +1085,28 @@ mod tests {
             Locale::SimplifiedChinese.color_picker_default_label(),
             "颜色选择器"
         );
+        assert_eq!(Locale::default().rate_default_label(), "Rating");
+        assert_eq!(Locale::SimplifiedChinese.rate_default_label(), "评分");
+        assert_eq!(
+            Locale::default().color_picker_saturation(),
+            "Saturation and brightness"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.color_picker_saturation(),
+            "饱和度与亮度"
+        );
+        assert_eq!(Locale::default().color_picker_hue(), "Hue");
+        assert_eq!(Locale::SimplifiedChinese.color_picker_hue(), "色相");
+        assert_eq!(Locale::default().color_picker_alpha(), "Opacity");
+        assert_eq!(Locale::SimplifiedChinese.color_picker_alpha(), "不透明度");
+        assert_eq!(
+            Locale::default().color_picker_invalid(),
+            "Enter a valid color"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.color_picker_invalid(),
+            "请输入有效的颜色"
+        );
         assert_eq!(Locale::default().time_picker_confirm(), "Confirm");
         assert_eq!(Locale::SimplifiedChinese.time_picker_confirm(), "确定");
         assert_eq!(Locale::default().time_picker_cancel(), "Cancel");
@@ -1093,6 +1153,8 @@ mod tests {
         assert_eq!(Locale::SimplifiedChinese.breadcrumb_label(), "面包屑");
         assert_eq!(Locale::default().dropdown_toggle(), "Toggle dropdown");
         assert_eq!(Locale::SimplifiedChinese.dropdown_toggle(), "切换下拉菜单");
+        assert_eq!(Locale::default().dropdown_actions(), "Actions");
+        assert_eq!(Locale::SimplifiedChinese.dropdown_actions(), "操作");
         assert_eq!(Locale::default().tabs_add(), "Add tab");
         assert_eq!(Locale::SimplifiedChinese.tabs_add(), "添加标签页");
         assert_eq!(Locale::default().tabs_close(), "Close tab");
@@ -1224,6 +1286,10 @@ mod tests {
         assert_eq!(
             fallback.navigation.dropdown_toggle,
             embedded.navigation.dropdown_toggle
+        );
+        assert_eq!(
+            fallback.navigation.dropdown_actions,
+            embedded.navigation.dropdown_actions
         );
         assert_eq!(fallback.navigation.tabs_add, embedded.navigation.tabs_add);
         assert_eq!(

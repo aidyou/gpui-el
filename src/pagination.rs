@@ -338,8 +338,7 @@ impl RenderOnce for Pagination {
                     locale.pagination_previous()
                 })
                 .when(enabled, |el| {
-                    el.cursor_pointer()
-                        .focusable()
+                    el.focusable()
                         .tab_stop(true)
                         .hover(move |style| style.border_color(primary).text_color(primary))
                         .focus_visible(move |style| style.border_color(primary).border_2())
@@ -587,8 +586,7 @@ impl RenderOnce for Pagination {
                                 .text_color(if disabled { secondary } else { primary })
                                 .role(gpui::Role::Button)
                                 .when(!disabled, |el| {
-                                    el.cursor_pointer()
-                                        .focusable()
+                                    el.focusable()
                                         .tab_stop(true)
                                         .hover(move |style| {
                                             style.border_color(primary).text_color(primary)

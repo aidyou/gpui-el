@@ -973,9 +973,8 @@ impl RenderOnce for InputNumber {
                 .tab_stop(false)
                 .aria_label(label)
                 .child(icon.size(icon_size))
-                .when(control_disabled, |el| el.cursor_not_allowed())
                 .when(!control_disabled, |el| {
-                    el.cursor_pointer().hover(|style| style.text_color(primary))
+                    el.hover(|style| style.text_color(primary))
                 })
                 .when(focused && !control_disabled, |el| el.text_color(primary));
             if controls_right {

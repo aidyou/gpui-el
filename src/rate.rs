@@ -13,7 +13,7 @@ use gpui::{
 use std::sync::Arc;
 
 use crate::{
-    Theme,
+    Locale, Theme,
     icon::Icon,
     theme::{self, Fill},
 };
@@ -300,8 +300,8 @@ impl Rate {
         self
     }
 
-    /// Names the rate for assistive technology; defaults to "rating" like
-    /// upstream's `aria-label`.
+    /// Names the rate for assistive technology; defaults to the localized
+    /// "Rating" like upstream's `aria-label`.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
         self
@@ -543,7 +543,10 @@ impl RenderOnce for Rate {
             .aria_max_numeric_value(max as f64)
             .aria_numeric_value_step(step as f64)
             .when_some(text.clone(), |el, text| el.aria_value(text))
-            .aria_label(self.accessibility_label.unwrap_or_else(|| "rating".into()))
+            .aria_label(
+                self.accessibility_label
+                    .unwrap_or_else(|| Locale::current(cx).rate_default_label().into()),
+            )
             .children(stars)
             .when_some(text, |el, text| {
                 el.child(div().ml(px(6.)).text_color(text_color).child(text))

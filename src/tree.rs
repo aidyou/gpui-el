@@ -864,7 +864,7 @@ impl RenderOnce for Tree {
                 .when(is_active && !row.node.is_disabled(), |el| el.bg(hover_bg))
                 .when(is_selected, |el| el.bg(selected_bg))
                 .when(!row.node.is_disabled(), |el| {
-                    el.cursor_pointer().hover(move |style| style.bg(hover_bg))
+                    el.hover(move |style| style.bg(hover_bg))
                 })
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();

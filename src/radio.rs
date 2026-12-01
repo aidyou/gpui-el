@@ -86,6 +86,15 @@ pub fn el_radio_button() -> Radio {
     el_radio().button(true)
 }
 
+/// Where a button-style radio sits inside a connected group, so the group
+/// draws one shared outline instead of one per item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Segment {
+    First,
+    Middle,
+    Last,
+}
+
 /// One option of a mutually exclusive group, like upstream `el-radio`.
 ///
 /// The application owns the selection and marks the chosen radio with
@@ -117,6 +126,12 @@ pub struct Radio {
     inactive_color: Option<Hsla>,
     /// The selected dot, independent of the filled circle; white by default.
     mark_color: Option<Hsla>,
+    /// Set by a button group: the item joins a shared outline and only draws
+    /// its inner seam.
+    segment: Option<Segment>,
+    /// Whether a connected group stacks vertically, so the seam runs along
+    /// the bottom instead of the right.
+    segment_vertical: bool,
     onchange: Option<ChangeHandler>,
     /// Assigned by a containing group so arrow keys can move focus.
     group_focus: Option<gpui::FocusHandle>,
@@ -289,7 +304,7 @@ impl RenderOnce for Radio {
             .content
             .or_else(|| self.label.map(|label| label.into_any_element()));
         let root = if self.button {
-            div()
+            let mut item = div()
                 .flex()
                 .flex_none()
                 .items_center()
@@ -297,13 +312,6 @@ impl RenderOnce for Radio {
                 .h(px(metrics.height))
                 .px(px(metrics.padding_left + metrics.padding_right))
                 .text_size(px(metrics.font_size))
-                .rounded(px(metrics.radius))
-                .border_1()
-                .border_color(if self.checked {
-                    active_color
-                } else {
-                    inactive_color
-                })
                 .bg(if self.checked {
                     active_color
                 } else {
@@ -315,8 +323,29 @@ impl RenderOnce for Radio {
                     rgb(theme.disabled_text())
                 } else {
                     rgb(theme.regular_text())
-                })
-                .when_some(content, |el, content| el.child(content))
+                });
+            if let Some(segment) = self.segment {
+                // Connected segments rely on the group's shared outline and
+                // rounded ends; an item only draws its inner seam, so the
+                // middle never doubles the border.
+                if !matches!(segment, Segment::Last) {
+                    item = if self.segment_vertical {
+                        item.border_b_1().border_color(inactive_color)
+                    } else {
+                        item.border_r_1().border_color(inactive_color)
+                    };
+                }
+            } else {
+                item = item
+                    .rounded(px(metrics.radius))
+                    .border_1()
+                    .border_color(if self.checked {
+                        active_color
+                    } else {
+                        inactive_color
+                    });
+            }
+            item.when_some(content, |el, content| el.child(content))
         } else {
             div()
                 .flex()
@@ -379,7 +408,7 @@ impl RenderOnce for Radio {
             root = root.aria_label(label);
         }
         if self.disabled {
-            return root.cursor_not_allowed().into_any_element();
+            return root.into_any_element();
         }
         let checked = self.checked;
         let group_focus = self.group_focus.clone();
@@ -631,13 +660,41 @@ impl RadioGroup {
         self.radios.extend(radios);
         self
     }
+
+    /// Marks connected button children as first/middle/last so the group can
+    /// draw a single outline and each child only its inner seam.
+    fn apply_segments(&mut self, vertical: bool) {
+        let last = self.radios.len().saturating_sub(1);
+        for (index, radio) in self.radios.iter_mut().enumerate() {
+            radio.segment = Some(if index == last {
+                // The last segment never draws an inner seam; a lone item is
+                // therefore both ends.
+                Segment::Last
+            } else if index == 0 {
+                Segment::First
+            } else {
+                Segment::Middle
+            });
+            radio.segment_vertical = vertical;
+        }
+    }
 }
 
 impl RenderOnce for RadioGroup {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let direction = self.direction.unwrap_or(Direction::Horizontal);
-        let gap = self.gap.unwrap_or(30.);
+        // Connected button groups join their items; plain groups keep the
+        // upstream 30px spacing.
+        let gap = self.gap.unwrap_or(if self.button { 0. } else { 30. });
+        let button = self.button;
+        let size = self.size.unwrap_or_default();
+        let inactive_color: Hsla = self
+            .inactive_color
+            .unwrap_or_else(|| rgb(Theme::current(cx).border(false)).into());
         self.apply_defaults();
+        if button {
+            self.apply_segments(direction == Direction::Vertical);
+        }
         let selected_index = self
             .radios
             .iter()
@@ -673,6 +730,14 @@ impl RenderOnce for RadioGroup {
             .flex_none()
             .when(direction == Direction::Vertical, |el| el.flex_col())
             .gap(px(gap))
+            .when(button, |el| {
+                // One shared outline with rounded ends clips the connected
+                // items; each only draws its inner seam.
+                el.rounded(px(size.metrics().radius))
+                    .border_1()
+                    .border_color(inactive_color)
+                    .overflow_hidden()
+            })
             .children(self.radios);
         if !handles.is_empty() && handles.len() > 1 {
             group = group.on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
@@ -970,6 +1035,34 @@ mod tests {
         // Keyboard activation moves the selection to the focused radio.
         press_enter(view);
         assert_eq!(picked.get(), 1);
+    }
+
+    #[test]
+    fn a_connected_group_marks_first_middle_and_last_segments() {
+        let mut horizontal = el_radio_group()
+            .button(true)
+            .radio(el_radio().id("a"))
+            .radio(el_radio().id("b"))
+            .radio(el_radio().id("c"));
+        horizontal.apply_segments(false);
+        let segments: Vec<_> = horizontal
+            .radios
+            .iter()
+            .map(|radio| (radio.segment, radio.segment_vertical))
+            .collect();
+        assert_eq!(
+            segments,
+            [
+                (Some(Segment::First), false),
+                (Some(Segment::Middle), false),
+                (Some(Segment::Last), false),
+            ]
+        );
+        // A lone button is both ends, so it never draws a seam.
+        let mut single = el_radio_group().button(true).radio(el_radio().id("only"));
+        single.apply_segments(true);
+        assert_eq!(single.radios[0].segment, Some(Segment::Last));
+        assert!(single.radios[0].segment_vertical);
     }
 
     fn press_enter(view: &mut gpui::VisualTestContext) {

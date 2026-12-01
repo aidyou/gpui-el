@@ -178,24 +178,64 @@ impl TreeSelectState {
         }
     }
 
+    fn node_disabled(&self, value: &SharedString) -> bool {
+        find_node(&self.props.options, value).is_some_and(CascaderOption::is_disabled)
+    }
+
     fn clear(&mut self, window: &mut Window, cx: &mut App) {
         if self.props.disabled {
             return;
         }
+        // Clearing follows Select: a disabled selection is pinned by the host
+        // and survives, while enabled values are removed.
         let selection = if self.props.multiple {
-            TreeSelectValue::Multiple(Vec::new())
+            let values = match &self.props.value {
+                TreeSelectValue::Multiple(values) => values
+                    .iter()
+                    .filter(|value| self.node_disabled(value))
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
+            TreeSelectValue::Multiple(values)
+        } else if let TreeSelectValue::Single(Some(value)) = &self.props.value
+            && self.node_disabled(value)
+        {
+            TreeSelectValue::Single(Some(value.clone()))
         } else {
             TreeSelectValue::Single(None)
         };
-        self.props.value = selection.clone();
-        self.last_value = selection.clone();
-        if let Some(handler) = self.handlers.onchange.clone() {
-            handler(selection, window, cx);
+        if selection != self.props.value {
+            self.props.value = selection.clone();
+            self.last_value = selection.clone();
+            if let Some(handler) = self.handlers.onchange.clone() {
+                handler(selection, window, cx);
+            }
         }
         if let Some(handler) = self.handlers.onclear.clone() {
             handler(window, cx);
         }
         self.set_open(false, window, cx);
+    }
+
+    /// Moves the active row by `delta`, wrapping around and skipping disabled
+    /// rows. Returns false when every row is disabled so the highlight stays
+    /// where it was instead of landing on an unusable row.
+    fn move_active(&mut self, rows: &[TreeRow], delta: i32) -> bool {
+        let len = rows.len();
+        if len == 0 {
+            return false;
+        }
+        self.active = self.active.min(len - 1);
+        let mut target = self.active as i32;
+        for _ in 0..len {
+            target = (target + delta).rem_euclid(len as i32);
+            if rows.get(target as usize).is_some_and(|row| !row.disabled) {
+                self.active = target as usize;
+                return true;
+            }
+        }
+        false
     }
 
     fn rows(&self) -> Vec<TreeRow> {
@@ -222,10 +262,7 @@ impl TreeSelectState {
                 if !self.open {
                     self.set_open(true, window, cx);
                 }
-                if !rows.is_empty() {
-                    self.active = (self.active as i32 + if key == "down" { 1 } else { -1 })
-                        .rem_euclid(rows.len() as i32) as usize;
-                }
+                self.move_active(&rows, if key == "down" { 1 } else { -1 });
                 true
             }
             "right" => {
@@ -812,8 +849,7 @@ impl RenderOnce for TreeSelect {
                         el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                     })
                     .when(!row.disabled, |el| {
-                        el.cursor_pointer()
-                            .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
+                        el.hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                     })
                     .child(match option_render.as_ref() {
                         Some(render) => render(&row.option),
@@ -1012,6 +1048,117 @@ mod tests {
             *changes.borrow(),
             [TreeSelectValue::Single(Some("leaf".into()))]
         );
+    }
+
+    #[gpui::test]
+    fn keyboard_navigation_and_clear_respect_disabled_nodes(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TreeSelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| TreeSelectState::default());
+                state.update(cx, |state, _| {
+                    state.props.options = vec![
+                        CascaderOption::new("a", "A"),
+                        CascaderOption::new("off1", "Off 1").disabled(true),
+                        CascaderOption::new("off2", "Off 2").disabled(true),
+                        CascaderOption::new("b", "B"),
+                    ];
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                // Down and Up wrap around the two disabled rows instead of
+                // parking the highlight on them.
+                state.active = 0;
+                assert!(state.key("down", window, cx));
+                assert_eq!(state.active, 3);
+                assert!(state.key("down", window, cx));
+                assert_eq!(state.active, 0);
+                assert!(state.key("up", window, cx));
+                assert_eq!(state.active, 3);
+            });
+        });
+        // Clearing keeps disabled selections, like Select, and only reports a
+        // change for the values it actually removed.
+        changes.borrow_mut().clear();
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                state.props.multiple = true;
+                state.props.value = TreeSelectValue::Multiple(vec!["a".into(), "off1".into()]);
+                state.clear(window, cx);
+                assert_eq!(
+                    state.props.value,
+                    TreeSelectValue::Multiple(vec!["off1".into()])
+                );
+                state.props.multiple = false;
+                state.props.value = TreeSelectValue::Single(Some("off1".into()));
+                state.clear(window, cx);
+                assert_eq!(
+                    state.props.value,
+                    TreeSelectValue::Single(Some("off1".into()))
+                );
+            });
+        });
+        assert_eq!(
+            *changes.borrow(),
+            [TreeSelectValue::Multiple(vec!["off1".into()])]
+        );
+    }
+
+    #[gpui::test]
+    fn an_all_disabled_list_keeps_the_highlight_and_cannot_select(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TreeSelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| TreeSelectState::default());
+                state.update(cx, |state, _| {
+                    state.props.options = vec![
+                        CascaderOption::new("off1", "Off 1").disabled(true),
+                        CascaderOption::new("off2", "Off 2").disabled(true),
+                    ];
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                assert!(state.key("down", window, cx));
+                assert_eq!(state.active, 0, "no enabled row to move to");
+                assert!(state.key("enter", window, cx));
+            });
+        });
+        assert!(changes.borrow().is_empty());
     }
 
     #[gpui::test]

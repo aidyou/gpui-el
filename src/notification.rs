@@ -19,7 +19,7 @@ use std::{
 
 use gpui::{
     App, ElementId, Entity, IntoElement, RenderOnce, SharedString, Window, deferred, div,
-    prelude::*, px, rgb,
+    prelude::*, px, relative, rgb,
 };
 
 use crate::{FeedbackType, Locale, Theme, el_button, el_icon, layers, message::feedback_focus};
@@ -524,13 +524,26 @@ impl RenderOnce for NotificationStack {
                     let percentage =
                         (remaining.as_secs_f32() / options.duration.as_secs_f32()).clamp(0., 1.);
                     notification = notification.child(
+                        // The track spans the frame, so 100% ends at the frame
+                        // edge on any window width instead of assuming the
+                        // 330 LP default, and the rounded corners clip it.
                         div()
+                            .debug_selector(|| "notification-progress".into())
                             .absolute()
                             .bottom_0()
                             .left_0()
+                            .right_0()
                             .h(px(3.))
-                            .w(px(330. * percentage))
-                            .bg(rgb(color)),
+                            .rounded_bl(px(8.))
+                            .rounded_br(px(8.))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .debug_selector(|| "notification-progress-fill".into())
+                                    .h_full()
+                                    .w(relative(percentage))
+                                    .bg(rgb(color)),
+                            ),
                     );
                 }
                 stack = stack.child(notification);
@@ -592,6 +605,46 @@ mod tests {
         view.executor().advance_clock(Duration::from_secs(2));
         view.run_until_parked();
         assert!(view.update(|_, cx| queue.read(cx).is_empty()));
+    }
+
+    #[gpui::test]
+    fn progress_track_follows_a_narrow_frame(cx: &mut gpui::TestAppContext) {
+        struct Harness(Entity<NotificationState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(el_notification_stack(self.0.clone()))
+            }
+        }
+        let queue = cx.update(NotificationState::new);
+        queue.update(cx, |state, cx| {
+            state.push(
+                NotificationOptions::new("Saved")
+                    .duration(Duration::from_secs(1))
+                    .progress(true),
+                cx,
+            );
+        });
+        let (_, view) = cx.add_window_view(|_, _| Harness(queue.clone()));
+        // A 200 LP window narrows the 330 LP default to 168 LP; a bar sized
+        // from the default would run past the frame's right edge.
+        view.simulate_resize(gpui::size(px(200.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let track = view
+            .debug_bounds("notification-progress")
+            .expect("progress track");
+        let fill = view
+            .debug_bounds("notification-progress-fill")
+            .expect("progress fill");
+        assert!(
+            fill.size.width <= track.size.width + px(1.),
+            "fill {} exceeds track {}",
+            fill.size.width,
+            track.size.width
+        );
+        assert!(fill.size.width > px(150.), "a nearly full bar is drawn");
+        assert!(track.right() <= px(200.), "the track fits the window");
     }
 
     #[gpui::test]

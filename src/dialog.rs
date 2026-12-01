@@ -996,7 +996,6 @@ impl RenderOnce for Dialog {
                         .focusable()
                         .tab_stop(true)
                         .occlude()
-                        .when(!sheet, |el| el.cursor_pointer())
                         .flex()
                         .flex_none()
                         .items_center()

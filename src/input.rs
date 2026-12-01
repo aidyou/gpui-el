@@ -1867,7 +1867,6 @@ impl RenderOnce for Input {
                     el.hover(|style| style.border_color(hover_border))
                 })
             })
-            .when(disabled, |el| el.cursor_not_allowed())
             .on_mouse_down(MouseButton::Left, {
                 let state = state.clone();
                 let display = display.clone();

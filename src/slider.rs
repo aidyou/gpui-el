@@ -668,7 +668,6 @@ impl RenderOnce for Slider {
             .when(!vertical, |el| el.h(px(geometry::RUNWAY)).flex_1())
             .rounded(px(geometry::RADIUS))
             .bg(runway_bg)
-            .when(!disabled, |el| el.cursor_pointer())
             .child(
                 // The bar spans the selection: the minimum to the value for a
                 // single slider, the low end to the high end for a range.
@@ -1017,7 +1016,6 @@ impl RenderOnce for Slider {
             .when(!vertical, |el| {
                 el.flex().items_center().h(px(size.height())).w_full()
             })
-            .when(!disabled, |el| el.cursor_pointer())
             .on_mouse_down(MouseButton::Left, {
                 let state = state.clone();
                 let oninput = oninput.clone();

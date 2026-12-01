@@ -2,6 +2,7 @@ navigation:
   breadcrumb: 面包屑
   breadcrumb_current: 当前页面
   dropdown_toggle: 切换下拉菜单
+  dropdown_actions: 操作
   tabs_add: 添加标签页
   tabs_scroll_left: 向左滚动标签页
   tabs_scroll_right: 向右滚动标签页
@@ -113,12 +114,18 @@ select:
   create: 创建“{value}”
 auto_complete:
   loading: 加载中
+rate:
+  default_label: 评分
 color_picker:
   system_panel: 系统颜色…
   eyedropper: 从屏幕取色…
   clear: 清空
   confirm: 确定
   default_label: 颜色选择器
+  saturation: 饱和度与亮度
+  hue: 色相
+  alpha: 不透明度
+  invalid: 请输入有效的颜色
 time_picker:
   confirm: 确定
   cancel: 取消

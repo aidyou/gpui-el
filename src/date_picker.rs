@@ -1749,7 +1749,6 @@ fn render_range_control(
         .when(!disabled && !open, |el| {
             el.hover(|style| style.border_color(hover_border))
         })
-        .when(disabled, |el| el.cursor_not_allowed())
         .child(render_range_field(
             state.clone(),
             Arc::new(id.clone()),
@@ -2698,8 +2697,6 @@ fn picker_cell(
         })
         .when(start, |el| el.rounded_tl(px(18.)).rounded_bl(px(18.)))
         .when(end, |el| el.rounded_tr(px(18.)).rounded_br(px(18.)))
-        .when(disabled, |el| el.cursor_not_allowed())
-        .when(!disabled, |el| el.cursor_pointer())
         .aria_selected(selected)
         .child(
             div()

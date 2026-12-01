@@ -409,7 +409,23 @@ impl RenderOnce for Dropdown {
                 }
             });
             if open {
-                if state.read(cx).keyboard_open {
+                // A pointer click or right-click opens for keyboard use too:
+                // the menu takes focus and remembers what had it, so Escape
+                // restores the trigger. A hover menu must not steal focus.
+                let keyboard = state.read(cx).keyboard_open;
+                let pointer = matches!(
+                    self.trigger,
+                    DropdownTrigger::Click | DropdownTrigger::ContextMenu
+                );
+                if keyboard || pointer {
+                    if pointer && !keyboard {
+                        let previous = window.focused(cx).map(|focus| focus.downgrade());
+                        state.update(cx, |state, _| {
+                            if state.previous_focus.is_none() {
+                                state.previous_focus = previous;
+                            }
+                        });
+                    }
                     state.update(cx, |state, _| state.keyboard_open = false);
                     if let Some(focus) = state.read(cx).menu_focus.clone() {
                         let weak = state.downgrade();
@@ -725,7 +741,10 @@ impl RenderOnce for Dropdown {
                             Arc::new(self.id.clone()),
                             "main".into(),
                         ))
-                        .label(self.label.unwrap_or_else(|| "Actions".into())),
+                        .label(
+                            self.label
+                                .unwrap_or_else(|| locale.dropdown_actions().into()),
+                        ),
                     self.button_type,
                 )
                 .disabled(self.disabled)
@@ -935,5 +954,67 @@ mod tests {
             view.debug_bounds("dropdown-menu").is_some(),
             "Esc returns focus to the trigger"
         );
+    }
+
+    #[gpui::test]
+    fn pointer_opened_menu_accepts_keys_and_releases_focus_on_close(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            commands: Rc<RefCell<Vec<String>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let commands = self.commands.clone();
+                div().p(px(20.)).tab_group().child(
+                    div().debug_selector(|| "dropdown-area".into()).child(
+                        el_dropdown()
+                            .id("pointer")
+                            .trigger(DropdownTrigger::Click)
+                            .item(DropdownItem::new("a", "A").disabled(true))
+                            .item(DropdownItem::new("b", "B"))
+                            .item(DropdownItem::new("c", "C"))
+                            .child(div().w(px(140.)).h(px(40.)))
+                            .oncommand(move |command, _, _| {
+                                commands.borrow_mut().push(command.to_string())
+                            }),
+                    ),
+                )
+            }
+        }
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let commands = commands.clone();
+            move |_, _| Harness { commands }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view
+            .debug_bounds("dropdown-area")
+            .expect("dropdown trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("dropdown-menu").is_some(),
+            "a pointer click opens the menu"
+        );
+        // The menu holds focus, so Enter activates the highlighted item (the
+        // first enabled one) without tabbing back from the trigger.
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(commands.borrow().as_slice(), ["b"]);
+        assert!(view.debug_bounds("dropdown-menu").is_none());
+
+        // Reopening with the pointer and pressing Escape closes the menu and
+        // hands focus back, so Enter no longer reaches a row.
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.simulate_keystrokes("escape");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("dropdown-menu").is_none());
+        view.simulate_keystrokes("enter");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(commands.borrow().as_slice(), ["b"]);
     }
 }

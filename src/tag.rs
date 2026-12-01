@@ -651,7 +651,7 @@ impl RenderOnce for CheckTag {
         // attribute is the closest available state signal for a toggle.
         root = root.aria_selected(self.checked);
         if self.disabled {
-            return root.cursor_not_allowed().into_any_element();
+            return root.into_any_element();
         }
         let checked = self.checked;
         if let Some(handler) = self.onchange {

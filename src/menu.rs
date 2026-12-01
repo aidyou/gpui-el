@@ -881,7 +881,7 @@ impl RenderOnce for MenuItem {
         }
         el = el.child(title(&self.label, &self.slot));
         if self.disabled {
-            return el.opacity(0.25).cursor_not_allowed();
+            return el.opacity(0.25);
         }
         let event = MenuEvent {
             index: self.index.clone(),
@@ -1929,7 +1929,7 @@ impl Frame {
             row = row.child(arrow.size(12.));
         }
         if node.disabled {
-            return row.opacity(0.25).cursor_not_allowed().into_any_element();
+            return row.opacity(0.25).into_any_element();
         }
         let hover: Hsla = match metrics.hover {
             HoverFill::PrimaryLight => rgb(self.theme.tint(brand_u32, 9)).into(),

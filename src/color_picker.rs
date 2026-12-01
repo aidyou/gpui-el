@@ -183,14 +183,16 @@ impl Color {
         let r = (self.r.clamp(0., 1.) * 255.).round() as u8;
         let g = (self.g.clamp(0., 1.) * 255.).round() as u8;
         let b = (self.b.clamp(0., 1.) * 255.).round() as u8;
-        let a = (self.a.clamp(0., 1.) * 255.).round() as u8;
+        // A hidden alpha channel never reaches the output: with alpha disabled
+        // the picker stays opaque instead of emitting Hex8 or a fractional
+        // rgba that the host did not ask for.
+        let alpha = if show_alpha { self.a.clamp(0., 1.) } else { 1. };
+        let a = (alpha * 255.).round() as u8;
         match format {
-            ColorFormat::Hex if show_alpha || self.a < 1. => {
-                format!("#{r:02x}{g:02x}{b:02x}{a:02x}").into()
-            }
+            ColorFormat::Hex if show_alpha => format!("#{r:02x}{g:02x}{b:02x}{a:02x}").into(),
             ColorFormat::Hex => format!("#{r:02x}{g:02x}{b:02x}").into(),
             ColorFormat::Rgb => format!("rgb({r}, {g}, {b})").into(),
-            ColorFormat::Rgba => format!("rgba({r}, {g}, {b}, {:.3})", self.a).into(),
+            ColorFormat::Rgba => format!("rgba({r}, {g}, {b}, {alpha:.3})").into(),
         }
     }
 
@@ -200,6 +202,49 @@ impl Color {
         let b = (self.b.clamp(0., 1.) * 255.).round() as u32;
         gpui::Hsla::from(rgb((r << 16) | (g << 8) | b)).opacity(self.a.clamp(0., 1.))
     }
+}
+
+/// One keyboard step for a single color track. Steps are 1% by default and
+/// 10% for Page Up/Down or a held Shift; Home/End jump to the channel ends.
+fn channel_key(color: Color, channel: DragTarget, key: &str, big_step: bool) -> Option<Color> {
+    let step = if big_step { 0.1 } else { 0.01 };
+    let (mut hue, mut saturation, mut value) = color.to_hsv();
+    let mut alpha = color.a;
+    match (channel, key) {
+        (DragTarget::SaturationValue, "left") => saturation -= step,
+        (DragTarget::SaturationValue, "right") => saturation += step,
+        (DragTarget::SaturationValue, "up") => value += step,
+        (DragTarget::SaturationValue, "down") => value -= step,
+        (DragTarget::SaturationValue, "pageup") => value += 0.1,
+        (DragTarget::SaturationValue, "pagedown") => value -= 0.1,
+        (DragTarget::SaturationValue, "home") => {
+            saturation = 0.;
+            value = 1.;
+        }
+        (DragTarget::SaturationValue, "end") => {
+            saturation = 1.;
+            value = 0.;
+        }
+        (DragTarget::Hue, "left") => hue -= step,
+        (DragTarget::Hue, "right") => hue += step,
+        (DragTarget::Hue, "pageup") => hue += 0.1,
+        (DragTarget::Hue, "pagedown") => hue -= 0.1,
+        (DragTarget::Hue, "home") => hue = 0.,
+        (DragTarget::Hue, "end") => hue = 0.999,
+        (DragTarget::Alpha, "left") => alpha -= step,
+        (DragTarget::Alpha, "right") => alpha += step,
+        (DragTarget::Alpha, "pageup") => alpha += 0.1,
+        (DragTarget::Alpha, "pagedown") => alpha -= 0.1,
+        (DragTarget::Alpha, "home") => alpha = 0.,
+        (DragTarget::Alpha, "end") => alpha = 1.,
+        _ => return None,
+    }
+    Some(Color::from_hsv(
+        hue.rem_euclid(1.),
+        saturation.clamp(0., 1.),
+        value.clamp(0., 1.),
+        alpha.clamp(0., 1.),
+    ))
 }
 
 type ChangeHandler = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
@@ -244,6 +289,9 @@ struct ColorPickerState {
     handlers: ColorPickerHandlers,
     last_value: Option<SharedString>,
     text_draft: Option<String>,
+    /// The current draft or host value could not be parsed, so the panel shows
+    /// feedback and refuses to confirm the stale color.
+    invalid_value: bool,
     recent: Vec<Color>,
     host_revision: u64,
     host_task: Option<gpui::Task<()>>,
@@ -300,6 +348,7 @@ impl ColorPickerState {
             handlers: ColorPickerHandlers::default(),
             last_value: None,
             text_draft: None,
+            invalid_value: false,
             recent: Vec::new(),
             host_revision: 0,
             host_task: None,
@@ -321,12 +370,44 @@ impl ColorPickerState {
         }
         self.cancel_host_request();
         self.last_value = value.clone();
-        if !self.open {
-            self.color = value
-                .as_deref()
-                .and_then(Color::parse)
-                .unwrap_or(Color::PRIMARY);
+        if self.open {
+            return;
         }
+        let parsed = value.as_deref().and_then(Color::parse);
+        // An unparsable host value keeps the last usable color visible but is
+        // reported below the input instead of silently reading as the primary
+        // blue; an empty value clears the color without an error.
+        self.invalid_value =
+            value.is_some_and(|value| !value.trim().is_empty()) && parsed.is_none();
+        self.color = parsed.map_or(Color::PRIMARY, |color| self.opaque(color));
+    }
+
+    /// Drops the alpha channel while the picker hides it, so parsing, export
+    /// and the swatch stay on the same channel set.
+    fn opaque(&self, color: Color) -> Color {
+        if self.props.show_alpha {
+            color
+        } else {
+            Color { a: 1., ..color }
+        }
+    }
+
+    /// Width of the full-width tracks; the measured hue bar is exact once the
+    /// panel has painted, and the 304 LP panel minus its 12 LP padding is the
+    /// starting guess.
+    fn track_width(&self) -> f32 {
+        self.hue_bounds
+            .map(|bounds| f32::from(bounds.size.width))
+            .filter(|width| *width > 0.)
+            .unwrap_or(280.)
+    }
+
+    /// Height of the saturation/value panel, measured like the tracks.
+    fn sv_height(&self) -> f32 {
+        self.sv_bounds
+            .map(|bounds| f32::from(bounds.size.height))
+            .filter(|height| *height > 0.)
+            .unwrap_or(180.)
     }
 
     fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut App) {
@@ -336,12 +417,15 @@ impl ColorPickerState {
         self.cancel_host_request();
         self.open = open;
         self.drag = None;
-        self.color = self
-            .props
-            .value
-            .as_deref()
-            .and_then(Color::parse)
-            .unwrap_or(Color::PRIMARY);
+        let parsed = self.props.value.as_deref().and_then(Color::parse);
+        self.invalid_value = open
+            && self
+                .props
+                .value
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty())
+            && parsed.is_none();
+        self.color = parsed.map_or(Color::PRIMARY, |color| self.opaque(color));
         self.text_draft = open.then(|| {
             self.color
                 .format(self.props.format, self.props.show_alpha)
@@ -356,6 +440,8 @@ impl ColorPickerState {
             return;
         }
         self.cancel_host_request();
+        let color = self.opaque(color);
+        self.invalid_value = false;
         self.color = color;
         self.text_draft = Some(
             color
@@ -377,21 +463,27 @@ impl ColorPickerState {
         }
         self.cancel_host_request();
         self.text_draft = Some(value.to_string());
-        if let Some(parsed) = Color::parse(value.as_ref()) {
-            self.color = parsed;
-            if let Some(handler) = self.handlers.onactivechange.clone() {
-                handler(
-                    Some(parsed.format(self.props.format, self.props.show_alpha)),
-                    window,
-                    cx,
-                );
+        match Color::parse(value.as_ref()) {
+            Some(parsed) => {
+                let parsed = self.opaque(parsed);
+                self.invalid_value = false;
+                self.color = parsed;
+                if let Some(handler) = self.handlers.onactivechange.clone() {
+                    handler(
+                        Some(parsed.format(self.props.format, self.props.show_alpha)),
+                        window,
+                        cx,
+                    );
+                }
             }
+            None => self.invalid_value = true,
         }
     }
 
     fn commit_text(&mut self, value: SharedString, window: &mut Window, cx: &mut App) {
         self.update_text(value, window, cx);
         if let Some(parsed) = Color::parse(self.text_draft.as_deref().unwrap_or_default()) {
+            let parsed = self.opaque(parsed);
             self.text_draft = Some(
                 parsed
                     .format(self.props.format, self.props.show_alpha)
@@ -442,7 +534,9 @@ impl ColorPickerState {
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut App) {
-        if self.props.disabled {
+        if self.props.disabled || self.invalid_value {
+            // Confirming an unparsed draft would silently commit the previous
+            // color; keep the panel open until the input is valid again.
             return;
         }
         self.recent.retain(|color| *color != self.color);
@@ -496,6 +590,26 @@ impl ColorPickerState {
             return true;
         }
         self.key_fallback(key, window, cx)
+    }
+
+    /// Applies one navigation key to a single focused track, so saturation and
+    /// brightness, hue, and opacity each have their own keyboard channel.
+    fn key_channel(
+        &mut self,
+        channel: DragTarget,
+        key: &str,
+        big_step: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        if self.props.disabled || (channel == DragTarget::Alpha && !self.props.show_alpha) {
+            return false;
+        }
+        let Some(color) = channel_key(self.color, channel, key, big_step) else {
+            return false;
+        };
+        self.update_color(color, window, cx);
+        true
     }
 
     fn key_fallback(&mut self, key: &str, window: &mut Window, cx: &mut App) -> bool {
@@ -930,8 +1044,6 @@ impl RenderOnce for ColorPicker {
             .aria_label(
                 accessibility_label.unwrap_or_else(|| locale.color_picker_default_label().into()),
             )
-            .when(disabled, |el| el.cursor_not_allowed())
-            .when(!disabled, |el| el.cursor_pointer())
             .on_click({
                 let state = state.clone();
                 move |_, window, cx| {
@@ -1015,6 +1127,11 @@ impl RenderOnce for ColorPicker {
             let viewport = window.viewport_size();
             let max_h = (viewport.height - px(8.)).max(px(120.));
             let (hue, saturation, value) = color.to_hsv();
+            // The indicators share the measured track geometry instead of a
+            // hard-coded 280 LP, which a narrow window shrinks.
+            let track_width = state.read(cx).track_width();
+            let sv_height = state.read(cx).sv_height();
+            let focus_color = theme.colors().focus;
             let pure = Color::from_hsv(hue, 1., 1., 1.).hsla();
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
@@ -1051,8 +1168,8 @@ impl RenderOnce for ColorPicker {
                 .child(
                     div()
                         .absolute()
-                        .left(px(saturation * 280. - 2.))
-                        .top(px((1. - value) * 180. - 2.))
+                        .left(px(saturation * track_width - 2.))
+                        .top(px((1. - value) * sv_height - 2.))
                         .w(px(4.))
                         .h(px(4.))
                         .rounded_full()
@@ -1063,6 +1180,38 @@ impl RenderOnce for ColorPicker {
                 .child(measure(state.clone(), |state, bounds| {
                     state.sv_bounds = Some(bounds)
                 }))
+                .role(gpui::Role::Slider)
+                .aria_label(locale.color_picker_saturation().to_string())
+                .aria_value(format!("{:.0}% / {:.0}%", saturation * 100., value * 100.))
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |style| {
+                    style.shadow(vec![gpui::BoxShadow {
+                        color: focus_color,
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(1.),
+                        inset: false,
+                    }])
+                })
+                .on_key_down({
+                    let state = state.clone();
+                    move |event, window, cx| {
+                        let big = event.keystroke.modifiers.shift;
+                        if state.update(cx, |state, cx| {
+                            state.key_channel(
+                                DragTarget::SaturationValue,
+                                &event.keystroke.key,
+                                big,
+                                window,
+                                cx,
+                            )
+                        }) {
+                            cx.stop_propagation();
+                            window.refresh();
+                        }
+                    }
+                })
                 .on_mouse_down(MouseButton::Left, {
                     let state = state.clone();
                     move |event: &MouseDownEvent, window, cx| {
@@ -1113,7 +1262,7 @@ impl RenderOnce for ColorPicker {
                 .child(
                     div()
                         .absolute()
-                        .left(px(hue * 280. - 2.))
+                        .left(px(hue * track_width - 2.))
                         .top(px(0.))
                         .w(px(4.))
                         .h(px(12.))
@@ -1125,6 +1274,32 @@ impl RenderOnce for ColorPicker {
                 .child(measure(state.clone(), |state, bounds| {
                     state.hue_bounds = Some(bounds)
                 }))
+                .role(gpui::Role::Slider)
+                .aria_label(locale.color_picker_hue().to_string())
+                .aria_value(format!("{:.0}°", hue * 360.))
+                .focusable()
+                .tab_stop(true)
+                // A clipped hue bar cannot show an outer ring, so the focus
+                // indicator is an inset border.
+                .focus_visible(move |style| style.border_2().border_color(focus_color))
+                .on_key_down({
+                    let state = state.clone();
+                    move |event, window, cx| {
+                        let big = event.keystroke.modifiers.shift;
+                        if state.update(cx, |state, cx| {
+                            state.key_channel(
+                                DragTarget::Hue,
+                                &event.keystroke.key,
+                                big,
+                                window,
+                                cx,
+                            )
+                        }) {
+                            cx.stop_propagation();
+                            window.refresh();
+                        }
+                    }
+                })
                 .on_mouse_down(MouseButton::Left, {
                     let state = state.clone();
                     move |event: &MouseDownEvent, window, cx| {
@@ -1172,7 +1347,7 @@ impl RenderOnce for ColorPicker {
                     .child(
                         div()
                             .absolute()
-                            .left(px(color.a * 280. - 2.))
+                            .left(px(color.a * track_width - 2.))
                             .top(px(0.))
                             .w(px(4.))
                             .h(px(12.))
@@ -1184,6 +1359,38 @@ impl RenderOnce for ColorPicker {
                     .child(measure(state.clone(), |state, bounds| {
                         state.alpha_bounds = Some(bounds)
                     }))
+                    .role(gpui::Role::Slider)
+                    .aria_label(locale.color_picker_alpha().to_string())
+                    .aria_value(format!("{:.0}%", color.a * 100.))
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |style| {
+                        style.shadow(vec![gpui::BoxShadow {
+                            color: focus_color,
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(1.),
+                            inset: false,
+                        }])
+                    })
+                    .on_key_down({
+                        let state = state.clone();
+                        move |event, window, cx| {
+                            let big = event.keystroke.modifiers.shift;
+                            if state.update(cx, |state, cx| {
+                                state.key_channel(
+                                    DragTarget::Alpha,
+                                    &event.keystroke.key,
+                                    big,
+                                    window,
+                                    cx,
+                                )
+                            }) {
+                                cx.stop_propagation();
+                                window.refresh();
+                            }
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, {
                         let state = state.clone();
                         move |event: &MouseDownEvent, window, cx| {
@@ -1401,6 +1608,16 @@ impl RenderOnce for ColorPicker {
                             }),
                     ),
             );
+            if state.read(cx).invalid_value {
+                panel = panel.child(
+                    div()
+                        .debug_selector(|| "color-picker-invalid".into())
+                        .mt(px(4.))
+                        .text_size(px(12.))
+                        .text_color(rgb(theme.colors().danger_u32()))
+                        .child(locale.color_picker_invalid()),
+                );
+            }
             panel = panel.child(actions);
             panel = panel.child(measure(state.clone(), |state, bounds| {
                 state.popup_bounds = Some(bounds)
@@ -1437,6 +1654,70 @@ mod tests {
         assert_eq!(Color::parse("#f008").unwrap().a, 136. / 255.);
         assert_eq!(Color::parse("rgba(64, 158, 255, 0.5)").unwrap().a, 0.5);
         assert!(Color::parse("not-a-color").is_none());
+    }
+
+    #[test]
+    fn a_hidden_alpha_channel_never_reaches_the_output() {
+        let translucent = Color::parse("#409eff80").unwrap();
+        // With alpha exposed the byte survives both the hex and rgba forms.
+        assert_eq!(
+            translucent.format(ColorFormat::Hex, true).as_ref(),
+            "#409eff80"
+        );
+        assert_eq!(
+            translucent.format(ColorFormat::Rgba, true).as_ref(),
+            "rgba(64, 158, 255, 0.502)"
+        );
+        // With alpha hidden the same color formats opaque instead of emitting
+        // a Hex8 the host did not ask for.
+        assert_eq!(
+            translucent.format(ColorFormat::Hex, false).as_ref(),
+            "#409eff"
+        );
+        assert_eq!(
+            translucent.format(ColorFormat::Rgba, false).as_ref(),
+            "rgba(64, 158, 255, 1.000)"
+        );
+    }
+
+    #[test]
+    fn each_track_steps_its_own_channel() {
+        let color = Color::parse("#409eff").unwrap();
+        let (hue, saturation, value) = color.to_hsv();
+        // Alpha: left/right step 1%, Shift or Page Up/Down step 10%, and
+        // Home/End reach the ends.
+        let darker = channel_key(color, DragTarget::Alpha, "left", false).unwrap();
+        assert!((darker.a - (color.a - 0.01)).abs() < 1e-6);
+        let bigger = channel_key(color, DragTarget::Alpha, "right", true).unwrap();
+        assert!((bigger.a - 1.).abs() < 1e-6);
+        assert_eq!(
+            channel_key(color, DragTarget::Alpha, "home", false)
+                .unwrap()
+                .a,
+            0.
+        );
+        assert_eq!(
+            channel_key(color, DragTarget::Alpha, "end", false)
+                .unwrap()
+                .a,
+            1.
+        );
+        // Hue moves without touching saturation or brightness.
+        let turned = channel_key(color, DragTarget::Hue, "right", false).unwrap();
+        let (next_hue, next_saturation, next_value) = turned.to_hsv();
+        assert!((next_hue - (hue + 0.01).rem_euclid(1.)).abs() < 1e-4);
+        assert!((next_saturation - saturation).abs() < 1e-4);
+        assert!((next_value - value).abs() < 1e-4);
+        // Brightness moves on Up/Down while saturation stays put.
+        let brighter = channel_key(color, DragTarget::SaturationValue, "down", false).unwrap();
+        let (_, next_saturation, next_value) = brighter.to_hsv();
+        assert!((next_saturation - saturation).abs() < 1e-4);
+        assert!((next_value - (value - 0.01)).abs() < 1e-4);
+        // Home/End of the saturation/brightness track are its white and
+        // saturated-black corners.
+        let white = channel_key(color, DragTarget::SaturationValue, "home", false).unwrap();
+        assert!((white.r - 1.).abs() < 1e-4 && (white.g - 1.).abs() < 1e-4);
+        assert!(channel_key(color, DragTarget::Hue, "a", false).is_none());
     }
 
     #[test]

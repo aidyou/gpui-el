@@ -2,6 +2,7 @@ navigation:
   breadcrumb: Breadcrumb
   breadcrumb_current: Current page
   dropdown_toggle: Toggle dropdown
+  dropdown_actions: Actions
   tabs_add: Add tab
   tabs_scroll_left: Scroll tabs left
   tabs_scroll_right: Scroll tabs right
@@ -113,12 +114,18 @@ select:
   create: 'Create "{value}"'
 auto_complete:
   loading: Loading
+rate:
+  default_label: Rating
 color_picker:
   system_panel: System Colors…
   eyedropper: Sample Screen Color…
   clear: Clear
   confirm: Confirm
   default_label: Color picker
+  saturation: Saturation and brightness
+  hue: Hue
+  alpha: Opacity
+  invalid: Enter a valid color
 time_picker:
   confirm: Confirm
   cancel: Cancel

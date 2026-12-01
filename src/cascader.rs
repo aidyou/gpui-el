@@ -1089,7 +1089,7 @@ impl RenderOnce for Cascader {
                                 el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                             })
                             .when(!node.disabled, |el| {
-                                el.cursor_pointer().hover(|style| {
+                                el.hover(|style| {
                                     style.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                                 })
                             })

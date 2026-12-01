@@ -812,7 +812,6 @@ impl RenderOnce for Tabs {
                 .when(self.position == TabsPosition::Right, |el| {
                     el.justify_start()
                 })
-                .when(disabled, |el| el.cursor_not_allowed())
                 .when(kind == TabsType::Card, |el| {
                     // Element Plus card strips are enclosed by a separator
                     // border. The selected tab additionally fills its whole
@@ -870,8 +869,7 @@ impl RenderOnce for Tabs {
                     }
                 })
                 .when(!disabled, |el| {
-                    el.cursor_pointer()
-                        .hover(move |style| style.text_color(accent))
+                    el.hover(move |style| style.text_color(accent))
                         .focus_visible(move |style| {
                             style.shadow(vec![gpui::BoxShadow {
                                 color: focus_color,

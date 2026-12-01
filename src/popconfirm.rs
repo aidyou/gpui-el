@@ -377,6 +377,8 @@ impl RenderOnce for Popconfirm {
             .disabled(self.disabled)
             .offset(0.)
             .padding(12.)
+            // A question is read like Popover body copy, not a 12 LP hint.
+            .content_text_size(14.)
             .shadow(true)
             .hide_after(self.hide_after)
             .on_trigger_key_down({

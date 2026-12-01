@@ -1594,9 +1594,7 @@ impl RenderOnce for Select {
                                 .child(el_icon("check").size(12.)),
                         );
                     }
-                    if option.disabled {
-                        row = row.cursor_not_allowed();
-                    } else {
+                    if !option.disabled {
                         row = row
                             .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                             .on_hover({

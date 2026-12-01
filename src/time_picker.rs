@@ -1107,7 +1107,6 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                     .justify_center()
                     .role(gpui::Role::Button)
                     .aria_label(format!("{verb} {subject}"))
-                    .cursor_pointer()
                     .on_click(move |_, window, cx| {
                         state.update(cx, |state, cx| {
                             state.active_side = side;
@@ -1207,11 +1206,10 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                     |el| el.bg(rgb(columns.theme.fill(crate::theme::Fill::Light))),
                 )
                 .when(disabled, |el| {
-                    el.cursor_not_allowed()
-                        .bg(rgb(columns.theme.fill(crate::theme::Fill::Light)))
+                    el.bg(rgb(columns.theme.fill(crate::theme::Fill::Light)))
                 })
                 .when(!disabled, |el| {
-                    el.cursor_pointer().on_mouse_down(MouseButton::Left, {
+                    el.on_mouse_down(MouseButton::Left, {
                         let state = columns.state.clone();
                         move |_, window, cx| {
                             cx.stop_propagation();
@@ -1418,7 +1416,6 @@ fn render_range_control(
         .when(!disabled && !open, |el| {
             el.hover(|style| style.border_color(hover_border))
         })
-        .when(disabled, |el| el.cursor_not_allowed())
         .child(render_range_field(
             state.clone(),
             Arc::new(id.clone()),

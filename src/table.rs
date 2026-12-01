@@ -1731,8 +1731,7 @@ fn sort_control<T: 'static>(
         .when(!full, |el| el.flex_none())
         .tooltip(move |_, cx| cx.new(|_| TableHint(label.clone().into())).into())
         .when(!blocked, |el| {
-            el.cursor_pointer()
-                .focusable()
+            el.focusable()
                 .tab_stop(true)
                 .focus_visible(move |style| {
                     style.shadow(vec![gpui::BoxShadow {
@@ -3138,7 +3137,6 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .when(!row_disabled_row, |el| el.cursor_pointer())
                                 .child(selection_box(
                                     ElementId::NamedChild(
                                         Arc::new(row_id.clone()),
@@ -3269,7 +3267,6 @@ impl<T: 'static> RenderOnce for Table<T> {
                         let onrow = row_click_handler.clone();
                         let ondouble = row_double_click_handler.clone();
                         row_base
-                            .when(has_row_selection, |el| el.cursor_pointer())
                             .on_click(move |event, window, cx| {
                                 // A drag that selected text owns the gesture, so the
                                 // row does not also activate.

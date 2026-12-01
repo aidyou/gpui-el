@@ -280,7 +280,6 @@ impl RenderOnce for Link {
         }
         if self.disabled {
             return root
-                .cursor_not_allowed()
                 .text_color(rgb(disabled.text))
                 .border_color(disabled.underline)
                 .into_any_element();

@@ -438,7 +438,7 @@ impl RenderOnce for Checkbox {
             root = root.aria_label(label);
         }
         if self.disabled {
-            return root.cursor_not_allowed().into_any_element();
+            return root.into_any_element();
         }
         let checked = self.checked;
         let ondoubleclick = self.ondoubleclick;
