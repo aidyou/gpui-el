@@ -146,12 +146,13 @@ impl TransferState {
             .filter(|item| self.props.value.contains(&item.key) == right)
             .filter(|item| {
                 query.is_empty()
-                    || self
-                        .props
-                        .filter_method
-                        .as_ref()
-                        .is_some_and(|method| method(query, item))
-                    || item.label.to_lowercase().contains(&query.to_lowercase())
+                    || match self.props.filter_method.as_ref() {
+                        // A host predicate, when present, is the only filter:
+                        // the default label match must not resurrect items the
+                        // host explicitly rejected.
+                        Some(method) => method(query, item),
+                        None => item.label.to_lowercase().contains(&query.to_lowercase()),
+                    }
             })
             .cloned()
             .collect()
@@ -938,6 +939,37 @@ mod tests {
                 vec![SharedString::from("a")],
             )]
         );
+    }
+
+    #[gpui::test]
+    fn custom_filter_rejections_are_not_rescued_by_labels(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TransferState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| {
+            let state = cx.new(|_| TransferState::default());
+            state.update(cx, |state, _| {
+                state.props.data = data();
+            });
+            Harness { state }
+        });
+        view.update(|_, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, _| {
+                state.left_query = "alpha".into();
+                // Without a custom method the default label match applies.
+                assert_eq!(state.visible(false).len(), 1);
+                // A host predicate alone decides: returning false hides the
+                // item even though its label matches the query.
+                state.props.filter_method = Some(Rc::new(|_, _| false));
+                assert_eq!(state.visible(false).len(), 0);
+            });
+        });
     }
 
     #[gpui::test]

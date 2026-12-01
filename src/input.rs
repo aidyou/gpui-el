@@ -285,6 +285,7 @@ pub struct Input {
     radius: InputRadius,
     active_border_color: Option<gpui::Rgba>,
     outline: bool,
+    borderless: bool,
     text_color: Option<gpui::Rgba>,
     textarea: bool,
     rows: usize,
@@ -333,6 +334,7 @@ impl Default for Input {
             radius: InputRadius::Default,
             active_border_color: None,
             outline: false,
+            borderless: false,
             text_color: None,
             textarea: false,
             rows: 2,
@@ -445,6 +447,14 @@ impl Input {
     /// upstream's `outline: none`.
     pub fn outline(mut self, outline: bool) -> Self {
         self.outline = outline;
+        self
+    }
+
+    /// Drops the field's own border, background, and hover ring so several
+    /// inputs can share one surrounding container, like the start and end
+    /// fields of a range picker.
+    pub fn borderless(mut self, borderless: bool) -> Self {
+        self.borderless = borderless;
         self
     }
 
@@ -1471,6 +1481,7 @@ impl RenderOnce for Input {
             radius,
             active_border_color,
             outline,
+            borderless,
             text_color: configured_text_color,
             textarea,
             rows,
@@ -1824,9 +1835,8 @@ impl RenderOnce for Input {
             })
             .when(textarea, |el| el.py(px(5.)))
             .rounded(px(corner_radius))
-            .border_1()
-            .border_color(border)
-            .bg(bg)
+            .when(!borderless, |el| el.border_1().border_color(border).bg(bg))
+            .when(borderless, |el| el.bg(gpui::transparent_black()))
             .overflow_hidden()
             .text_size(px(size.font_size()))
             .when(focused && outline && !disabled, |el| {
@@ -1838,7 +1848,7 @@ impl RenderOnce for Input {
                     inset: false,
                 }])
             })
-            .when(!disabled && !readonly, |el| {
+            .when(!borderless && !disabled && !readonly, |el| {
                 el.cursor_text().when(!focused, |el| {
                     el.hover(|style| style.border_color(hover_border))
                 })

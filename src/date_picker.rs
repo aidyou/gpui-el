@@ -15,8 +15,8 @@ use std::{rc::Rc, sync::Arc};
 
 use chrono::{Datelike, Local, NaiveDate, Weekday};
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
-    Stateful, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, App, Bounds, Div, ElementId, Hsla, IntoElement, MouseButton, Pixels, RenderOnce,
+    SharedString, Stateful, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -323,6 +323,9 @@ struct DatePickerHandlers {
 
 struct DatePickerState {
     draft: Option<String>,
+    /// Per-side edit buffers for the range control's two inputs.
+    start_input: Option<String>,
+    end_input: Option<String>,
     open: bool,
     left_date: NaiveDate,
     right_date: NaiveDate,
@@ -337,6 +340,10 @@ struct DatePickerState {
     range_end: Option<NaiveDate>,
     range_hover: Option<NaiveDate>,
     selecting_end: bool,
+    /// The highlighted cell in a month/year/quarter panel, so keyboard
+    /// navigation keeps a visible selection after a page flip and Enter
+    /// activates the same cell a pointer click would.
+    unit_cursor: Option<NaiveDate>,
     bounds: Option<Bounds<Pixels>>,
     popup_bounds: Option<Bounds<Pixels>>,
     props: DatePickerProps,
@@ -350,6 +357,8 @@ impl Default for DatePickerState {
         let today = Local::now().date_naive();
         Self {
             draft: None,
+            start_input: None,
+            end_input: None,
             open: false,
             left_date: today,
             right_date: shift_month(today, 1),
@@ -361,6 +370,7 @@ impl Default for DatePickerState {
             range_end: None,
             range_hover: None,
             selecting_end: false,
+            unit_cursor: None,
             bounds: None,
             popup_bounds: None,
             props: DatePickerProps::default(),
@@ -443,9 +453,12 @@ impl DatePickerState {
             self.draft = Some(self.display_value(Locale::current(cx)));
         } else {
             self.draft = None;
+            self.start_input = None;
+            self.end_input = None;
             self.range_hover = None;
             self.selecting_end = false;
             self.time_popup_open = false;
+            self.unit_cursor = None;
         }
         if let Some(handler) = self.handlers.onvisiblechange.clone() {
             handler(open, window, cx);
@@ -506,6 +519,38 @@ impl DatePickerState {
         }
     }
 
+    /// The text shown by one side of the range control: the typed buffer
+    /// while editing, the pending pick while the panel is selecting, then the
+    /// committed value.
+    fn side_display(&self, is_end: bool, locale: Locale) -> Option<SharedString> {
+        let typed = if is_end {
+            &self.end_input
+        } else {
+            &self.start_input
+        };
+        if let Some(typed) = typed {
+            return Some(typed.clone().into());
+        }
+        if self.open {
+            let pending = if is_end {
+                self.range_end
+            } else {
+                self.range_start
+            };
+            if let Some(date) = pending {
+                return Some(self.format_display(date, locale));
+            }
+        }
+        let bound = if is_end {
+            self.props.range.1.as_deref()
+        } else {
+            self.props.range.0.as_deref()
+        };
+        bound
+            .and_then(|value| parse_bound_date_with(&self.props, value))
+            .map(|date| self.format_display(date, locale))
+    }
+
     fn format_display(&self, date: NaiveDate, locale: Locale) -> SharedString {
         self.format_selected(date, self.props.format.as_deref(), locale)
     }
@@ -549,6 +594,68 @@ impl DatePickerState {
             return;
         }
         self.draft = Some(value.to_string());
+    }
+
+    /// Buffers a typed value from one side of the range control without
+    /// committing it, so the field keeps showing what the user typed.
+    fn accept_side_input(&mut self, is_end: bool, value: SharedString) {
+        if self.props.disabled || self.props.readonly || !self.props.editable {
+            return;
+        }
+        if is_end {
+            self.end_input = Some(value.to_string());
+        } else {
+            self.start_input = Some(value.to_string());
+        }
+    }
+
+    /// Commits a typed value from one side of the range control, keeping the
+    /// other side's committed value.
+    fn commit_side_input(
+        &mut self,
+        is_end: bool,
+        value: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.props.disabled || self.props.readonly {
+            return;
+        }
+        let (start, end) = match self.props.bound_value() {
+            BoundValue::Range(start, end) => (start, end),
+            _ => (None, None),
+        };
+        let Some(value) = value else {
+            self.start_input = None;
+            self.end_input = None;
+            self.clear(window, cx);
+            return;
+        };
+        let side = if value.is_empty() {
+            None
+        } else {
+            parse_input_date_with(&self.props, &value).map(|date| self.format_bound(date))
+        };
+        let (start, end) = if is_end { (start, side) } else { (side, end) };
+        if start.is_some() || end.is_some() {
+            self.emit_range(start, end, window, cx);
+        } else {
+            self.clear(window, cx);
+        }
+        self.start_input = None;
+        self.end_input = None;
+    }
+
+    /// Opens the panel with the given side of the range active, so clicking
+    /// the end field picks the end date first.
+    fn open_at_side(&mut self, is_end: bool, window: &mut Window, cx: &mut App) {
+        if self.props.disabled || self.props.readonly {
+            return;
+        }
+        self.selecting_end = is_end;
+        if !self.open {
+            self.set_open(true, window, cx);
+        }
     }
 
     fn commit(&mut self, value: Option<SharedString>, window: &mut Window, cx: &mut App) {
@@ -712,6 +819,15 @@ impl DatePickerState {
                 }
             }
         }
+        if side == PanelSide::Left {
+            // The cursor is meaningless in the date grid but must follow the
+            // new page when drilling between unit views.
+            if next_view == PanelView::Date {
+                self.unit_cursor = None;
+            } else {
+                self.anchor_unit_cursor();
+            }
+        }
         if self.props.picker_type == DatePickerType::Date && !self.props.picker_type.is_range() {
             self.emit_single(Some(self.format_bound(date)), window, cx);
         }
@@ -749,36 +865,108 @@ impl DatePickerState {
         }
     }
 
-    fn shift_active(&mut self, side: PanelSide, delta: i32) {
-        let view = match side {
-            PanelSide::Left => self.left_view,
-            PanelSide::Right => self.right_view,
+    /// Flips the panel by one page of the current view: a decade in the year
+    /// grid, a year in the month/quarter grids, a month in the date grid.
+    fn shift_unit_page(&mut self, side: PanelSide, direction: i32) {
+        match self.panel_view(side) {
+            PanelView::Year => self.shift_panel(side, 0, direction * 10),
+            PanelView::Month | PanelView::Quarter => self.shift_panel(side, 0, direction),
+            PanelView::Date => self.shift_panel(side, direction, 0),
+        }
+    }
+
+    /// Moves the keyboard cursor in a month/year/quarter panel. The cursor
+    /// keeps a highlighted cell on every page flip, so keyboard users always
+    /// see which option Enter will activate.
+    fn move_unit_cursor(&mut self, direction: i32) {
+        let view = self.left_view;
+        let unit = match view {
+            PanelView::Month => DateUnit::Month,
+            PanelView::Year => DateUnit::Year,
+            PanelView::Quarter => DateUnit::Quarter,
+            PanelView::Date => return,
         };
-        let date = match side {
-            PanelSide::Left => self.left_date,
-            PanelSide::Right => self.right_date,
-        };
-        let next = match view {
-            PanelView::Date => date.checked_add_signed(chrono::Duration::days(delta as i64)),
-            PanelView::Month => Some(shift_month(date, delta)),
-            PanelView::Year => Some(shift_year(date, delta)),
-            PanelView::Quarter => Some(shift_month(date, delta * 3)),
-        };
-        if let Some(next) = next {
-            match side {
-                PanelSide::Left => {
-                    self.left_date = next;
-                    if !self.props.unlink_panels && self.props.picker_type.is_range() {
-                        self.right_date = shift_by_unit(next, 1, self.props.picker_type.unit());
-                    }
-                }
-                PanelSide::Right => {
-                    self.right_date = next;
-                    if !self.props.unlink_panels && self.props.picker_type.is_range() {
-                        self.left_date = shift_by_unit(next, -1, self.props.picker_type.unit());
-                    }
-                }
+        let current = self
+            .unit_cursor
+            .or_else(|| self.selected_date())
+            .map(|date| start_of_unit(date, unit))
+            .unwrap_or_else(|| start_of_unit(self.left_date, unit));
+        // Scan in the travel direction until an enabled unit is found; the
+        // bound keeps a fully disabled calendar from trapping the cursor.
+        let mut next = current;
+        for _ in 0..24 {
+            next = shift_by_unit(next, direction, unit);
+            if !self.props.unit_disabled(next, unit) {
+                break;
             }
+        }
+        if self.props.unit_disabled(next, unit) {
+            return;
+        }
+        self.unit_cursor = Some(next);
+        // Flip the page when the cursor leaves it, keeping linked range
+        // panels in step like the header navigation does.
+        if !unit_in_page(next, self.left_date, view) {
+            let (months, years) = match view {
+                PanelView::Month | PanelView::Quarter => {
+                    ((next.year() - self.left_date.year()) * 12, 0)
+                }
+                PanelView::Year => (0, next.year() - self.left_date.year()),
+                PanelView::Date => (0, 0),
+            };
+            self.left_date = next;
+            if !self.props.unlink_panels && self.props.picker_type.is_range() {
+                self.right_date = shift_month(shift_year(self.right_date, years), months);
+            }
+        }
+    }
+
+    /// Anchors the cursor to the current page after the page moved through
+    /// the header buttons or page-up/page-down, so the next arrow press
+    /// continues from a visible cell instead of pulling the page back.
+    fn anchor_unit_cursor(&mut self) {
+        let view = self.left_view;
+        let unit = match view {
+            PanelView::Month => DateUnit::Month,
+            PanelView::Year => DateUnit::Year,
+            PanelView::Quarter => DateUnit::Quarter,
+            PanelView::Date => return,
+        };
+        let anchor = self
+            .selected_date()
+            .filter(|date| unit_in_page(*date, self.left_date, view))
+            .unwrap_or(self.left_date);
+        self.unit_cursor = Some(start_of_unit(anchor, unit));
+    }
+
+    /// Activates the highlighted unit cell exactly like a pointer click:
+    /// date pickers drill into the next view, month/year/quarter pickers
+    /// commit the unit.
+    fn activate_unit_cursor(&mut self, window: &mut Window, cx: &mut App) {
+        let Some(cursor) = self.unit_cursor else {
+            return;
+        };
+        let view = self.left_view;
+        if view == PanelView::Date {
+            return;
+        }
+        let cell_date = start_of_unit(
+            cursor,
+            match view {
+                PanelView::Month => DateUnit::Month,
+                PanelView::Year => DateUnit::Year,
+                PanelView::Quarter => DateUnit::Quarter,
+                PanelView::Date => DateUnit::Day,
+            },
+        );
+        if unit_cell_drills(self.props.picker_type) {
+            let next_view = drill_view(self.props.picker_type, view);
+            self.select_header_date(PanelSide::Left, cell_date, next_view, window, cx);
+            if next_view == PanelView::Date {
+                self.unit_cursor = None;
+            }
+        } else {
+            self.select_date(cell_date, window, cx);
         }
     }
 
@@ -795,13 +983,30 @@ impl DatePickerState {
                     .and_then(|value| parse_bound_date_with(&self.props, value))
             })
             .unwrap_or(self.left_date);
-        if let Some(next) = current.checked_add_signed(chrono::Duration::days(days)) {
-            self.left_date = next;
-            self.right_date = shift_by_unit(next, 1, self.props.picker_type.unit());
-            self.draft = Some(self.format_bound(next).to_string());
-            if !self.props.picker_type.is_range() && !self.props.picker_type.is_multiple() {
-                self.emit_single(Some(self.format_bound(next)), window, cx);
+        let Some(mut next) = current.checked_add_signed(chrono::Duration::days(days)) else {
+            return;
+        };
+        // Keyboard navigation never lands on a date the host disabled: keep
+        // moving in the travel direction until an enabled date is found. The
+        // scan is bounded so a fully disabled calendar cannot loop forever.
+        let direction = if days >= 0 { 1 } else { -1 };
+        for _ in 0..366 {
+            if !self.props.disabled_on(next) {
+                break;
             }
+            let Some(candidate) = next.checked_add_signed(chrono::Duration::days(direction)) else {
+                return;
+            };
+            next = candidate;
+        }
+        if self.props.disabled_on(next) {
+            return;
+        }
+        self.left_date = next;
+        self.right_date = shift_by_unit(next, 1, self.props.picker_type.unit());
+        self.draft = Some(self.format_bound(next).to_string());
+        if !self.props.picker_type.is_range() && !self.props.picker_type.is_multiple() {
+            self.emit_single(Some(self.format_bound(next)), window, cx);
         }
     }
 
@@ -829,6 +1034,11 @@ impl DatePickerState {
             self.set_open(false, window, cx);
         } else if self.props.picker_type == DatePickerType::DateTime {
             let date = self.selected_date().unwrap_or(self.left_date);
+            // A typed draft can name a date the host disabled; confirm is a
+            // commit entry point and shares the disabled rule.
+            if self.props.disabled_on(date) {
+                return;
+            }
             self.emit_single(Some(self.format_bound(date)), window, cx);
             self.set_open(false, window, cx);
         } else if let Some(date) = self.selected_date() {
@@ -894,11 +1104,15 @@ impl DatePickerState {
             return false;
         }
         match key {
+            // While the panel is closed the input owns the caret and IME
+            // composition; navigation keys must reach it instead of being
+            // swallowed by the calendar.
+            "left" | "right" | "up" | "down" | "page-up" | "page-down" if !self.open => false,
             "left" => {
                 if self.left_view == PanelView::Date {
                     self.move_selection(-1, window, cx);
                 } else {
-                    self.shift_active(PanelSide::Left, -1);
+                    self.move_unit_cursor(-1);
                 }
                 true
             }
@@ -906,7 +1120,7 @@ impl DatePickerState {
                 if self.left_view == PanelView::Date {
                     self.move_selection(1, window, cx);
                 } else {
-                    self.shift_active(PanelSide::Left, 1);
+                    self.move_unit_cursor(1);
                 }
                 true
             }
@@ -914,7 +1128,7 @@ impl DatePickerState {
                 if self.left_view == PanelView::Date {
                     self.move_selection(-7, window, cx);
                 } else {
-                    self.shift_active(PanelSide::Left, -4);
+                    self.move_unit_cursor(-4);
                 }
                 true
             }
@@ -922,20 +1136,28 @@ impl DatePickerState {
                 if self.left_view == PanelView::Date {
                     self.move_selection(7, window, cx);
                 } else {
-                    self.shift_active(PanelSide::Left, 4);
+                    self.move_unit_cursor(4);
                 }
                 true
             }
             "page-up" => {
-                self.shift_panel(PanelSide::Left, -1, 0);
+                self.shift_unit_page(PanelSide::Left, -1);
+                self.anchor_unit_cursor();
                 true
             }
             "page-down" => {
-                self.shift_panel(PanelSide::Left, 1, 0);
+                self.shift_unit_page(PanelSide::Left, 1);
+                self.anchor_unit_cursor();
                 true
             }
             "enter" => {
-                if let Some(date) = self.selected_date() {
+                if self.unit_cursor.is_some() && self.left_view != PanelView::Date {
+                    self.activate_unit_cursor(window, cx);
+                } else if self.props.picker_type == DatePickerType::DateTime && self.open {
+                    // The datetime panel commits through Confirm; Enter is the
+                    // keyboard equivalent of pressing the button.
+                    self.confirm(window, cx);
+                } else if let Some(date) = self.selected_date() {
                     self.select_date(date, window, cx);
                 } else {
                     self.set_open(true, window, cx);
@@ -969,6 +1191,8 @@ impl DatePickerState {
 #[must_use]
 pub struct DatePicker {
     id: ElementId,
+    #[cfg(test)]
+    state: Option<gpui::Entity<DatePickerState>>,
     value: Option<SharedString>,
     range: (Option<SharedString>, Option<SharedString>),
     multiple: Vec<SharedString>,
@@ -1015,6 +1239,8 @@ impl Default for DatePicker {
     fn default() -> Self {
         Self {
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
+            #[cfg(test)]
+            state: None,
             value: None,
             range: (None, None),
             multiple: Vec::new(),
@@ -1060,6 +1286,12 @@ impl DatePicker {
 
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    #[cfg(test)]
+    fn state(mut self, state: gpui::Entity<DatePickerState>) -> Self {
+        self.state = Some(state);
         self
     }
 
@@ -1320,10 +1552,245 @@ fn measure(
     }
 }
 
+/// Renders one field of the range control; the container supplies the shared
+/// border and background.
+#[allow(clippy::too_many_arguments)]
+fn render_range_field(
+    state: gpui::Entity<DatePickerState>,
+    id: Arc<ElementId>,
+    size: InputSize,
+    disabled: bool,
+    readonly: bool,
+    is_end: bool,
+    placeholder: SharedString,
+    value: SharedString,
+    prefix: Option<Icon>,
+    suffix: Option<Div>,
+    accessibility_label: Option<SharedString>,
+) -> Div {
+    let mut input = el_input()
+        .id(ElementId::NamedChild(
+            id,
+            if is_end { "end-input" } else { "start-input" }.into(),
+        ))
+        .value(value)
+        .placeholder(placeholder)
+        .size(size)
+        .borderless(true)
+        .disabled(disabled)
+        .readonly(readonly)
+        .when_some(prefix, |el, prefix| el.prefix(prefix))
+        .when_some(suffix, |el, suffix| el.suffix(suffix))
+        .oninput({
+            let state = state.clone();
+            move |reported, _, cx| {
+                state.update(cx, |state, _| state.accept_side_input(is_end, reported))
+            }
+        })
+        .onchange({
+            let state = state.clone();
+            move |reported, window, cx| {
+                state.update(cx, |state, cx| {
+                    state.commit_side_input(is_end, Some(reported), window, cx)
+                });
+            }
+        })
+        .on_mouse_down_filter({
+            let state = state.clone();
+            move |_, window, cx| {
+                if !disabled && !readonly {
+                    state.update(cx, |state, cx| state.open_at_side(is_end, window, cx));
+                    window.refresh();
+                }
+                false
+            }
+        })
+        .onfocus({
+            let state = state.clone();
+            move |window, cx| {
+                state.update(cx, |state, cx| {
+                    if let Some(handler) = state.handlers.onfocus.clone() {
+                        handler(window, cx);
+                    }
+                });
+                window.refresh();
+            }
+        })
+        .onblur({
+            let state = state.clone();
+            move |window, cx| {
+                state.update(cx, |state, cx| {
+                    if let Some(handler) = state.handlers.onblur.clone() {
+                        handler(window, cx);
+                    }
+                });
+            }
+        })
+        .on_key_down_filter({
+            let state = state.clone();
+            move |event, window, cx| {
+                let handled =
+                    state.update(cx, |state, cx| state.key(&event.keystroke.key, window, cx));
+                if handled {
+                    window.refresh();
+                }
+                handled
+            }
+        });
+    if let Some(label) = accessibility_label {
+        input = input.aria_label(label);
+    }
+    div().flex_1().min_w_0().child(input)
+}
+
+/// Renders the range picker as start and end fields sharing one container,
+/// like upstream's two input boxes with a separator between them.
+#[allow(clippy::too_many_arguments)]
+fn render_range_control(
+    state: gpui::Entity<DatePickerState>,
+    id: ElementId,
+    props: DatePickerProps,
+    size: InputSize,
+    theme: Theme,
+    locale: Locale,
+    prefix: Icon,
+    open: bool,
+    clearable: bool,
+    accessibility_label: Option<SharedString>,
+    cx: &App,
+) -> Div {
+    let disabled = props.disabled;
+    let readonly = props.readonly || !props.editable;
+    let accent = props.active_color.unwrap_or(theme.colors().brand).to_rgb();
+    let border = if disabled {
+        rgb(theme.border(true))
+    } else if open {
+        accent
+    } else {
+        rgb(theme.border(false))
+    };
+    let hover_border = rgb(if theme.dark {
+        crate::theme::mix(theme.background(), 0xf5f8ff, 40)
+    } else {
+        0xc0c4cc
+    });
+    let bg = if disabled {
+        rgb(theme.fill(crate::theme::Fill::Light))
+    } else {
+        rgb(theme.background())
+    };
+    let start_placeholder = props
+        .start_placeholder
+        .clone()
+        .unwrap_or_else(|| locale.date_picker_start_placeholder().into());
+    let end_placeholder = props
+        .end_placeholder
+        .clone()
+        .unwrap_or_else(|| locale.date_picker_end_placeholder().into());
+    let separator = props.range_separator.clone();
+    let start_value = state
+        .read(cx)
+        .side_display(false, locale)
+        .unwrap_or_default();
+    let end_value = state
+        .read(cx)
+        .side_display(true, locale)
+        .unwrap_or_default();
+    let show_clear = clearable && (!start_value.is_empty() || !end_value.is_empty());
+
+    let suffix = div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(
+            div()
+                .id(ElementId::NamedChild(Arc::new(id.clone()), "clear".into()))
+                .w(px(20.))
+                .h(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .role(gpui::Role::Button)
+                .aria_label(locale.input_clear())
+                .child(el_icon("circle-close").size(size.font_size()))
+                .text_color(rgb(theme.disabled_text()))
+                .hover(|style| style.text_color(rgb(theme.secondary_text())))
+                .when(!show_clear, |el| el.opacity(0.))
+                .on_mouse_down(MouseButton::Left, {
+                    let state = state.clone();
+                    move |_, window, cx| {
+                        cx.stop_propagation();
+                        state.update(cx, |state, cx| state.clear(window, cx));
+                        window.refresh();
+                    }
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .text_color(rgb(theme.disabled_text()))
+                .child(
+                    el_icon("arrow-down")
+                        .size(size.font_size())
+                        .rotate(if open { std::f32::consts::PI } else { 0. }),
+                ),
+        );
+
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(size.height()))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .when(!disabled && !open, |el| {
+            el.hover(|style| style.border_color(hover_border))
+        })
+        .when(disabled, |el| el.cursor_not_allowed())
+        .child(render_range_field(
+            state.clone(),
+            Arc::new(id.clone()),
+            size,
+            disabled,
+            readonly,
+            false,
+            start_placeholder,
+            start_value,
+            Some(prefix),
+            None,
+            accessibility_label.clone(),
+        ))
+        .child(
+            div()
+                .px(px(4.))
+                .text_size(px(size.font_size()))
+                .text_color(rgb(theme.disabled_text()))
+                .child(separator),
+        )
+        .child(render_range_field(
+            state,
+            Arc::new(id),
+            size,
+            disabled,
+            readonly,
+            true,
+            end_placeholder,
+            end_value,
+            None,
+            Some(suffix),
+            accessibility_label,
+        ))
+}
+
 impl RenderOnce for DatePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let DatePicker {
             id,
+            #[cfg(test)]
+                state: provided_state,
             value,
             range,
             multiple,
@@ -1392,6 +1859,11 @@ impl RenderOnce for DatePicker {
             onfocus,
             onblur,
         };
+        #[cfg(test)]
+        let state = provided_state.unwrap_or_else(|| {
+            window.use_keyed_state(id.clone(), cx, |_, _| DatePickerState::default())
+        });
+        #[cfg(not(test))]
         let state = window.use_keyed_state(id.clone(), cx, |_, _| DatePickerState::default());
         state.update(cx, |state, _| {
             state.props = props.clone();
@@ -1418,7 +1890,7 @@ impl RenderOnce for DatePicker {
             .disabled(disabled)
             .readonly(readonly || !editable)
             .clearable(clearable)
-            .prefix(prefix.size(size.font_size()))
+            .prefix(prefix.clone().size(size.font_size()))
             .suffix(
                 div()
                     .flex()
@@ -1490,15 +1962,34 @@ impl RenderOnce for DatePicker {
                     handled
                 }
             });
-        if let Some(label) = accessibility_label {
-            input = input.aria_label(label);
+        if let Some(label) = &accessibility_label {
+            input = input.aria_label(label.clone());
         }
+        let is_range = props.picker_type.is_range();
+        let control: AnyElement = if is_range {
+            render_range_control(
+                state.clone(),
+                id.clone(),
+                props.clone(),
+                size,
+                theme.clone(),
+                locale,
+                prefix.size(size.font_size()),
+                open,
+                clearable,
+                accessibility_label.clone(),
+                cx,
+            )
+            .into_any_element()
+        } else {
+            input.into_any_element()
+        };
         let mut root = div()
             .id(id.clone())
             .relative()
             .w_full()
             .child(measure(state.clone(), false, Some(size.height())))
-            .child(input)
+            .child(control)
             .on_mouse_down_out({
                 let state = state.clone();
                 move |event, window, cx| {
@@ -1926,11 +2417,7 @@ fn render_panel(
                             .justify_center()
                             .text_size(px(11.))
                             .text_color(rgb(theme.secondary_text()))
-                            .child(
-                                row.first()
-                                    .map(|date| date.format("%V").to_string())
-                                    .unwrap_or_default(),
-                            ),
+                            .child(row_week_label(row)),
                     );
                 }
                 for (column_index, cell_date) in row.iter().copied().enumerate() {
@@ -1973,6 +2460,7 @@ fn render_panel(
                         cell_date == today,
                         disabled,
                         !in_month,
+                        false,
                         accent,
                         range_bg,
                         theme.clone(),
@@ -2099,6 +2587,7 @@ fn render_unit_grid(
             || multiple.contains(&cell_date)
             || range.0 == Some(cell_date)
             || range.1 == Some(cell_date);
+        let is_cursor = state.read(cx).unit_cursor == Some(cell_date);
         let in_range = range.0.is_some_and(|start| {
             range.1.is_some_and(|end| {
                 let (start, end) = if start <= end {
@@ -2113,13 +2602,7 @@ fn render_unit_grid(
             Arc::new(id.clone()),
             format!("{}-{view:?}-{index}", side.name()).into(),
         );
-        let next_view = match (props.picker_type, view) {
-            (DatePickerType::Date, PanelView::Year) => PanelView::Month,
-            (DatePickerType::Date, PanelView::Month) => PanelView::Date,
-            (DatePickerType::DateRange, PanelView::Year) => PanelView::Month,
-            (DatePickerType::DateRange, PanelView::Month) => PanelView::Date,
-            _ => view,
-        };
+        let next_view = drill_view(props.picker_type, view);
         let cell = picker_cell(
             cell_id,
             label,
@@ -2132,6 +2615,7 @@ fn render_unit_grid(
             start_of_unit(today, unit) == cell_date,
             props.unit_disabled(cell_date, unit),
             false,
+            is_cursor,
             props.active_color.unwrap_or(theme.colors().brand),
             props
                 .active_color
@@ -2141,9 +2625,7 @@ fn render_unit_grid(
             {
                 let state = state.clone();
                 move |window, cx| {
-                    if props.picker_type == DatePickerType::Date
-                        || props.picker_type == DatePickerType::DateRange
-                    {
+                    if unit_cell_drills(props.picker_type) {
                         state.update(cx, |state, cx| {
                             state.select_header_date(side, cell_date, next_view, window, cx)
                         });
@@ -2196,6 +2678,7 @@ fn picker_cell(
     today: bool,
     disabled: bool,
     muted: bool,
+    cursor: bool,
     accent: Hsla,
     range_bg: Hsla,
     theme: Theme,
@@ -2210,6 +2693,9 @@ fn picker_cell(
         .items_center()
         .justify_center()
         .when(in_range, |el| el.bg(range_bg))
+        .when(cursor && !disabled, |el| {
+            el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
+        })
         .when(start, |el| el.rounded_tl(px(18.)).rounded_bl(px(18.)))
         .when(end, |el| el.rounded_tr(px(18.)).rounded_br(px(18.)))
         .when(disabled, |el| el.cursor_not_allowed())
@@ -2277,6 +2763,13 @@ impl DatePickerState {
             PanelSide::Left => self.left_view = view,
             PanelSide::Right => self.right_view = view,
         }
+        if side == PanelSide::Left {
+            if view == PanelView::Date {
+                self.unit_cursor = None;
+            } else {
+                self.anchor_unit_cursor();
+            }
+        }
     }
 
     fn range_dates(&self) -> (Option<NaiveDate>, Option<NaiveDate>) {
@@ -2302,6 +2795,43 @@ fn parse_bound_date(value: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d").ok()
 }
 
+/// The view a unit panel drills into when one of its cells is activated:
+/// date and datetime pickers descend year → month → date; the dedicated
+/// month/year/quarter pickers commit instead, so their view never changes.
+fn drill_view(picker_type: DatePickerType, view: PanelView) -> PanelView {
+    match (picker_type, view) {
+        (DatePickerType::Date, PanelView::Year) => PanelView::Month,
+        (DatePickerType::Date, PanelView::Month) => PanelView::Date,
+        (DatePickerType::DateRange, PanelView::Year) => PanelView::Month,
+        (DatePickerType::DateRange, PanelView::Month) => PanelView::Date,
+        (DatePickerType::DateTime, PanelView::Year) => PanelView::Month,
+        (DatePickerType::DateTime, PanelView::Month) => PanelView::Date,
+        _ => view,
+    }
+}
+
+/// Whether activating a unit cell drills into the next view (date-family
+/// pickers) or commits the unit (month/year/quarter pickers).
+fn unit_cell_drills(picker_type: DatePickerType) -> bool {
+    matches!(
+        picker_type,
+        DatePickerType::Date | DatePickerType::DateRange | DatePickerType::DateTime
+    )
+}
+
+/// Parses an ISO week number (with its year) into the week's Monday.
+fn iso_week_to_date(year: i32, week: u32) -> Option<NaiveDate> {
+    if !(1..=53).contains(&week) {
+        return None;
+    }
+    // January 4th always falls in ISO week 1, so the Monday of week 1 is
+    // that day shifted back to the start of its week.
+    let january_fourth = NaiveDate::from_ymd_opt(year, 1, 4)?;
+    let monday = january_fourth
+        - chrono::Duration::days(january_fourth.weekday().num_days_from_monday() as i64);
+    monday.checked_add_signed(chrono::Duration::weeks((week - 1) as i64))
+}
+
 fn parse_bound_date_with(props: &DatePickerProps, value: &str) -> Option<NaiveDate> {
     let value = value.trim();
     if let Some(pattern) = props.value_format.as_deref() {
@@ -2317,6 +2847,26 @@ fn parse_bound_date_with(props: &DatePickerProps, value: &str) -> Option<NaiveDa
             }
             let year = year.parse::<i32>().ok()?;
             NaiveDate::from_ymd_opt(year, (quarter - 1) * 3 + 1, 1)
+        }
+        // Month/year/week values carry no day, so NaiveDate's own parser
+        // (which requires one) cannot round-trip their formats.
+        DatePickerType::Month | DatePickerType::MonthRange | DatePickerType::Months => {
+            let (year, month) = value.split_once('-')?;
+            NaiveDate::from_ymd_opt(
+                year.parse::<i32>().ok()?,
+                month.trim_start_matches('0').parse::<u32>().ok()?,
+                1,
+            )
+        }
+        DatePickerType::Year | DatePickerType::YearRange | DatePickerType::Years => {
+            NaiveDate::from_ymd_opt(value.parse::<i32>().ok()?, 1, 1)
+        }
+        DatePickerType::Week => {
+            let (year, week) = value.split_once("-W")?;
+            iso_week_to_date(
+                year.parse::<i32>().ok()?,
+                week.trim_start_matches('0').parse::<u32>().ok()?,
+            )
         }
         _ => NaiveDate::parse_from_str(value, props.picker_type.default_format()).ok(),
     }
@@ -2350,7 +2900,19 @@ fn parse_date_pattern_value(
             .unwrap_or(value);
         return NaiveDate::parse_from_str(date, &pattern).ok();
     }
-    NaiveDate::parse_from_str(value, &pattern).ok()
+    if let Ok(date) = NaiveDate::parse_from_str(value, &pattern) {
+        return Some(date);
+    }
+    // A day-less pattern (a month or year value_format) cannot produce a
+    // NaiveDate on its own; retry with a first day appended to both sides.
+    if !pattern.contains("%d") && !pattern.contains("%e") && !pattern.contains("%j") {
+        let padded = format!("{value}-01");
+        let completed = format!("{pattern}-%d");
+        if let Ok(date) = NaiveDate::parse_from_str(&padded, &completed) {
+            return Some(date);
+        }
+    }
+    None
 }
 
 fn parse_bound_time_with(props: &DatePickerProps, value: &str) -> Option<chrono::NaiveTime> {
@@ -2602,6 +3164,26 @@ fn start_of_unit(date: NaiveDate, unit: DateUnit) -> NaiveDate {
     }
 }
 
+/// Whether a unit-aligned date is visible on the given panel page.
+fn unit_in_page(date: NaiveDate, page: NaiveDate, view: PanelView) -> bool {
+    match view {
+        PanelView::Month | PanelView::Quarter => date.year() == page.year(),
+        PanelView::Year => date.year().div_euclid(10) == page.year().div_euclid(10),
+        PanelView::Date => true,
+    }
+}
+
+/// Labels a calendar row with its ISO week number. The grid week is
+/// Sunday-first while `%V` is an ISO (Monday-first) week number, so the row
+/// is labeled by its Thursday, which shares the ISO week of the row's other
+/// six days even across year boundaries.
+fn row_week_label(row: &[NaiveDate]) -> String {
+    row.first()
+        .and_then(|date| date.checked_add_signed(chrono::Duration::days(4)))
+        .map(|thursday| thursday.format("%V").to_string())
+        .unwrap_or_default()
+}
+
 pub(crate) fn calendar_cells(view: NaiveDate) -> Vec<NaiveDate> {
     let Some(first) = NaiveDate::from_ymd_opt(view.year(), view.month(), 1) else {
         return Vec::new();
@@ -2783,6 +3365,566 @@ mod tests {
             ),
             "2026-Q4"
         );
+    }
+
+    #[test]
+    fn week_labels_follow_the_iso_week_of_the_row() {
+        // December 2025: the row starting Sunday 2025-12-28 spans the year
+        // boundary, and Monday 2025-12-29 onward is ISO week 1 of 2026, so
+        // the row is labeled 01 — not the Sunday's week 52.
+        let cells = calendar_cells(NaiveDate::from_ymd_opt(2025, 12, 1).unwrap());
+        let boundary_row = cells
+            .chunks(7)
+            .find(|row| row.first() == Some(&NaiveDate::from_ymd_opt(2025, 12, 28).unwrap()))
+            .expect("the year-boundary row exists");
+        assert_eq!(row_week_label(boundary_row), "01");
+        // November 2026 ends on a Saturday, so its penultimate row starts
+        // Sunday 2026-11-29; its Monday begins ISO week 49, not the Sunday's
+        // 48.
+        let cells = calendar_cells(NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
+        let november_row = cells
+            .chunks(7)
+            .find(|row| row.first() == Some(&NaiveDate::from_ymd_opt(2026, 11, 29).unwrap()))
+            .expect("the November tail row exists");
+        assert_eq!(row_week_label(november_row), "49");
+    }
+
+    #[gpui::test]
+    fn keyboard_navigation_skips_disabled_dates(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.value = Some("2026-11-28".into());
+                    state.props.disabled_date = Some(Rc::new(|date| {
+                        date == NaiveDate::from_ymd_opt(2026, 11, 29).unwrap()
+                    }));
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            // Right from Saturday 2026-11-28 would land on the disabled
+            // Sunday 2026-11-29, so navigation skips it.
+            state.update(cx, |state, cx| state.key("right", window, cx));
+            assert_eq!(
+                state.read(cx).draft.as_deref(),
+                Some("2026-11-30"),
+                "navigation must skip the disabled date"
+            );
+            assert_eq!(
+                *changes.borrow(),
+                [Some(SharedString::from("2026-11-30"))],
+                "the disabled date is never reported"
+            );
+            // A fully disabled calendar cannot move or report anything.
+            state.update(cx, |state, _| {
+                state.props.disabled_date = Some(Rc::new(|_| true));
+            });
+            state.update(cx, |state, cx| state.key("right", window, cx));
+            assert_eq!(
+                state.read(cx).draft.as_deref(),
+                Some("2026-11-30"),
+                "a fully disabled calendar leaves the preview untouched"
+            );
+            assert_eq!(changes.borrow().len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn closed_picker_leaves_arrow_keys_to_the_input_caret(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| {
+            let state = cx.new(|_| DatePickerState::default());
+            state.update(cx, |state, _| {
+                state.props.value = Some("2026-11-28".into());
+            });
+            Harness { state }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            // While the panel is closed the arrows belong to the input caret.
+            for key in ["left", "right", "up", "down", "page-up", "page-down"] {
+                assert!(
+                    !state.update(cx, |state, cx| state.key(key, window, cx)),
+                    "a closed picker must not swallow {key}"
+                );
+            }
+            assert!(state.read(cx).draft.is_none());
+            // Once open the same keys navigate the calendar.
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            assert!(state.update(cx, |state, cx| state.key("right", window, cx)));
+            assert_eq!(state.read(cx).draft.as_deref(), Some("2026-11-29"));
+        });
+    }
+
+    #[gpui::test]
+    fn datetime_confirm_rejects_a_disabled_draft(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::DateTime;
+                    state.props.disabled_date = Some(Rc::new(|date| {
+                        date == NaiveDate::from_ymd_opt(2026, 11, 28).unwrap()
+                    }));
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            // A typed draft can name a date the host disabled; confirm is a
+            // commit entry point and must share the disabled rule.
+            state.update(cx, |state, _| {
+                state.draft = Some("2026-11-28 09:30:15".into());
+            });
+            state.update(cx, |state, cx| state.confirm(window, cx));
+            assert!(state.read(cx).open, "the panel stays open on rejection");
+            assert!(changes.borrow().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn unit_panels_keep_a_keyboard_cursor_across_page_flips(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::Year;
+                    state.props.value = Some("2026".into());
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            assert_eq!(state.read(cx).left_view, PanelView::Year);
+            // Arrow moves keep a highlighted cursor without reporting, so the
+            // user always sees the option Enter will activate.
+            for _ in 0..4 {
+                state.update(cx, |state, cx| state.key("right", window, cx));
+            }
+            assert_eq!(
+                state.read(cx).unit_cursor,
+                Some(NaiveDate::from_ymd_opt(2030, 1, 1).unwrap())
+            );
+            // Crossing the decade boundary flips the page with the cursor.
+            assert_eq!(state.read(cx).left_date.year(), 2030);
+            assert!(changes.borrow().is_empty());
+            // Enter activates the highlighted cell like a click.
+            state.update(cx, |state, cx| state.key("enter", window, cx));
+            assert!(!state.read(cx).open);
+        });
+        assert_eq!(*changes.borrow(), [Some(SharedString::from("2030"))]);
+    }
+
+    #[gpui::test]
+    fn unit_enter_drills_down_for_date_pickers(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.value = Some("2026-11-28".into());
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            state.update(cx, |state, _| {
+                state.set_panel_view(PanelSide::Left, PanelView::Month)
+            });
+            // The cursor follows the selection, then moves to December.
+            assert_eq!(
+                state.read(cx).unit_cursor,
+                Some(NaiveDate::from_ymd_opt(2026, 11, 1).unwrap())
+            );
+            state.update(cx, |state, cx| state.key("right", window, cx));
+            assert_eq!(
+                state.read(cx).unit_cursor,
+                Some(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap())
+            );
+            // Enter drills into the date grid like clicking the month cell.
+            state.update(cx, |state, cx| state.key("enter", window, cx));
+            assert_eq!(state.read(cx).left_view, PanelView::Date);
+            assert_eq!(
+                state.read(cx).left_date,
+                NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()
+            );
+            assert!(state.read(cx).unit_cursor.is_none());
+        });
+        assert_eq!(*changes.borrow(), [Some(SharedString::from("2026-12-01"))]);
+    }
+
+    #[gpui::test]
+    fn unit_page_flips_reanchor_the_cursor(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| {
+            let state = cx.new(|_| DatePickerState::default());
+            state.update(cx, |state, _| {
+                state.props.picker_type = DatePickerType::Year;
+                state.props.value = Some("2026".into());
+            });
+            Harness { state }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            // Page-down flips a decade in the year grid and the cursor
+            // follows the new page instead of pulling it back.
+            state.update(cx, |state, cx| state.key("page-down", window, cx));
+            assert_eq!(state.read(cx).left_date.year(), 2036);
+            assert_eq!(
+                state.read(cx).unit_cursor,
+                Some(NaiveDate::from_ymd_opt(2036, 1, 1).unwrap())
+            );
+            state.update(cx, |state, cx| state.key("right", window, cx));
+            assert_eq!(
+                state.read(cx).unit_cursor,
+                Some(NaiveDate::from_ymd_opt(2037, 1, 1).unwrap())
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn range_control_edits_and_commits_each_side(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let ranges = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let ranges = ranges.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::DateRange;
+                    state.props.range = (Some("2026-11-01".into()), Some("2026-11-30".into()));
+                    state.handlers.onrangechange = Some(Rc::new({
+                        let ranges = ranges.clone();
+                        move |start, end, _, _| ranges.borrow_mut().push((start, end))
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            // Each field shows its own committed side.
+            assert_eq!(
+                state.read(cx).side_display(false, Locale::English),
+                Some("2026-11-01".into())
+            );
+            assert_eq!(
+                state.read(cx).side_display(true, Locale::English),
+                Some("2026-11-30".into())
+            );
+            // Typing buffers only that field.
+            state.update(cx, |state, _| {
+                state.accept_side_input(false, "2026-10-15".into())
+            });
+            assert_eq!(
+                state.read(cx).side_display(false, Locale::English),
+                Some("2026-10-15".into())
+            );
+            assert_eq!(
+                state.read(cx).side_display(true, Locale::English),
+                Some("2026-11-30".into())
+            );
+            // Committing one side keeps the other side.
+            state.update(cx, |state, cx| {
+                state.commit_side_input(false, Some("2026-10-15".into()), window, cx)
+            });
+            assert_eq!(
+                state.read(cx).props.range,
+                (Some("2026-10-15".into()), Some("2026-11-30".into()))
+            );
+            // Opening from the end field picks the end date first.
+            state.update(cx, |state, cx| state.open_at_side(true, window, cx));
+            assert!(state.read(cx).selecting_end);
+            state.update(cx, |state, cx| state.open_at_side(false, window, cx));
+            assert!(!state.read(cx).selecting_end);
+        });
+        assert_eq!(
+            *ranges.borrow(),
+            [(
+                Some(SharedString::from("2026-10-15")),
+                Some(SharedString::from("2026-11-30"))
+            )]
+        );
+    }
+
+    #[gpui::test]
+    fn datetime_enter_confirms_and_tab_reaches_the_button(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            changes: Rc<std::cell::RefCell<Vec<Option<SharedString>>>>,
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let changes = self.changes.clone();
+                div().p(px(20.)).child(
+                    el_date_picker()
+                        .id("probe-date-picker")
+                        .state(self.state.clone())
+                        .picker_type(DatePickerType::DateTime)
+                        .value(Some("2026-11-28 09:30".into()))
+                        .onchange(move |value, _, _| changes.borrow_mut().push(value)),
+                )
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| Harness {
+                changes,
+                state: cx.new(|_| DatePickerState::default()),
+            }
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        // Click the input: this opens the panel and focuses the input, the
+        // realistic entry point for keyboard use.
+        view.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: point(px(40.), px(36.)),
+            modifiers: gpui::Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let open = view.update(|_, cx| harness.read(cx).state.read(cx).open);
+        assert!(open, "clicking the input opens the panel");
+        // Tab walks into the popup; the last stop is the confirm button.
+        let mut previous = view.update(|window, cx| window.focused(cx));
+        for _ in 0..8 {
+            view.update(|window, cx| window.focus_next(cx));
+            let focused = view.update(|window, cx| window.focused(cx));
+            if focused == previous || focused.is_none() {
+                break;
+            }
+            previous = focused;
+        }
+        // Enter activates the focused confirm button, which commits the
+        // datetime and closes the panel.
+        let keystroke = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let open = view.update(|_, cx| harness.read(cx).state.read(cx).open);
+        assert!(!open, "Enter on the confirm button closes the panel");
+        assert_eq!(
+            *changes.borrow(),
+            [Some(SharedString::from("2026-11-28 09:30:00"))]
+        );
+    }
+
+    #[gpui::test]
+    fn month_picker_selection_fills_the_input(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::Month;
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            assert_eq!(state.read(cx).left_view, PanelView::Month);
+            // Selecting April must report the unit and close the panel.
+            state.update(cx, |state, cx| {
+                state.select_date(NaiveDate::from_ymd_opt(2026, 4, 1).unwrap(), window, cx)
+            });
+            assert!(!state.read(cx).open);
+            // The input display follows the committed value once the draft
+            // from opening is cleared.
+            assert_eq!(state.read(cx).display_value(Locale::English), "2026-04");
+        });
+        assert_eq!(*changes.borrow(), [Some(SharedString::from("2026-04"))]);
+    }
+
+    #[gpui::test]
+    fn datetime_unit_panels_drill_down_like_date_pickers(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::DateTime;
+                    state.props.value = Some("2026-11-28 09:30".into());
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            state.update(cx, |state, _| {
+                state.set_panel_view(PanelSide::Left, PanelView::Month)
+            });
+            // Enter on the highlighted month drills into the date grid
+            // instead of being a dead end, matching the Date picker.
+            state.update(cx, |state, cx| state.key("enter", window, cx));
+            assert_eq!(state.read(cx).left_view, PanelView::Date);
+            assert_eq!(
+                state.read(cx).left_date,
+                NaiveDate::from_ymd_opt(2026, 11, 1).unwrap()
+            );
+            assert!(changes.borrow().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn year_picker_selection_fills_the_input(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<DatePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            move |_, cx| {
+                let state = cx.new(|_| DatePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.picker_type = DatePickerType::Year;
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            state.update(cx, |state, cx| {
+                state.select_date(NaiveDate::from_ymd_opt(2030, 1, 1).unwrap(), window, cx)
+            });
+            assert!(!state.read(cx).open);
+            assert_eq!(state.read(cx).display_value(Locale::English), "2030");
+        });
+        assert_eq!(*changes.borrow(), [Some(SharedString::from("2030"))]);
     }
 
     #[gpui::test]

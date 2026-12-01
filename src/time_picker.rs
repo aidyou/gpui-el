@@ -85,6 +85,18 @@ fn format_range_display(start: Option<&str>, end: Option<&str>) -> String {
     }
 }
 
+/// The height of one row in a scroll column.
+const TIME_ROW: f32 = 32.;
+
+/// The scroll columns show a whole, odd number of rows: an odd count has a
+/// middle row, so centering the selected value always lands on a whole tick
+/// and no row is ever cut in half at the top or bottom edge.
+fn unit_list_height(available: f32) -> f32 {
+    let rows = ((available / TIME_ROW).floor() as i32).clamp(5, 7);
+    let rows = if rows % 2 == 0 { rows - 1 } else { rows };
+    rows as f32 * TIME_ROW
+}
+
 fn parse_range_input(value: &str, format: TimeFormat) -> Option<(Time, Time)> {
     let value = value.trim();
     for separator in [" - ", " – ", "~", "-"] {
@@ -110,6 +122,9 @@ struct TimePickerProps {
     range: bool,
     range_value: (Option<SharedString>, Option<SharedString>),
     format: TimeFormat,
+    /// Replaces scrolling lists with increment/decrement buttons; arrow keys
+    /// follow the visible spinner (up increases) instead of the list.
+    stepper: bool,
     disabled: bool,
     readonly: bool,
     editable: bool,
@@ -132,6 +147,8 @@ struct TimePickerState {
     draft: Option<String>,
     range_draft: (Option<String>, Option<String>),
     range_input: Option<String>,
+    /// Per-side edit buffers for the range control's two inputs.
+    range_side_input: (Option<String>, Option<String>),
     active_side: usize,
     open: bool,
     unit: usize,
@@ -143,7 +160,13 @@ struct TimePickerState {
     last_range_value: (Option<SharedString>, Option<SharedString>),
     scrolls: [[gpui::ScrollHandle; 3]; 2],
     open_scrolled: bool,
+    /// The popup's column height, recorded while rendering so keyboard
+    /// steps can scroll their value back into view.
+    list_height: f32,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
+    /// Focus handles for the stepper unit groups (hour/minute/second per
+    /// panel side); only the active unit is a tab stop.
+    stepper_focus: Vec<gpui::FocusHandle>,
 }
 
 impl Default for TimePickerState {
@@ -152,6 +175,7 @@ impl Default for TimePickerState {
             draft: None,
             range_draft: (None, None),
             range_input: None,
+            range_side_input: (None, None),
             active_side: 0,
             open: false,
             unit: 0,
@@ -162,6 +186,7 @@ impl Default for TimePickerState {
                 range: false,
                 range_value: (None, None),
                 format: TimeFormat::HourMinute,
+                stepper: false,
                 disabled: false,
                 readonly: false,
                 editable: true,
@@ -185,7 +210,9 @@ impl Default for TimePickerState {
                 ],
             ],
             open_scrolled: false,
+            list_height: 7. * TIME_ROW,
             layer: Default::default(),
+            stepper_focus: Vec::new(),
         }
     }
 }
@@ -245,6 +272,7 @@ impl TimePickerState {
         } else {
             self.draft = None;
             self.range_input = None;
+            self.range_side_input = (None, None);
         }
         if let Some(handler) = self.handlers.onvisiblechange.clone() {
             handler(open, window, cx);
@@ -378,6 +406,99 @@ impl TimePickerState {
         self.emit_range(Some(start), Some(end), window, cx);
     }
 
+    /// The text shown by one side of the range control: the typed buffer
+    /// while editing, the pending pick while the panel is open, then the
+    /// committed value.
+    fn side_display(&self, is_end: bool) -> Option<String> {
+        let typed = if is_end {
+            &self.range_side_input.1
+        } else {
+            &self.range_side_input.0
+        };
+        if let Some(typed) = typed {
+            return Some(typed.clone());
+        }
+        let draft = if is_end {
+            &self.range_draft.1
+        } else {
+            &self.range_draft.0
+        };
+        if self.open
+            && let Some(draft) = draft
+        {
+            return Some(draft.clone());
+        }
+        let bound = if is_end {
+            &self.props.range_value.1
+        } else {
+            &self.props.range_value.0
+        };
+        bound.as_ref().map(SharedString::to_string)
+    }
+
+    /// Buffers a typed value from one side of the range control without
+    /// committing it, so the field keeps showing what the user typed.
+    fn accept_side_input(&mut self, is_end: bool, value: SharedString) {
+        if self.props.disabled || self.props.readonly || !self.props.editable {
+            return;
+        }
+        if is_end {
+            self.range_side_input.1 = Some(value.to_string());
+        } else {
+            self.range_side_input.0 = Some(value.to_string());
+        }
+    }
+
+    /// Commits a typed value from one side of the range control, keeping the
+    /// other side's committed value.
+    fn commit_side_input(
+        &mut self,
+        is_end: bool,
+        value: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.props.disabled || self.props.readonly {
+            return;
+        }
+        let Some(value) = value else {
+            self.range_side_input = (None, None);
+            self.clear(window, cx);
+            return;
+        };
+        let side = if value.is_empty() {
+            None
+        } else {
+            Some(
+                Time::parse(&value, self.props.format)
+                    .map(|time| time.format(self.props.format))
+                    .unwrap_or(value),
+            )
+        };
+        let (start, end) = self.props.range_value.clone();
+        let (start, end) = if is_end { (start, side) } else { (side, end) };
+        self.range_side_input = (None, None);
+        if self.open {
+            self.range_draft = (
+                start.as_ref().map(SharedString::to_string),
+                end.as_ref().map(SharedString::to_string),
+            );
+        }
+        self.emit_range(start, end, window, cx);
+    }
+
+    /// Opens the panel with the given side active, so clicking the end field
+    /// edits the end time first.
+    fn open_at_side(&mut self, is_end: bool, window: &mut Window, cx: &mut App) {
+        if self.props.disabled || self.props.readonly {
+            return;
+        }
+        self.active_side = if is_end { 1 } else { 0 };
+        if !self.open {
+            self.set_open(true, window, cx);
+        }
+    }
+
     fn select_component(
         &mut self,
         side: usize,
@@ -410,6 +531,38 @@ impl TimePickerState {
             if let Some(handler) = self.handlers.onchange.clone() {
                 handler(self.draft.clone().map(SharedString::from), window, cx);
             }
+        }
+    }
+
+    /// Maps a vertical arrow direction to a value step: the scroll list is an
+    /// ascending list (down is the next value), while the stepper variant
+    /// shows increase above decrease.
+    fn list_direction(&self, arrow: i32) -> i32 {
+        if self.props.stepper { arrow } else { -arrow }
+    }
+
+    /// Scrolls the active unit's column so the selected value stays visible
+    /// after a keyboard step.
+    fn scroll_active_unit_into_view(&mut self) {
+        let side = self.active_side;
+        let unit = self.unit;
+        let time = self.time_for_side(side);
+        let (count, selected) = match unit {
+            0 => (24u32, time.hour),
+            1 => (60, time.minute),
+            _ => (60, time.second),
+        };
+        let row = TIME_ROW;
+        let height = self.list_height.max(5. * TIME_ROW);
+        // Center the selected value on a whole row: the list height is an odd
+        // multiple of the row height, so the middle row exists and every
+        // column rests on the same tick boundaries.
+        let visible_rows = (height / row).round();
+        let max = ((count as f32 - visible_rows) * row).max(0.);
+        let centered = (selected as f32 - (visible_rows - 1.) / 2.) * row;
+        let y = centered.clamp(0., max);
+        if let Some(scroll) = self.scrolls.get(side).and_then(|row| row.get(unit)) {
+            scroll.set_offset(point(px(0.), px(-y)));
         }
     }
 
@@ -457,6 +610,7 @@ impl TimePickerState {
                 handler(self.draft.clone().map(SharedString::from), window, cx);
             }
         }
+        self.scroll_active_unit_into_view();
     }
 
     fn emit_range(
@@ -528,12 +682,19 @@ impl TimePickerState {
             1
         };
         match key {
+            // While the panel is closed the input owns the caret and IME
+            // composition; navigation keys must reach it instead of being
+            // swallowed by the stepper.
+            "up" | "down" | "left" | "right" if !self.open => false,
+            // The scroll list reads top-to-bottom as an ascending list, so
+            // ArrowDown moves to the next value; the stepper's visible
+            // buttons put increase on top, so ArrowUp increases there.
             "up" => {
-                self.step(1, window, cx);
+                self.step(self.list_direction(1), window, cx);
                 true
             }
             "down" => {
-                self.step(-1, window, cx);
+                self.step(self.list_direction(-1), window, cx);
                 true
             }
             "left" => {
@@ -838,6 +999,19 @@ struct TimeColumns<'a> {
     active_color: Option<Hsla>,
     stepper: bool,
     locale: Locale,
+    /// One focus handle per stepper unit (hour/minute/second per panel side).
+    /// Only the active unit is a tab stop, so the arrow buttons navigate
+    /// inside their group instead of filling the tab order with up to twelve
+    /// separate stops.
+    focus: &'a [gpui::FocusHandle],
+}
+
+fn stepper_unit_count(format: TimeFormat) -> usize {
+    if format == TimeFormat::HourMinuteSecond {
+        3
+    } else {
+        2
+    }
 }
 
 fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
@@ -846,7 +1020,7 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
         ("minute", 60, columns.time.minute),
         ("second", 60, columns.time.second),
     ];
-    let mut column_lists = div().flex();
+    let mut column_lists = div().flex().w_full().gap(px(4.)).px(px(4.));
     for (index, (name, count, selected)) in values.into_iter().enumerate() {
         if index == 2 && columns.format == TimeFormat::HourMinute {
             continue;
@@ -857,19 +1031,63 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                 continue;
             };
             let side = columns.side;
-            let mut segment = div().flex().flex_col().flex_1().min_w_0().items_center();
+            let unit_count = stepper_unit_count(columns.format);
+            let handle = columns.focus.get(side * unit_count + index).cloned();
+            let focus_color = columns.theme.colors().focus;
+            let subject = if columns.state.read(cx).props.range {
+                let side_name = if side == 0 {
+                    columns.locale.time_picker_start_time()
+                } else {
+                    columns.locale.time_picker_end_time()
+                };
+                format!("{side_name}: {unit}")
+            } else {
+                unit.to_string()
+            };
+            let mut segment = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(columns.id.clone()),
+                    format!("{side}-{name}-segment").into(),
+                ))
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .role(gpui::Role::Group)
+                .aria_label(subject.clone())
+                .when_some(handle, |el, focus| {
+                    // The unit column is one tab stop; the arrow buttons
+                    // inside it are reached and operated with the keyboard,
+                    // not with Tab.
+                    el.track_focus(&focus)
+                        .tab_stop(side == columns.active_side && index == columns.unit)
+                        .focus_visible(move |style| style.border_1().border_color(focus_color))
+                })
+                .on_key_down({
+                    let state = columns.state.clone();
+                    let focus = columns.focus.to_vec();
+                    move |event: &gpui::KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if !matches!(key, "up" | "down" | "left" | "right" | "enter" | "escape") {
+                            return;
+                        }
+                        let handled = state.update(cx, |state, cx| state.key(key, window, cx));
+                        if handled {
+                            let (active_side, unit) = {
+                                let state = state.read(cx);
+                                (state.active_side, state.unit)
+                            };
+                            if let Some(focus) = focus.get(active_side * unit_count + unit) {
+                                focus.focus(window, cx);
+                            }
+                            window.refresh();
+                            cx.stop_propagation();
+                        }
+                    }
+                });
             for direction in [1, -1] {
                 let increase = direction > 0;
-                let subject = if columns.state.read(cx).props.range {
-                    let side_name = if side == 0 {
-                        columns.locale.time_picker_start_time()
-                    } else {
-                        columns.locale.time_picker_end_time()
-                    };
-                    format!("{side_name}: {unit}")
-                } else {
-                    unit.to_string()
-                };
                 let verb = if increase {
                     increase_label
                 } else {
@@ -889,12 +1107,7 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                     .justify_center()
                     .role(gpui::Role::Button)
                     .aria_label(format!("{verb} {subject}"))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible({
-                        let color = columns.theme.colors().focus;
-                        move |style| style.border_1().border_color(color)
-                    })
+                    .cursor_pointer()
                     .on_click(move |_, window, cx| {
                         state.update(cx, |state, cx| {
                             state.active_side = side;
@@ -930,11 +1143,39 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                 Arc::new(columns.id.clone()),
                 format!("{}-{name}-list", columns.side).into(),
             ))
+            .debug_selector(move || format!("time-picker-{}-{name}-column", columns.side))
             .flex_1()
+            .min_w_0()
             .h(columns.list_h)
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            .on_scroll(|_, _, cx| cx.stop_propagation());
+            .on_scroll({
+                // Snap to whole rows so the scale always lands on a readable
+                // value instead of a half-cut one, and never scrolls past the
+                // last value.
+                let scroll = scroll.clone();
+                let height = f32::from(columns.list_h);
+                move |event: &gpui::ScrollEvent, _, cx| {
+                    cx.stop_propagation();
+                    let row = TIME_ROW;
+                    let y = -f32::from(scroll.offset().y);
+                    let max = (count as f32 * row - height).max(0.);
+                    let delta = match event.delta {
+                        gpui::ScrollDelta::Pixels(point) => f32::from(point.y),
+                        gpui::ScrollDelta::Lines(lines) => lines.y * row,
+                    };
+                    let snapped = if delta < 0. {
+                        ((y / row).ceil() * row).clamp(0., max)
+                    } else if delta > 0. {
+                        ((y / row).floor() * row).clamp(0., max)
+                    } else {
+                        y.clamp(0., max)
+                    };
+                    if (snapped - y).abs() > 0.01 {
+                        scroll.set_offset(point(px(0.), px(-snapped)));
+                    }
+                }
+            });
         for value in 0..count {
             let active = value == selected;
             let disabled = disabled_values
@@ -989,6 +1230,230 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
     column_lists
 }
 
+/// Renders one field of the range control; the container supplies the shared
+/// border and background.
+#[allow(clippy::too_many_arguments)]
+fn render_range_field(
+    state: gpui::Entity<TimePickerState>,
+    id: Arc<ElementId>,
+    size: InputSize,
+    disabled: bool,
+    readonly: bool,
+    is_end: bool,
+    placeholder: SharedString,
+    value: SharedString,
+    prefix: Option<Icon>,
+    suffix: Option<Div>,
+    accessibility_label: Option<SharedString>,
+) -> Div {
+    let mut input = el_input()
+        .id(ElementId::NamedChild(
+            id,
+            if is_end { "end-input" } else { "start-input" }.into(),
+        ))
+        .value(value)
+        .placeholder(placeholder)
+        .size(size)
+        .borderless(true)
+        .disabled(disabled)
+        .readonly(readonly)
+        .when_some(prefix, |el, prefix| el.prefix(prefix))
+        .when_some(suffix, |el, suffix| el.suffix(suffix))
+        .oninput({
+            let state = state.clone();
+            move |reported, _, cx| {
+                state.update(cx, |state, _| state.accept_side_input(is_end, reported))
+            }
+        })
+        .onchange({
+            let state = state.clone();
+            move |reported, window, cx| {
+                state.update(cx, |state, cx| {
+                    state.commit_side_input(is_end, Some(reported), window, cx)
+                });
+            }
+        })
+        .on_mouse_down_filter({
+            let state = state.clone();
+            move |_, window, cx| {
+                if !disabled && !readonly {
+                    state.update(cx, |state, cx| state.open_at_side(is_end, window, cx));
+                    window.refresh();
+                }
+                false
+            }
+        })
+        .onfocus({
+            let state = state.clone();
+            move |window, cx| {
+                state.update(cx, |state, cx| {
+                    if let Some(handler) = state.handlers.onfocus.clone() {
+                        handler(window, cx);
+                    }
+                });
+                window.refresh();
+            }
+        })
+        .onblur({
+            let state = state.clone();
+            move |window, cx| {
+                state.update(cx, |state, cx| {
+                    if let Some(handler) = state.handlers.onblur.clone() {
+                        handler(window, cx);
+                    }
+                });
+            }
+        })
+        .on_key_down_filter({
+            let state = state.clone();
+            move |event, window, cx| {
+                let handled =
+                    state.update(cx, |state, cx| state.key(&event.keystroke.key, window, cx));
+                if handled {
+                    window.refresh();
+                }
+                handled
+            }
+        });
+    if let Some(label) = accessibility_label {
+        input = input.aria_label(label);
+    }
+    div().flex_1().min_w_0().child(input)
+}
+
+/// Renders the range picker as start and end fields sharing one container,
+/// like upstream's two input boxes with a separator between them.
+#[allow(clippy::too_many_arguments)]
+fn render_range_control(
+    state: gpui::Entity<TimePickerState>,
+    id: ElementId,
+    size: InputSize,
+    theme: Theme,
+    locale: Locale,
+    prefix: Icon,
+    open: bool,
+    clearable: bool,
+    active_color: Option<Hsla>,
+    accessibility_label: Option<SharedString>,
+    cx: &App,
+) -> Div {
+    let disabled = state.read(cx).props.disabled;
+    let readonly = state.read(cx).props.readonly || !state.read(cx).props.editable;
+    let accent = active_color.unwrap_or(theme.colors().brand).to_rgb();
+    let border = if disabled {
+        rgb(theme.border(true))
+    } else if open {
+        accent
+    } else {
+        rgb(theme.border(false))
+    };
+    let hover_border = rgb(if theme.dark {
+        crate::theme::mix(theme.background(), 0xf5f8ff, 40)
+    } else {
+        0xc0c4cc
+    });
+    let bg = if disabled {
+        rgb(theme.fill(crate::theme::Fill::Light))
+    } else {
+        rgb(theme.background())
+    };
+    let start_placeholder = locale.time_picker_start_placeholder().to_string();
+    let end_placeholder = locale.time_picker_end_placeholder().to_string();
+    let start_value: SharedString = state
+        .read(cx)
+        .side_display(false)
+        .unwrap_or_default()
+        .into();
+    let end_value: SharedString = state.read(cx).side_display(true).unwrap_or_default().into();
+    let show_clear = clearable && (!start_value.is_empty() || !end_value.is_empty());
+
+    let suffix = div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(
+            div()
+                .id(ElementId::NamedChild(Arc::new(id.clone()), "clear".into()))
+                .w(px(20.))
+                .h(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .role(gpui::Role::Button)
+                .aria_label(locale.input_clear())
+                .child(el_icon("circle-close").size(size.font_size()))
+                .text_color(rgb(theme.disabled_text()))
+                .hover(|style| style.text_color(rgb(theme.secondary_text())))
+                .when(!show_clear, |el| el.opacity(0.))
+                .on_mouse_down(MouseButton::Left, {
+                    let state = state.clone();
+                    move |_, window, cx| {
+                        cx.stop_propagation();
+                        state.update(cx, |state, cx| state.clear(window, cx));
+                        window.refresh();
+                    }
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .text_color(rgb(theme.disabled_text()))
+                .child(
+                    el_icon("arrow-down")
+                        .size(size.font_size())
+                        .rotate(if open { std::f32::consts::PI } else { 0. }),
+                ),
+        );
+
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(size.height()))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .when(!disabled && !open, |el| {
+            el.hover(|style| style.border_color(hover_border))
+        })
+        .when(disabled, |el| el.cursor_not_allowed())
+        .child(render_range_field(
+            state.clone(),
+            Arc::new(id.clone()),
+            size,
+            disabled,
+            readonly,
+            false,
+            start_placeholder.into(),
+            start_value,
+            Some(prefix),
+            None,
+            accessibility_label.clone(),
+        ))
+        .child(
+            div()
+                .px(px(4.))
+                .text_size(px(size.font_size()))
+                .text_color(rgb(theme.disabled_text()))
+                .child("-"),
+        )
+        .child(render_range_field(
+            state,
+            Arc::new(id),
+            size,
+            disabled,
+            readonly,
+            true,
+            end_placeholder.into(),
+            end_value,
+            None,
+            Some(suffix),
+            accessibility_label,
+        ))
+}
+
 impl RenderOnce for TimePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let TimePicker {
@@ -1024,6 +1489,7 @@ impl RenderOnce for TimePicker {
             range,
             range_value: range_value.clone(),
             format,
+            stepper,
             disabled,
             readonly,
             editable,
@@ -1058,6 +1524,18 @@ impl RenderOnce for TimePicker {
         });
         let open = state.read(cx).open && !disabled && !readonly;
         let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
+        // One focus handle per stepper unit (hour/minute/second per panel
+        // side) so the stepper group exposes one tab stop per active unit
+        // instead of one per arrow button.
+        let unit_count = stepper_unit_count(format);
+        let side_count = if range { 2 } else { 1 };
+        state.update(cx, |state, cx| {
+            while state.stepper_focus.len() < side_count * unit_count {
+                state.stepper_focus.push(cx.focus_handle());
+            }
+            state.stepper_focus.truncate(side_count * unit_count);
+        });
+        let focus = state.read(cx).stepper_focus.clone();
         let display = state.read(cx).display_value();
         let locale = Locale::current(cx);
         let theme = Theme::current(cx);
@@ -1083,7 +1561,7 @@ impl RenderOnce for TimePicker {
             .disabled(disabled)
             .readonly(readonly || !editable)
             .clearable(clearable)
-            .prefix(prefix.size(size.font_size()))
+            .prefix(prefix.clone().size(size.font_size()))
             .suffix(
                 div()
                     .flex()
@@ -1155,15 +1633,33 @@ impl RenderOnce for TimePicker {
                     handled
                 }
             });
-        if let Some(label) = accessibility_label {
-            input = input.aria_label(label);
+        if let Some(label) = &accessibility_label {
+            input = input.aria_label(label.clone());
         }
+        let control: AnyElement = if range {
+            render_range_control(
+                state.clone(),
+                id.clone(),
+                size,
+                theme.clone(),
+                locale,
+                prefix.size(size.font_size()),
+                open,
+                clearable,
+                active_color,
+                accessibility_label.clone(),
+                cx,
+            )
+            .into_any_element()
+        } else {
+            input.into_any_element()
+        };
         let mut root = div()
             .id(id.clone())
             .relative()
             .w_full()
             .child(measure(state.clone(), false, Some(size.height())))
-            .child(input)
+            .child(control)
             .on_mouse_down_out({
                 let state = state.clone();
                 move |event, window, cx| {
@@ -1183,7 +1679,10 @@ impl RenderOnce for TimePicker {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let list_h = px(192.).min((viewport.height - px(64.)).max(px(96.)));
+            let list_h = px(unit_list_height(f32::from(viewport.height) - 64.));
+            state.update(cx, |state, _| {
+                state.list_height = f32::from(list_h);
+            });
             let range = state.read(cx).props.range;
             let unit = state.read(cx).unit;
             let active_side = state.read(cx).active_side;
@@ -1213,7 +1712,7 @@ impl RenderOnce for TimePicker {
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "time-picker-panel".into())
-                .w(px(if range { 354. } else { 180. }).min((viewport.width - px(8.)).max(px(0.))))
+                .w(px(if range { 384. } else { 180. }).min((viewport.width - px(8.)).max(px(0.))))
                 .flex_col()
                 .rounded(px(2.))
                 .border_1()
@@ -1244,6 +1743,7 @@ impl RenderOnce for TimePicker {
                             active_color,
                             stepper,
                             locale,
+                            focus: &focus,
                         },
                         cx,
                     );
@@ -1289,6 +1789,7 @@ impl RenderOnce for TimePicker {
                         active_color,
                         stepper,
                         locale,
+                        focus: &focus,
                     },
                     cx,
                 ));
@@ -1537,7 +2038,7 @@ mod tests {
                     .popup_bounds
                     // The opened panel centers 09:30, so one row above the
                     // center is hour 8.
-                    .map(|bounds| gpui::point(bounds.left() + px(40.), bounds.top() + px(48.)))
+                    .map(|bounds| gpui::point(bounds.left() + px(40.), bounds.top() + px(80.)))
             })
         });
         let Some(point) = point else {
@@ -1623,5 +2124,279 @@ mod tests {
                 Some(SharedString::from("09:30")),
             ]
         );
+    }
+
+    #[gpui::test]
+    fn stepper_groups_collapse_arrow_buttons_into_one_tab_stop(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TimePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).w(px(560.)).child(
+                    el_time_picker()
+                        .id("stepper-time-picker")
+                        .state(self.state.clone())
+                        .stepper(true)
+                        .range(true)
+                        .format(TimeFormat::HourMinuteSecond)
+                        .value_range(Some("09:30:00".into()), Some("10:30:00".into())),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| TimePickerState::default()),
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        view.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.props.range = true;
+                state.set_open(true, window, cx)
+            });
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(|window, cx| {
+            let handles = state.read(cx).stepper_focus.clone();
+            // A range HMS stepper creates one focus group per unit per side
+            // (six), not one tab stop per arrow button (twelve).
+            assert_eq!(handles.len(), 6, "one focus group per unit per side");
+            // Only the active unit of the active side is a tab stop, so Tab
+            // leaves the stepper instead of visiting each arrow button.
+            window.focus(&handles[0], cx);
+            assert_eq!(window.focused(cx), Some(handles[0].clone()));
+            window.focus_next(cx);
+            let focused = window.focused(cx);
+            assert!(
+                !matches!(&focused, Some(handle) if handles.contains(handle)),
+                "Tab must leave the stepper group, not stay on an arrow"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn range_control_edits_and_commits_each_side(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TimePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let ranges = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let ranges = ranges.clone();
+            move |_, cx| {
+                let state = cx.new(|_| TimePickerState::default());
+                state.update(cx, |state, _| {
+                    state.props.range = true;
+                    state.props.range_value = (Some("09:00".into()), Some("17:30".into()));
+                    state.handlers.onrangechange = Some(Rc::new({
+                        let ranges = ranges.clone();
+                        move |start, end, _, _| ranges.borrow_mut().push((start, end))
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            // Each field shows its own committed side.
+            assert_eq!(state.read(cx).side_display(false), Some("09:00".into()));
+            assert_eq!(state.read(cx).side_display(true), Some("17:30".into()));
+            // Typing buffers only that field.
+            state.update(cx, |state, _| state.accept_side_input(true, "18:45".into()));
+            assert_eq!(state.read(cx).side_display(false), Some("09:00".into()));
+            assert_eq!(state.read(cx).side_display(true), Some("18:45".into()));
+            // Committing one side keeps the other side.
+            state.update(cx, |state, cx| {
+                state.commit_side_input(true, Some("18:45".into()), window, cx)
+            });
+            assert_eq!(
+                state.read(cx).props.range_value,
+                (Some("09:00".into()), Some("18:45".into()))
+            );
+            // Opening from the end field edits the end time first.
+            state.update(cx, |state, cx| state.open_at_side(true, window, cx));
+            assert_eq!(state.read(cx).active_side, 1);
+            state.update(cx, |state, cx| state.open_at_side(false, window, cx));
+            assert_eq!(state.read(cx).active_side, 0);
+        });
+        assert_eq!(
+            *ranges.borrow(),
+            [(
+                Some(SharedString::from("09:00")),
+                Some(SharedString::from("18:45"))
+            )]
+        );
+    }
+
+    #[gpui::test]
+    fn range_columns_split_the_width_evenly_and_rest_on_whole_rows(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TimePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).child(
+                    el_time_picker()
+                        .id("columns-time-picker")
+                        .state(self.state.clone())
+                        .range(true)
+                        .format(TimeFormat::HourMinuteSecond)
+                        .value_range(Some("09:00:00".into()), Some("17:30:00".into())),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| TimePickerState::default()),
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let hour = view
+            .debug_bounds("time-picker-0-hour-column")
+            .expect("the hour column renders");
+        let minute = view
+            .debug_bounds("time-picker-0-minute-column")
+            .expect("the minute column renders");
+        let second = view
+            .debug_bounds("time-picker-0-second-column")
+            .expect("the second column renders");
+        // Hour, minute and second share the side's width evenly.
+        let widths = [
+            f32::from(hour.size.width),
+            f32::from(minute.size.width),
+            f32::from(second.size.width),
+        ];
+        assert_eq!(widths[0], widths[1]);
+        assert_eq!(widths[1], widths[2]);
+        // Every column rests on a whole row, so no tick is cut in half at
+        // the edges and the columns stay aligned with each other.
+        for unit in 0..3 {
+            let y = view.update(|_, cx| {
+                -f32::from(harness.read(cx).state.read(cx).scrolls[0][unit].offset().y)
+            });
+            assert_eq!(
+                y.rem_euclid(TIME_ROW),
+                0.,
+                "unit {unit} sits on a whole row"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn list_arrows_follow_the_list_and_stepper_follows_the_buttons(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TimePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| {
+            let state = cx.new(|_| TimePickerState::default());
+            state.update(cx, |state, _| {
+                state.props.value = Some("09:30".into());
+                state.props.format = TimeFormat::HourMinute;
+            });
+            Harness { state }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            state.update(cx, |state, _| state.unit = 1);
+            // The scroll list reads top-to-bottom as an ascending list:
+            // ArrowDown moves to the next minute, ArrowUp to the previous.
+            state.update(cx, |state, cx| state.key("down", window, cx));
+            assert_eq!(state.read(cx).draft.as_deref(), Some("09:31"));
+            state.update(cx, |state, cx| state.key("up", window, cx));
+            state.update(cx, |state, cx| state.key("up", window, cx));
+            assert_eq!(state.read(cx).draft.as_deref(), Some("09:29"));
+            // The stepper variant puts increase above decrease, so its
+            // arrows follow the visible buttons instead of the list.
+            state.update(cx, |state, _| state.props.stepper = true);
+            state.update(cx, |state, cx| state.key("up", window, cx));
+            assert_eq!(state.read(cx).draft.as_deref(), Some("09:30"));
+        });
+    }
+
+    #[gpui::test]
+    fn keyboard_steps_scroll_the_column_back_into_view(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TimePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| {
+            let state = cx.new(|_| TimePickerState::default());
+            state.update(cx, |state, _| {
+                state.props.value = Some("09:30".into());
+                state.props.format = TimeFormat::HourMinute;
+            });
+            Harness { state }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+            state.update(cx, |state, _| state.unit = 1);
+            state.update(cx, |state, cx| state.key("down", window, cx));
+            assert_eq!(state.read(cx).draft.as_deref(), Some("09:31"));
+            // 31 centered in the 224px (7-row) viewport: (31 - 3) * 32.
+            assert_eq!(
+                f32::from(state.read(cx).scrolls[0][1].offset().y),
+                -896.,
+                "the stepped value must be scrolled into view"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn list_snaps_to_whole_rows(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<TimePickerState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).w(px(240.)).child(
+                    el_time_picker()
+                        .id("snap-time-picker")
+                        .state(self.state.clone())
+                        .value(Some("09:30".into())),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| TimePickerState::default()),
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        view.update(|window, cx| {
+            state.update(cx, |state, cx| state.set_open(true, window, cx));
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let cell = view
+            .debug_bounds("time-picker-0-minute-30")
+            .expect("the minute column renders");
+        view.simulate_event(gpui::ScrollEvent {
+            position: cell.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-40.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let y = view.update(|_, cx| -f32::from(state.read(cx).scrolls[0][1].offset().y));
+        assert_eq!(y % 32., 0., "the column must rest on a whole row");
+        // The minute column opened centered on 30 (y = 880); a 40px downward
+        // scroll snaps at least one full row further instead of stopping
+        // mid-row at 920.
+        assert!(y > 880., "a scroll must advance at least one row, got {y}");
     }
 }

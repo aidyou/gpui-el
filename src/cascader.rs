@@ -115,6 +115,7 @@ struct CascaderProps {
     filterable: bool,
     check_strictly: bool,
     filter_method: Option<FilterMethod>,
+    lazy: bool,
     disabled: bool,
 }
 
@@ -125,6 +126,7 @@ struct CascaderHandlers {
     onclear: Option<FocusHandler>,
     onfocus: Option<FocusHandler>,
     onblur: Option<FocusHandler>,
+    onload: Option<LoadHandler>,
 }
 
 struct CascaderState {
@@ -158,6 +160,7 @@ impl Default for CascaderState {
                 filterable: false,
                 check_strictly: false,
                 filter_method: None,
+                lazy: false,
                 disabled: false,
             },
             handlers: CascaderHandlers::default(),
@@ -206,16 +209,20 @@ impl CascaderState {
         }
     }
 
-    fn accept_input(&mut self, query: SharedString) {
+    fn accept_input(&mut self, query: SharedString, window: &mut Window, cx: &mut App) {
         if self.props.disabled || !self.props.filterable {
             return;
         }
+        self.set_open(true, window, cx);
         self.query = query.to_string();
-        self.open = true;
         self.active = (0, 0);
     }
 
-    fn click_node(
+    /// Single guard for pointer clicks, keyboard activation and search
+    /// results: disabled nodes are never selectable, lazy unloaded parents
+    /// request children instead of being selected as leaves, and loaded
+    /// parents expand (or select under `check_strictly`).
+    fn activate_node(
         &mut self,
         path: Vec<SharedString>,
         node: CascaderOption,
@@ -223,6 +230,14 @@ impl CascaderState {
         cx: &mut App,
     ) {
         if self.props.disabled || node.disabled {
+            return;
+        }
+        if self.props.lazy
+            && node.children.is_empty()
+            && !node.leaf
+            && let Some(handler) = self.handlers.onload.clone()
+        {
+            handler(path, window, cx);
             return;
         }
         if node.children.is_empty() || self.props.check_strictly {
@@ -234,7 +249,7 @@ impl CascaderState {
     }
 
     fn select_path(&mut self, path: Vec<SharedString>, window: &mut Window, cx: &mut App) {
-        if self.props.disabled {
+        if self.props.disabled || !path_selectable(&self.props.options, &path) {
             return;
         }
         let selection = if self.props.multiple {
@@ -349,11 +364,17 @@ impl CascaderState {
             "right" => {
                 let nodes = column_nodes(&self.props.options, &self.expanded, self.active.0);
                 if let Some((path, node)) = nodes.get(self.active.1)
-                    && !node.children.is_empty()
                     && !node.disabled
                 {
-                    self.expanded = path.clone();
-                    self.active = (self.active.0 + 1, 0);
+                    if !node.children.is_empty() {
+                        self.expanded = path.clone();
+                        self.active = (self.active.0 + 1, 0);
+                    } else if self.props.lazy
+                        && !node.leaf
+                        && let Some(handler) = self.handlers.onload.clone()
+                    {
+                        handler(path.clone(), window, cx);
+                    }
                 }
                 true
             }
@@ -364,7 +385,7 @@ impl CascaderState {
                     column_nodes(&self.props.options, &self.expanded, self.active.0)
                         .get(self.active.1)
                 {
-                    self.click_node(path.clone(), node.clone(), window, cx);
+                    self.activate_node(path.clone(), node.clone(), window, cx);
                 }
                 true
             }
@@ -437,16 +458,36 @@ fn filtered_paths(
         leaf_paths(options, &[], &mut paths);
     }
     paths.retain(|path| {
-        path.iter().enumerate().any(|(index, _)| {
-            path.get(..=index)
-                .and_then(|prefix| node_for_path(options, prefix))
-                .is_some_and(|node| {
-                    filter_method.is_some_and(|method| method(node, &query))
-                        || node.label.to_lowercase().contains(&query)
-                })
-        })
+        path_selectable(options, path)
+            && path.iter().enumerate().any(|(index, _)| {
+                path.get(..=index)
+                    .and_then(|prefix| node_for_path(options, prefix))
+                    .is_some_and(|node| match filter_method {
+                        // A host predicate, when present, is the only filter:
+                        // the default label match must not resurrect nodes
+                        // the host explicitly rejected.
+                        Some(method) => method(node, &query),
+                        None => node.label.to_lowercase().contains(&query),
+                    })
+            })
     });
     paths
+}
+
+/// A path is selectable only when no node along it is disabled; Element Plus
+/// disables the whole subtree under a disabled node.
+fn path_selectable(options: &[CascaderOption], path: &[SharedString]) -> bool {
+    let mut nodes = options;
+    for value in path {
+        let Some(node) = nodes.iter().find(|node| node.value == *value) else {
+            return false;
+        };
+        if node.disabled {
+            return false;
+        }
+        nodes = &node.children;
+    }
+    true
 }
 
 fn all_paths(
@@ -785,6 +826,7 @@ impl RenderOnce for Cascader {
             filterable,
             check_strictly,
             filter_method,
+            lazy,
             disabled,
         };
         let handlers = CascaderHandlers {
@@ -793,6 +835,7 @@ impl RenderOnce for Cascader {
             onclear,
             onfocus,
             onblur,
+            onload,
         };
         let state = window.use_keyed_state(id.clone(), cx, |_, _| CascaderState::default());
         state.update(cx, |state, _| {
@@ -844,7 +887,9 @@ impl RenderOnce for Cascader {
             )
             .oninput({
                 let state = state.clone();
-                move |reported, _, cx| state.update(cx, |state, _| state.accept_input(reported))
+                move |reported, window, cx| {
+                    state.update(cx, |state, cx| state.accept_input(reported, window, cx))
+                }
             })
             .on_mouse_down_filter({
                 let state = state.clone();
@@ -1071,20 +1116,11 @@ impl RenderOnce for Cascader {
                             let state = state.clone();
                             let path = path.clone();
                             let node = node.clone();
-                            let load = onload.clone();
                             move |_, window, cx| {
                                 cx.stop_propagation();
-                                if lazy
-                                    && node.children.is_empty()
-                                    && !node.leaf
-                                    && let Some(handler) = &load
-                                {
-                                    handler(path.clone(), window, cx);
-                                } else {
-                                    state.update(cx, |state, cx| {
-                                        state.click_node(path.clone(), node.clone(), window, cx)
-                                    });
-                                }
+                                state.update(cx, |state, cx| {
+                                    state.activate_node(path.clone(), node.clone(), window, cx)
+                                });
                                 window.refresh();
                             }
                         });
@@ -1314,7 +1350,7 @@ mod tests {
             let state = harness.read(cx).state.clone();
             state.update(cx, |state, cx| state.set_open(true, window, cx));
             state.update(cx, |state, cx| {
-                state.click_node(
+                state.activate_node(
                     vec!["guide".into(), "components".into(), "input".into()],
                     CascaderOption::new("input", "Input"),
                     window,
@@ -1331,6 +1367,184 @@ mod tests {
                 "input".into(),
             ])]
         );
+    }
+
+    #[test]
+    fn filtering_skips_disabled_nodes_and_custom_rejections() {
+        let mut root = CascaderOption::new("guide", "Guide");
+        let mut disabled = CascaderOption::new("components", "Components").disabled(true);
+        disabled.set_children(vec![CascaderOption::new("button", "Button")]);
+        root.set_children(vec![disabled, CascaderOption::new("layout", "Layout")]);
+        let tree = vec![root];
+        // A disabled subtree never reaches the results, even when its label
+        // matches the query.
+        assert_eq!(
+            filtered_paths(&tree, "components", false, None),
+            Vec::<Vec<SharedString>>::new()
+        );
+        assert_eq!(
+            filtered_paths(&tree, "button", false, None),
+            Vec::<Vec<SharedString>>::new()
+        );
+        assert_eq!(
+            filtered_paths(&tree, "layout", false, None),
+            [vec![
+                SharedString::from("guide"),
+                SharedString::from("layout")
+            ]]
+        );
+        // A host predicate alone decides: a label match must not resurrect a
+        // node the predicate rejected.
+        let method: FilterMethod = Rc::new(|_, _: &str| false);
+        assert_eq!(
+            filtered_paths(&options(), "input", false, Some(&method)),
+            Vec::<Vec<SharedString>>::new()
+        );
+    }
+
+    #[gpui::test]
+    fn activation_guards_disabled_and_lazy_nodes(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell;
+        struct Harness {
+            state: gpui::Entity<CascaderState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let loads = Rc::new(RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let changes = changes.clone();
+            let loads = loads.clone();
+            move |_, cx| {
+                let state = cx.new(|_| CascaderState::default());
+                state.update(cx, |state, _| {
+                    let mut root = CascaderOption::new("guide", "Guide");
+                    root.set_children(vec![
+                        CascaderOption::new("components", "Components").children([
+                            CascaderOption::new("button", "Button"),
+                            CascaderOption::new("input", "Input").disabled(true),
+                        ]),
+                        CascaderOption::new("lazy", "Lazy"),
+                    ]);
+                    state.props.options = vec![root];
+                    state.props.lazy = true;
+                    state.handlers.onload = Some(Rc::new({
+                        let loads = loads.clone();
+                        move |path, _, _| loads.borrow_mut().push(path)
+                    }));
+                    state.handlers.onchange = Some(Rc::new({
+                        let changes = changes.clone();
+                        move |value, _, _| changes.borrow_mut().push(value)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                state.set_open(true, window, cx);
+                // Right on the loaded root expands it.
+                state.key("right", window, cx);
+            });
+            assert_eq!(state.read(cx).expanded, vec![SharedString::from("guide")]);
+            state.update(cx, |state, cx| {
+                // Enter on the lazy, unloaded parent requests children instead
+                // of selecting it as a leaf.
+                state.active = (1, 1);
+                state.key("enter", window, cx);
+            });
+            assert_eq!(
+                *loads.borrow(),
+                [vec![
+                    SharedString::from("guide"),
+                    SharedString::from("lazy")
+                ]]
+            );
+            assert!(changes.borrow().is_empty());
+            state.update(cx, |state, cx| {
+                // Right on the same unloaded parent also triggers the load.
+                state.key("right", window, cx);
+            });
+            assert_eq!(
+                *loads.borrow(),
+                [
+                    vec![SharedString::from("guide"), SharedString::from("lazy")],
+                    vec![SharedString::from("guide"), SharedString::from("lazy")],
+                ]
+            );
+            state.update(cx, |state, cx| {
+                // Enter on the disabled leaf never reports a selection.
+                state.expanded = vec!["guide".into(), "components".into()];
+                state.active = (2, 1);
+                state.key("enter", window, cx);
+            });
+            assert!(changes.borrow().is_empty());
+            state.update(cx, |state, cx| {
+                // The selection guard also blocks a direct call.
+                state.select_path(
+                    vec!["guide".into(), "components".into(), "input".into()],
+                    window,
+                    cx,
+                )
+            });
+            assert!(changes.borrow().is_empty());
+            // Search results exclude the disabled leaf, so Enter over the
+            // filtered list cannot select it either.
+            state.update(cx, |state, cx| {
+                state.query = "input".into();
+                state.active = (0, 0);
+                state.key("enter", window, cx);
+            });
+            assert!(changes.borrow().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn typing_reports_the_visible_change_once(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell;
+        struct Harness {
+            state: gpui::Entity<CascaderState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let visible = Rc::new(RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view({
+            let visible = visible.clone();
+            move |_, cx| {
+                let state = cx.new(|_| CascaderState::default());
+                state.update(cx, |state, _| {
+                    state.props.options = options();
+                    state.props.filterable = true;
+                    state.handlers.onvisiblechange = Some(Rc::new({
+                        let visible = visible.clone();
+                        move |open, _, _| visible.borrow_mut().push(open)
+                    }));
+                });
+                Harness { state }
+            }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                state.accept_input("comp".into(), window, cx);
+            });
+            assert!(state.read(cx).open);
+            assert_eq!(*visible.borrow(), [true]);
+            assert_eq!(state.read(cx).query, "comp");
+            // Typing while already open does not re-announce the panel.
+            state.update(cx, |state, cx| {
+                state.accept_input("components".into(), window, cx);
+            });
+            assert_eq!(*visible.borrow(), [true]);
+            assert_eq!(state.read(cx).query, "components");
+        });
     }
 
     #[gpui::test]

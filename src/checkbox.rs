@@ -385,7 +385,9 @@ impl RenderOnce for Checkbox {
                         .child(mark),
                 )
                 .when_some(content, |el, content| {
-                    el.child(div().ml(px(8.)).line_height(px(1.)).child(content))
+                    // The label paints at the natural line height; a 1px line
+                    // height would clip the text to an invisible sliver.
+                    el.child(div().ml(px(8.)).child(content))
                 })
         };
         let Some(id) = self.id else {
@@ -734,6 +736,34 @@ impl RenderOnce for CheckboxGroup {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[gpui::test]
+    fn labels_render_at_their_natural_line_height(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().child(
+                    el_checkbox().id("labeled").content(
+                        div()
+                            .debug_selector(|| "checkbox-label".into())
+                            .child("Alpha"),
+                    ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = view
+            .debug_bounds("checkbox-label")
+            .expect("the checkbox label never rendered");
+        // The label must paint at the natural line height for 14px text
+        // (about 23px), not a 1px sliver.
+        assert!(
+            bounds.size.height > px(14.),
+            "label height {} must exceed the 14px box",
+            bounds.size.height
+        );
+    }
 
     #[test]
     fn sizes_map_the_theme_chalk_tokens() {

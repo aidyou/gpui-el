@@ -359,7 +359,9 @@ impl RenderOnce for Radio {
                         }),
                 )
                 .when_some(content, |el, content| {
-                    el.child(div().ml(px(8.)).line_height(px(1.)).child(content))
+                    // The label paints at the natural line height; a 1px line
+                    // height would clip the text to an invisible sliver.
+                    el.child(div().ml(px(8.)).child(content))
                 })
         };
         let Some(id) = self.id else {
