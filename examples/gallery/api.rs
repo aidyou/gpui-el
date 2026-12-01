@@ -2063,6 +2063,12 @@ const SELECT: &[Row] = &[
         "覆盖选中项文字与勾选颜色。",
     ),
     (
+        "show_checkmark",
+        "bool · defaults to multiple",
+        "Show or hide the checkmark on the right of selected options, including in single-select mode.",
+        "显示或隐藏选中项右侧的勾号；单选模式也可开启。",
+    ),
+    (
         "allow_create, default_first_option",
         "bool · false / false",
         "Create a new option from a non-empty filter query and optionally highlight the first match immediately.",

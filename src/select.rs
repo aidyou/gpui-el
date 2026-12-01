@@ -144,6 +144,20 @@ struct SelectHandlers {
     onblur: Option<FocusHandler>,
 }
 
+#[derive(Clone, Copy)]
+enum Reveal {
+    Center(usize),
+    Nearest(usize),
+}
+
+impl Reveal {
+    fn index(self) -> usize {
+        match self {
+            Self::Center(index) | Self::Nearest(index) => index,
+        }
+    }
+}
+
 #[derive(Default)]
 struct SelectState {
     open: bool,
@@ -159,7 +173,7 @@ struct SelectState {
     handlers: SelectHandlers,
     last_value: SelectValue,
     scroll: gpui::ScrollHandle,
-    reveal: Option<usize>,
+    reveal: Option<Reveal>,
     filter_task: Option<gpui::Task<()>>,
     typeahead: String,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
@@ -200,7 +214,9 @@ impl SelectState {
                         .is_some_and(|option| !option.disabled)
                 })
                 .or_else(|| first_enabled_or_create(&self.props, &filtered, &self.query));
-            self.reveal = selected.or(self.active);
+            self.reveal = selected
+                .map(Reveal::Center)
+                .or_else(|| self.active.map(Reveal::Nearest));
         }
         if let Some(handler) = self.handlers.onvisiblechange.clone() {
             handler(open, window, cx);
@@ -231,7 +247,7 @@ impl SelectState {
         } else {
             None
         };
-        self.reveal = self.active;
+        self.reveal = self.active.map(Reveal::Nearest);
         self.scroll.set_offset(point(px(0.), px(0.)));
         if let Some(handler) = self.props.filter_method.clone() {
             if self.props.debounce.is_zero() {
@@ -452,7 +468,7 @@ impl SelectState {
                     self.set_open(true, window, cx);
                 } else {
                     self.navigate(if key == "down" { 1 } else { -1 });
-                    self.reveal = self.active;
+                    self.reveal = self.active.map(Reveal::Nearest);
                 }
                 true
             }
@@ -473,18 +489,18 @@ impl SelectState {
                         &filtered_indices(&self.props, &self.query),
                         &self.props.options,
                     );
-                    self.reveal = self.active;
+                    self.reveal = self.active.map(Reveal::Nearest);
                 }
                 true
             }
             "home" if self.open => {
                 self.focus_edge(false);
-                self.reveal = self.active;
+                self.reveal = self.active.map(Reveal::Nearest);
                 true
             }
             "end" if self.open => {
                 self.focus_edge(true);
-                self.reveal = self.active;
+                self.reveal = self.active.map(Reveal::Nearest);
                 true
             }
             "backspace" if !self.open && self.props.clearable && self.props.value.has_value() => {
@@ -578,6 +594,7 @@ pub struct Select {
     options: Vec<SelectOption>,
     option_groups: Vec<SelectOptionGroup>,
     multiple: bool,
+    show_checkmark: Option<bool>,
     multiple_limit: usize,
     size: InputSize,
     disabled: bool,
@@ -626,6 +643,7 @@ impl Default for Select {
             options: Vec::new(),
             option_groups: Vec::new(),
             multiple: false,
+            show_checkmark: None,
             multiple_limit: 0,
             size: InputSize::Default,
             disabled: false,
@@ -717,6 +735,13 @@ impl Select {
 
     pub fn multiple(mut self, multiple: bool) -> Self {
         self.multiple = multiple;
+        self
+    }
+
+    /// Sets whether selected options show a checkmark on the right.
+    /// The default shows checkmarks in multiple mode only.
+    pub fn show_checkmark(mut self, show: bool) -> Self {
+        self.show_checkmark = Some(show);
         self
     }
 
@@ -917,6 +942,7 @@ impl RenderOnce for Select {
             options,
             option_groups,
             multiple,
+            show_checkmark,
             multiple_limit,
             size,
             disabled,
@@ -1393,7 +1419,16 @@ impl RenderOnce for Select {
                         .child(text),
                 );
             } else {
-                let (first, last) = if virtualize {
+                let flat_rows = child_index == 0
+                    && footer.is_none()
+                    && group_labels.is_empty()
+                    && create.is_none();
+                let center = reveal.and_then(|reveal| match reveal {
+                    Reveal::Center(index) if index < filtered.len() => Some(index),
+                    _ => None,
+                });
+                let offset_positioned = virtualize || (flat_rows && center.is_some());
+                let (first, last) = if offset_positioned {
                     // Compute the window from a legal offset before GPUI prepaints
                     // and clamps the raw wheel delta. Keep both spacers bounded by
                     // the real row count, even when the wheel overshoots an edge.
@@ -1401,12 +1436,16 @@ impl RenderOnce for Select {
                     let content = filtered.len() as f32 * row_height;
                     let max_offset = (content + 2. * popup_padding - height).max(0.);
                     let mut top = (-f32::from(scroll.offset().y)).clamp(0., max_offset);
-                    if let Some(index) = reveal.filter(|index| *index < filtered.len()) {
-                        let start = index as f32 * row_height + popup_padding + popup_border;
-                        if start < top {
-                            top = start;
-                        } else if start + row_height > top + height {
-                            top = start + row_height - height;
+                    if let Some(reveal) = reveal.filter(|reveal| reveal.index() < filtered.len()) {
+                        let start =
+                            reveal.index() as f32 * row_height + popup_padding + popup_border;
+                        match reveal {
+                            Reveal::Center(_) => top = start + (row_height - height) / 2.,
+                            Reveal::Nearest(_) if start < top => top = start,
+                            Reveal::Nearest(_) if start + row_height > top + height => {
+                                top = start + row_height - height;
+                            }
+                            Reveal::Nearest(_) => {}
                         }
                         top = top.clamp(0., max_offset);
                     }
@@ -1414,17 +1453,27 @@ impl RenderOnce for Select {
                     if offset != scroll.offset() {
                         scroll.set_offset(offset);
                     }
-                    let first = (top / row_height).floor() as usize;
-                    let first = first.saturating_sub(2);
-                    let last =
-                        (((top + height) / row_height).ceil() as usize + 2).min(filtered.len());
-                    (first, last)
+                    if virtualize {
+                        let first = (top / row_height).floor() as usize;
+                        let first = first.saturating_sub(2);
+                        let last =
+                            (((top + height) / row_height).ceil() as usize + 2).min(filtered.len());
+                        (first, last)
+                    } else {
+                        (0, filtered.len())
+                    }
                 } else {
                     (0, filtered.len())
                 };
+                // For lists with extra children, let GPUI scroll to a laid-out
+                // child. Starting a few children earlier keeps context below the
+                // selection without guessing header or group-label positions.
+                let leading_rows =
+                    ((f32::from(max_h) - row_height) / (2. * row_height)).round() as usize;
                 if virtualize && first > 0 {
                     popup = popup.child(div().flex_none().h(px(first as f32 * row_height)));
                 }
+                let first_option_child = child_index;
                 let mut last_group = None;
                 for (active_index, option_index) in filtered
                     .iter()
@@ -1450,8 +1499,15 @@ impl RenderOnce for Select {
                         child_index += 1;
                     }
                     last_group = group;
-                    if !virtualize && reveal == Some(active_index) {
-                        scroll.scroll_to_item(child_index);
+                    if !offset_positioned && reveal.map(Reveal::index) == Some(active_index) {
+                        if center.is_some() {
+                            let anchor = child_index
+                                .saturating_sub(leading_rows)
+                                .max(first_option_child);
+                            scroll.scroll_to_top_of_item(anchor);
+                        } else {
+                            scroll.scroll_to_item(child_index);
+                        }
                     }
                     child_index += 1;
                     let selected = match &value {
@@ -1494,11 +1550,12 @@ impl RenderOnce for Select {
                             Some(render) => render(option),
                             None => option.label.clone().into_any_element(),
                         });
-                    if multiple && selected {
+                    if show_checkmark.unwrap_or(multiple) && selected {
                         row = row.child(
                             div()
                                 .absolute()
                                 .right(px(20.))
+                                .debug_selector(move || format!("select-checkmark-{option_index}"))
                                 .text_color(if option.disabled {
                                     rgb(theme.disabled_text()).into()
                                 } else {
@@ -1556,7 +1613,7 @@ impl RenderOnce for Select {
                 }
                 if let Some(option) = create {
                     let active_index = filtered.len();
-                    if reveal == Some(active_index) {
+                    if reveal.map(Reveal::index) == Some(active_index) {
                         scroll.scroll_to_item(child_index);
                     }
                     let active = state.read(cx).active == Some(active_index);
@@ -2092,10 +2149,15 @@ mod tests {
                         )
                     })
                     .collect();
+                let current = match self.selected.borrow().as_ref() {
+                    Some(SelectValue::Single(value)) => value.clone(),
+                    _ => None,
+                };
                 div().p(px(20.)).w(px(240.)).child(
                     el_select()
                         .id("virtual-select")
                         .state(self.state.clone())
+                        .value(current)
                         .options(options)
                         .onchange({
                             let selected = self.selected.clone();
@@ -2167,5 +2229,19 @@ mod tests {
             Some(SelectValue::Single(Some("v9999".into()))),
             "clicking a scrolled option must select it"
         );
+
+        *selected.borrow_mut() = Some(SelectValue::Single(Some("v5000".into())));
+        view.update(|window, cx| {
+            cx.notify(harness.entity_id());
+            window.draw(cx).clear(cx);
+        });
+        view.simulate_click(gpui::point(px(100.), px(36.)), Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("select-popup").unwrap();
+        let selected_row = view.debug_bounds("select-option-5000").unwrap();
+        let next_row = view.debug_bounds("select-option-5002").unwrap();
+        assert!((selected_row.center().y - popup.center().y).abs() <= px(1.));
+        assert!(popup.contains(&next_row.center()));
+        assert!(view.debug_bounds("select-checkmark-5000").is_none());
     }
 }

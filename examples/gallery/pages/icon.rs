@@ -127,6 +127,7 @@ impl Gallery {
         };
         let category = el_select()
             .id("icon-category")
+            .show_checkmark(true)
             .value(Some(self.icon.category.clone()))
             .options(
                 std::iter::once(SelectOption::new("", s.icon_all_categories.as_str())).chain(
@@ -442,6 +443,20 @@ mod tests {
         let popup = view.debug_bounds("select-popup").unwrap();
         let last = view.debug_bounds("select-option-41").unwrap();
         assert!(popup.contains(&last.center()));
+
+        let row = view.debug_bounds("select-option-36").unwrap();
+        view.simulate_click(row.center(), Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(category, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("select-popup").unwrap();
+        let selected = view.debug_bounds("select-option-36").unwrap();
+        assert!((selected.center().y - popup.center().y).abs() <= px(1.));
+        assert!(popup.contains(&view.debug_bounds("select-option-38").unwrap().center()));
+        let checkmark = view.debug_bounds("select-checkmark-36").unwrap();
+        assert!(selected.contains(&checkmark.center()));
+        assert!(checkmark.left() > selected.center().x);
+        assert!(view.debug_bounds("select-checkmark-37").is_none());
     }
 
     #[test]
