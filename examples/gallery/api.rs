@@ -4364,6 +4364,9 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         el_table(rows.iter().copied())
             .id(key)
             .border(true)
+            // Each concrete API/event table copies its own Markdown, including
+            // the header row, through the shared Table clipboard path.
+            .copyable(true)
             .column(
                 Column::new(headers[0])
                     .min_width(180.)

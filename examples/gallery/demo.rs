@@ -5,7 +5,9 @@ use gpui::{
     Point, RenderOnce, SharedString, StyledText, TextLayout, Window, actions, div, prelude::*, px,
     rgb, rgba,
 };
-use gpui_el::{Locale, TransitionEffect, el_button, el_icon, el_transition, tokens};
+use gpui_el::{
+    Locale, TextSize, TransitionEffect, el_button, el_icon, el_text, el_transition, tokens,
+};
 
 pub(crate) use crate::row::row;
 use crate::{Gallery, copy::strings, syntax};
@@ -228,16 +230,17 @@ impl Gallery {
         let copy_snippet = snippet.clone();
         let border = rgb(if self.dark { 0x414243 } else { 0xe4e7ed });
         let fill = rgb(if self.dark { 0x262727 } else { 0xf5f7fa });
-        let muted = rgb(if self.dark { 0x8d9095 } else { 0x909399 });
         div()
             .flex()
             .flex_col()
             .gap(px(tokens::spacing::DEFAULT))
+            // Section headings and code labels come from the Text component so
+            // the gallery exercises the same weight/size roles as components.
             .child(
-                div()
-                    .text_size(px(15.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(title.to_owned()),
+                el_text()
+                    .size(TextSize::Large)
+                    .bold(true)
+                    .label(title.to_owned()),
             )
             .child(
                 div()
@@ -261,11 +264,11 @@ impl Gallery {
                                             .border_b_1()
                                             .border_color(border)
                                             .child(
-                                                div()
-                                                    .text_size(px(11.))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(muted)
-                                                    .child("RUST"),
+                                                el_text()
+                                                    .size(TextSize::Small)
+                                                    .bold(true)
+                                                    .info()
+                                                    .label("RUST"),
                                             ),
                                     )
                                     .child(CodeBlock {
