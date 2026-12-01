@@ -272,7 +272,11 @@ table_basic: Basic table
 table_stripe: Striped and bordered table
 table_fixed: Fixed header
 table_fixed_columns: Fixed left and right columns
-table_tree_section: Tree, detail rows, and summary
+table_tree_section: Tree rows
+table_detail_section: Row details
+table_summary_section: Summary band
+table_combined_section: Tree, details, and summary together
+table_summary_total: Total (all rows)
 table_status: Status rows
 table_empty_section: Empty state
 table_copy_section: Copy as markdown

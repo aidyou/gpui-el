@@ -48,6 +48,29 @@ fn tree_demo_rows() -> Vec<TreeDemoRow> {
     ]
 }
 
+fn flat_amount_rows() -> Vec<TreeDemoRow> {
+    vec![
+        TreeDemoRow {
+            id: 10,
+            parent: None,
+            name: "Design",
+            amount: 12,
+        },
+        TreeDemoRow {
+            id: 11,
+            parent: None,
+            name: "Engineering",
+            amount: 18,
+        },
+        TreeDemoRow {
+            id: 12,
+            parent: None,
+            name: "Desktop",
+            amount: 7,
+        },
+    ]
+}
+
 const ROWS: &[Row] = &[
     ("2016-05-03", "Tom", "No. 189, Grove St, Los Angeles"),
     ("2016-05-02", "Tom", "No. 189, Grove St, Los Angeles"),
@@ -131,15 +154,72 @@ impl Gallery {
                     .fixed_right()
                     .text(|row: &Row, _| row.0.into()),
             );
+        let amount_column = || {
+            Column::<TreeDemoRow>::new("Amount")
+                .width(120.)
+                .align(gpui_el::TableAlign::Right)
+                .text(|row: &TreeDemoRow, _| row.amount.to_string().into())
+        };
+        // Hierarchy only: the tree arrow lives with the name column and starts
+        // collapsed, so opening a parent is an explicit act.
         let tree = el_table(tree_demo_rows())
             .id("table-tree")
-            .height(260.)
+            .height(220.)
             .row_key(|row: &TreeDemoRow| ElementId::Name(format!("tree-{}", row.id).into()))
             .tree_parent(|row: &TreeDemoRow| {
                 row.parent
                     .map(|id| ElementId::Name(format!("tree-{id}").into()))
             })
-            .default_expand_all(true)
+            .column(
+                Column::<TreeDemoRow>::new(s.table_name.as_str()).text(|row, _| row.name.into()),
+            )
+            .column(amount_column());
+        // Details only: the leading caret is a named disclosure, independent
+        // of any tree state.
+        let details = el_table(flat_amount_rows())
+            .id("table-detail")
+            .height(220.)
+            .row_key(|row: &TreeDemoRow| ElementId::Name(format!("detail-{}", row.id).into()))
+            .expand_row(|row: &TreeDemoRow, _| {
+                div()
+                    .text_size(px(12.))
+                    .child(format!("Details for {}", row.name))
+                    .into_any_element()
+            })
+            .column(
+                Column::<TreeDemoRow>::new(s.table_name.as_str()).text(|row, _| row.name.into()),
+            )
+            .column(amount_column());
+        // Summary only: the band stays visible below the body and right-aligns
+        // the total against the amount column.
+        let summary = el_table(flat_amount_rows())
+            .id("table-summary")
+            .height(180.)
+            .row_key(|row: &TreeDemoRow| ElementId::Name(format!("summary-{}", row.id).into()))
+            .summary(|column, rows| {
+                let total: usize = rows.iter().map(|row| row.amount).sum();
+                div()
+                    .child(match column {
+                        0 => s.table_summary_total.clone(),
+                        1 => total.to_string(),
+                        _ => String::new(),
+                    })
+                    .into_any_element()
+            })
+            .column(
+                Column::<TreeDemoRow>::new(s.table_name.as_str()).text(|row, _| row.name.into()),
+            )
+            .column(amount_column());
+        // The named combination: tree expansion, row details, and the summary
+        // band still operate independently.
+        let combined = el_table(tree_demo_rows())
+            .id("table-combined")
+            .height(240.)
+            .row_key(|row: &TreeDemoRow| ElementId::Name(format!("combined-{}", row.id).into()))
+            .tree_parent(|row: &TreeDemoRow| {
+                row.parent
+                    .map(|id| ElementId::Name(format!("combined-{id}").into()))
+            })
             .expand_row(|row: &TreeDemoRow, _| {
                 div()
                     .text_size(px(12.))
@@ -150,7 +230,7 @@ impl Gallery {
                 let total: usize = rows.iter().map(|row| row.amount).sum();
                 div()
                     .child(match column {
-                        0 => "Total".to_string(),
+                        0 => s.table_summary_total.clone(),
                         1 => total.to_string(),
                         _ => String::new(),
                     })
@@ -159,12 +239,7 @@ impl Gallery {
             .column(
                 Column::<TreeDemoRow>::new(s.table_name.as_str()).text(|row, _| row.name.into()),
             )
-            .column(
-                Column::<TreeDemoRow>::new("Amount")
-                    .width(120.)
-                    .align(gpui_el::TableAlign::Right)
-                    .text(|row, _| row.amount.to_string().into()),
-            );
+            .column(amount_column());
         let status = columns("table-status", ROWS).row_background(|_, index| match index {
             1 => Some(rgba(0xf56c6c1a).into()),
             2 => Some(rgba(0xe6a23c1a).into()),
@@ -248,26 +323,56 @@ div().w(px(560.)).child(
             .child(section(
                 "table-tree",
                 &s.table_tree_section,
-                r#"// A flat parent-key model keeps tree rows keyed by stable ids. The detail
-// column is a separate render path, and the summary receives all source rows.
-el_table(rows).id("table-tree").height(260.)
+                r#"// Hierarchy only: a flat parent-key model, collapsed by default.
+el_table(rows).id("table-tree").height(220.)
     .row_key(|row: &Row| ElementId::Name(format!("tree-{}", row.id).into()))
     .tree_parent(|row: &Row| {
         row.parent.map(|id| ElementId::Name(format!("tree-{id}").into()))
     })
-    .default_expand_all(true)
+    .column(Column::new("Name").text(|row, _| row.name.into()))
+    .column(Column::new("Amount").width(120.).align(TableAlign::Right)
+        .text(|row, _| row.amount.to_string().into()));"#,
+                tree.into_any_element(),
+            ))
+            .child(section(
+                "table-detail",
+                &s.table_detail_section,
+                r#"// Details only: the leading caret is a named disclosure row action.
+el_table(rows).id("table-detail").height(220.)
     .expand_row(|row: &Row, _| {
         div().child(format!("Details for {}", row.name)).into_any_element()
     })
+    .column(Column::new("Name").text(|row, _| row.name.into()))
+    .column(Column::new("Amount").width(120.).align(TableAlign::Right)
+        .text(|row, _| row.amount.to_string().into()));"#,
+                details.into_any_element(),
+            ))
+            .child(section(
+                "table-summary",
+                &s.table_summary_section,
+                r#"// Summary only: an always-visible band below the body, right-aligned
+// with the amount column and labelled with its scope.
+el_table(rows).id("table-summary").height(180.)
     .summary(|column, rows| {
         let total: usize = rows.iter().map(|row| row.amount).sum();
-        div().child(if column == 1 { total.to_string() } else { "Total".into() })
+        div().child(match column { 0 => "Total (all rows)", 1 => &total.to_string(), _ => "" })
             .into_any_element()
     })
     .column(Column::new("Name").text(|row, _| row.name.into()))
-    .column(Column::new("Amount").width(120.)
+    .column(Column::new("Amount").width(120.).align(TableAlign::Right)
         .text(|row, _| row.amount.to_string().into()));"#,
-                tree.into_any_element(),
+                summary.into_any_element(),
+            ))
+            .child(section(
+                "table-combined",
+                &s.table_combined_section,
+                r#"// The combination, with each part still independent: clicking details does
+// not change tree state, and the summary total follows the source rows.
+el_table(rows).id("table-combined").height(240.)
+    .tree_parent(|row: &Row| row.parent.map(|id| ElementId::Name(format!("combined-{id}").into())))
+    .expand_row(|row: &Row, _| div().child(format!("Details for {}", row.name)).into_any_element())
+    .summary(|column, rows| { /* ... */ });"#,
+                combined.into_any_element(),
             ))
             .child(section(
                 "table-status",

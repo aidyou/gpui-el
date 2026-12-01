@@ -272,7 +272,11 @@ table_basic: 基础表格
 table_stripe: 条纹与边框
 table_fixed: 固定表头
 table_fixed_columns: 左右固定列
-table_tree_section: 树形、展开行与汇总行
+table_tree_section: 树形行
+table_detail_section: 行详情
+table_summary_section: 汇总横带
+table_combined_section: 树形、详情与汇总组合
+table_summary_total: 合计（全部行）
 table_status: 状态行
 table_empty_section: 空状态
 table_copy_section: 复制为 Markdown
