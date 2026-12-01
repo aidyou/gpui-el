@@ -297,14 +297,64 @@ impl Theme {
         } else {
             rgb(self.border_lighter()).into()
         };
-        let focus = self.focus_color.unwrap_or_else(|| {
-            rgb(if self.high_contrast {
-                0x0057b8
+        let surface = self
+            .surface_color
+            .unwrap_or_else(|| rgb(self.background()).into());
+        let surface_overlay = rgb(self.overlay_background()).into();
+        let surface_muted = rgb(self.fill(Fill::Light)).into();
+        let contrasting_ink = |background| {
+            let white = rgb(WHITE).into();
+            let black = rgb(0).into();
+            if SemanticColors::contrast_ratio(white, background)
+                >= SemanticColors::contrast_ratio(black, background)
+            {
+                white
             } else {
+                black
+            }
+        };
+        let on_brand = if self.high_contrast {
+            contrasting_ink(brand)
+        } else {
+            rgb(WHITE).into()
+        };
+        let preferred_focus = self.focus_color.unwrap_or_else(|| {
+            rgb(if !self.high_contrast {
                 PRIMARY
+            } else if self.dark {
+                0x8cc8ff
+            } else {
+                0x0057b8
             })
             .into()
         });
+        let focus = if self.high_contrast {
+            let surfaces = [surface, surface_overlay, surface_muted];
+            if surfaces
+                .into_iter()
+                .all(|bg| SemanticColors::contrast_ratio(preferred_focus, bg) >= 3.)
+            {
+                preferred_focus
+            } else {
+                // Pick the fallback with the better worst-case contrast across
+                // the theme's surfaces, including a host-supplied base surface.
+                let worst = |ink| {
+                    surfaces
+                        .into_iter()
+                        .map(|bg| SemanticColors::contrast_ratio(ink, bg))
+                        .fold(f32::INFINITY, f32::min)
+                };
+                let black = rgb(0).into();
+                let white = rgb(WHITE).into();
+                if worst(white) > worst(black) {
+                    white
+                } else {
+                    black
+                }
+            }
+        } else {
+            preferred_focus
+        };
         let (disabled_text, disabled_fill) = self.disabled_colors.unwrap_or_else(|| {
             (
                 rgb(self.disabled_text()).into(),
@@ -323,13 +373,11 @@ impl Theme {
         };
         SemanticColors {
             brand,
-            on_brand: rgb(WHITE).into(),
+            on_brand,
             focus,
-            surface: self
-                .surface_color
-                .unwrap_or_else(|| rgb(self.background()).into()),
-            surface_overlay: rgb(self.overlay_background()).into(),
-            surface_muted: rgb(self.fill(Fill::Light)).into(),
+            surface,
+            surface_overlay,
+            surface_muted,
             inactive_accent: rgb(self.border(false)).into(),
             inactive_on_accent: text_primary,
             inverse_surface: rgb(if self.dark {
@@ -761,6 +809,25 @@ mod tests {
                 SemanticColors::contrast_ratio(colors.inverse_text, colors.inverse_surface) >= 7.0,
                 "inverse hint contrast"
             );
+        }
+    }
+
+    #[test]
+    fn high_contrast_focus_and_selected_foreground_survive_low_contrast_overrides() {
+        for theme in [Theme::light(), Theme::dark()] {
+            for theme in [
+                theme.clone().high_contrast(true),
+                theme
+                    .high_contrast(true)
+                    .brand_color(rgb(0xffeeaa))
+                    .focus_color(rgb(0x777777)),
+            ] {
+                let colors = theme.colors();
+                assert!(SemanticColors::contrast_ratio(colors.on_brand, colors.brand) >= 4.5);
+                for bg in [colors.surface, colors.surface_overlay, colors.surface_muted] {
+                    assert!(SemanticColors::contrast_ratio(colors.focus, bg) >= 3.);
+                }
+            }
         }
     }
 

@@ -226,6 +226,37 @@ impl TransferState {
             .filter(|item| source_checked.contains(&item.key) && !item.disabled)
             .map(|item| item.key.clone())
             .collect::<Vec<_>>();
+        if !moved.is_empty() {
+            self.checked_mut(!right).clear();
+            self.move_keys(right, moved, window, cx);
+        }
+    }
+
+    fn move_item(
+        &mut self,
+        from_right: bool,
+        key: SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.props.value.contains(&key) == from_right
+            && self
+                .props
+                .data
+                .iter()
+                .any(|item| item.key == key && !item.disabled)
+        {
+            self.move_keys(!from_right, vec![key], window, cx);
+        }
+    }
+
+    fn move_keys(
+        &mut self,
+        right: bool,
+        moved: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         if moved.is_empty() {
             return;
         }
@@ -264,7 +295,7 @@ impl TransferState {
         value.dedup();
         self.props.value = value.clone();
         self.last_value = value.clone();
-        self.checked_mut(!right).clear();
+        self.checked_mut(!right).retain(|key| !moved.contains(key));
         let direction = if right {
             TransferDirection::Right
         } else {
@@ -646,7 +677,7 @@ impl RenderOnce for Transfer {
             let row_height: f32 = 30.;
             let virtualize = items.len() > 40;
             let (first, last) = if virtualize {
-                let viewport: f32 = 246.;
+                let viewport = (panel_height - 12.).max(row_height);
                 let content = items.len() as f32 * row_height;
                 let max_offset = (content - viewport).max(0.);
                 let offset = (-f32::from(scroll.offset().y)).min(max_offset);
@@ -681,28 +712,43 @@ impl RenderOnce for Transfer {
                         .items_center()
                         .px(px(12.))
                         .child({
-                            let mut checkbox = el_checkbox()
+                            let checkbox = el_checkbox()
                                 .id(ElementId::NamedChild(
                                     Arc::new(id.clone()),
                                     format!("{side}-check-{index}").into(),
                                 ))
                                 .checked(checked.contains(&item.key))
                                 .disabled(item.disabled);
+                            let mut checkbox = checkbox.accessibility_label(item.label.clone());
                             if let Some(render) = item_render.as_ref() {
                                 checkbox = checkbox.content(render(item));
                             } else {
-                                checkbox = checkbox.label(item.label.clone());
+                                checkbox = checkbox.content(
+                                    div()
+                                        .max_w(px((panel_width - 50.).max(0.)))
+                                        .truncate()
+                                        .child(item.label.clone()),
+                                );
                             }
-                            checkbox.onchange({
-                                let state = state.clone();
-                                let key = item.key.clone();
-                                move |_, window, cx| {
-                                    state.update(cx, |state, cx| {
-                                        state.toggle(right, key.clone(), window, cx)
+                            let double_state = state.clone();
+                            let double_key = item.key.clone();
+                            checkbox
+                                .ondoubleclick(move |window, cx| {
+                                    double_state.update(cx, |state, cx| {
+                                        state.move_item(right, double_key.clone(), window, cx)
                                     });
                                     window.refresh();
-                                }
-                            })
+                                })
+                                .onchange({
+                                    let state = state.clone();
+                                    let key = item.key.clone();
+                                    move |_, window, cx| {
+                                        state.update(cx, |state, cx| {
+                                            state.toggle(right, key.clone(), window, cx)
+                                        });
+                                        window.refresh();
+                                    }
+                                })
                         }),
                 );
             }

@@ -10,7 +10,7 @@
 //! Native differences: custom popper configuration and imperative exposes are
 //! not mapped; dragging is tracked while the pointer remains over the control.
 
-use std::{rc::Rc, sync::Arc};
+use std::{pin::Pin, rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, MouseButton, MouseDownEvent,
@@ -28,6 +28,18 @@ pub enum ColorFormat {
     Rgb,
     Rgba,
 }
+
+/// The platform service requested by an optional ColorPicker host adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ColorPickerSource {
+    /// An accepted color commits and closes the picker.
+    SystemPanel,
+    /// A sampled color updates the draft; the user still confirms in the picker.
+    Eyedropper,
+}
+
+type HostColorFuture = Pin<Box<dyn Future<Output = Option<gpui::Rgba>>>>;
+type HostColorProvider = Rc<dyn Fn(gpui::Rgba, &mut Window, &mut App) -> HostColorFuture>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Color {
@@ -232,6 +244,10 @@ struct ColorPickerState {
     handlers: ColorPickerHandlers,
     last_value: Option<SharedString>,
     text_draft: Option<String>,
+    recent: Vec<Color>,
+    host_revision: u64,
+    host_task: Option<gpui::Task<()>>,
+    pending_source: Option<ColorPickerSource>,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -284,15 +300,26 @@ impl ColorPickerState {
             handlers: ColorPickerHandlers::default(),
             last_value: None,
             text_draft: None,
+            recent: Vec::new(),
+            host_revision: 0,
+            host_task: None,
+            pending_source: None,
             layer: Default::default(),
             _subscriptions: vec![focus_in, focus_out],
         }
+    }
+
+    fn cancel_host_request(&mut self) {
+        self.host_revision = self.host_revision.wrapping_add(1);
+        self.pending_source = None;
+        self.host_task = None;
     }
 
     fn sync_value(&mut self, value: Option<SharedString>) {
         if self.last_value == value {
             return;
         }
+        self.cancel_host_request();
         self.last_value = value.clone();
         if !self.open {
             self.color = value
@@ -306,6 +333,7 @@ impl ColorPickerState {
         if self.props.disabled || self.open == open {
             return;
         }
+        self.cancel_host_request();
         self.open = open;
         self.drag = None;
         self.color = self
@@ -327,6 +355,7 @@ impl ColorPickerState {
         if self.props.disabled {
             return;
         }
+        self.cancel_host_request();
         self.color = color;
         self.text_draft = Some(
             color
@@ -346,6 +375,7 @@ impl ColorPickerState {
         if self.props.disabled {
             return;
         }
+        self.cancel_host_request();
         self.text_draft = Some(value.to_string());
         if let Some(parsed) = Color::parse(value.as_ref()) {
             self.color = parsed;
@@ -415,6 +445,9 @@ impl ColorPickerState {
         if self.props.disabled {
             return;
         }
+        self.recent.retain(|color| *color != self.color);
+        self.recent.insert(0, self.color);
+        self.recent.truncate(8);
         if let Some(handler) = self.handlers.onchange.clone() {
             handler(
                 Some(self.color.format(self.props.format, self.props.show_alpha)),
@@ -492,6 +525,9 @@ pub struct ColorPicker {
     disabled: bool,
     clearable: bool,
     predefine: Vec<SharedString>,
+    recent_colors: bool,
+    system_panel: Option<HostColorProvider>,
+    eyedropper: Option<HostColorProvider>,
     accessibility_label: Option<SharedString>,
     onchange: Option<ChangeHandler>,
     onactivechange: Option<ChangeHandler>,
@@ -517,6 +553,9 @@ impl Default for ColorPicker {
             disabled: false,
             clearable: true,
             predefine: Vec::new(),
+            recent_colors: false,
+            system_panel: None,
+            eyedropper: None,
             accessibility_label: None,
             onchange: None,
             onactivechange: None,
@@ -572,6 +611,35 @@ impl ColorPicker {
 
     pub fn clearable(mut self, clearable: bool) -> Self {
         self.clearable = clearable;
+        self
+    }
+
+    /// Installs an opt-in platform color service. The provider receives the
+    /// current sRGB draft and returns an accepted sRGB color or `None` for
+    /// cancellation/unavailability. No service is shown without a provider.
+    /// The future runs on the UI executor and may be dropped when superseded;
+    /// the host owns native panel lifetime, cleanup, and focus restoration.
+    pub fn color_source<F>(
+        mut self,
+        source: ColorPickerSource,
+        provider: impl Fn(gpui::Rgba, &mut Window, &mut App) -> F + 'static,
+    ) -> Self
+    where
+        F: Future<Output = Option<gpui::Rgba>> + 'static,
+    {
+        let provider: HostColorProvider =
+            Rc::new(move |color, window, cx| Box::pin(provider(color, window, cx)));
+        match source {
+            ColorPickerSource::SystemPanel => self.system_panel = Some(provider),
+            ColorPickerSource::Eyedropper => self.eyedropper = Some(provider),
+        }
+        self
+    }
+
+    /// Shows up to eight recently confirmed colors for this picker instance.
+    /// The list is kept in memory and canceled previews are not recorded.
+    pub fn recent_colors(mut self, enabled: bool) -> Self {
+        self.recent_colors = enabled;
         self
     }
 
@@ -700,6 +768,79 @@ fn paint_hue_gradient(bounds: Bounds<Pixels>, window: &mut Window) {
     }
 }
 
+fn request_host_color(
+    state: &gpui::Entity<ColorPickerState>,
+    source: ColorPickerSource,
+    provider: &HostColorProvider,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let revision = state.update(cx, |state, _| {
+        if !state.open || state.props.disabled || state.pending_source == Some(source) {
+            return None;
+        }
+        state.cancel_host_request();
+        state.pending_source = Some(source);
+        Some(state.host_revision)
+    });
+    let Some(revision) = revision else {
+        return;
+    };
+    let color = state.read(cx).color;
+    let future = provider(
+        gpui::Rgba {
+            r: color.r,
+            g: color.g,
+            b: color.b,
+            a: color.a,
+        },
+        window,
+        cx,
+    );
+    let weak = state.downgrade();
+    let task = window.spawn(cx, async move |cx| {
+        let result = future.await;
+        let _ = cx.update(|window, cx| {
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            state.update(cx, |state, cx| {
+                if state.host_revision != revision || state.pending_source != Some(source) {
+                    return;
+                }
+                state.pending_source = None;
+                if let Some(task) = state.host_task.take() {
+                    task.detach();
+                }
+                if state.open
+                    && !state.props.disabled
+                    && state.focus.is_rendered(window)
+                    && let Some(gpui::Rgba { r, g, b, a }) = result
+                    && [r, g, b, a].iter().all(|channel| channel.is_finite())
+                {
+                    let color = Color {
+                        r: r.clamp(0., 1.),
+                        g: g.clamp(0., 1.),
+                        b: b.clamp(0., 1.),
+                        a: if state.props.show_alpha {
+                            a.clamp(0., 1.)
+                        } else {
+                            1.
+                        },
+                    };
+                    state.update_color(color, window, cx);
+                    if source == ColorPickerSource::SystemPanel {
+                        state.confirm(window, cx);
+                    }
+                }
+            });
+            window.refresh();
+        });
+    });
+    state.update(cx, |state, _| state.host_task = Some(task));
+    window.refresh();
+}
+
 impl RenderOnce for ColorPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ColorPicker {
@@ -711,6 +852,9 @@ impl RenderOnce for ColorPicker {
             disabled,
             clearable,
             predefine,
+            recent_colors,
+            system_panel,
+            eyedropper,
             accessibility_label,
             onchange,
             onactivechange,
@@ -735,6 +879,17 @@ impl RenderOnce for ColorPicker {
             ColorPickerState::new(window, cx)
         });
         state.update(cx, |state, _| {
+            if disabled
+                || state.props.format != format
+                || state.props.show_alpha != show_alpha
+                || match state.pending_source {
+                    Some(ColorPickerSource::SystemPanel) => system_panel.is_none(),
+                    Some(ColorPickerSource::Eyedropper) => eyedropper.is_none(),
+                    None => false,
+                }
+            {
+                state.cancel_host_request();
+            }
             state.props = props.clone();
             state.handlers = handlers;
         });
@@ -864,7 +1019,7 @@ impl RenderOnce for ColorPicker {
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "color-picker-panel".into())
-                .w(px(304.))
+                .w(px(304.).min((viewport.width - px(8.)).max(px(0.))))
                 .max_h(max_h)
                 .p(px(12.))
                 .flex()
@@ -880,7 +1035,7 @@ impl RenderOnce for ColorPicker {
             let sv = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "sv".into()))
                 .relative()
-                .w(px(280.))
+                .w_full()
                 .h(px(180.))
                 .bg(pure)
                 .child(div().absolute().inset_0().bg(gpui::linear_gradient(
@@ -941,7 +1096,7 @@ impl RenderOnce for ColorPicker {
             let mut hue_bar = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "hue".into()))
                 .relative()
-                .w(px(280.))
+                .w_full()
                 .h(px(12.))
                 .mt(px(8.))
                 .rounded(px(2.))
@@ -1005,7 +1160,7 @@ impl RenderOnce for ColorPicker {
                 let alpha = div()
                     .id(ElementId::NamedChild(Arc::new(id.clone()), "alpha".into()))
                     .relative()
-                    .w(px(280.))
+                    .w_full()
                     .h(px(12.))
                     .mt(px(8.))
                     .child(checkerboard())
@@ -1060,12 +1215,23 @@ impl RenderOnce for ColorPicker {
                     });
                 panel = panel.child(alpha);
             }
-            if !predefine.is_empty() {
+            let presets = predefine.iter().filter_map(|preset| Color::parse(preset));
+            let recent = state
+                .read(cx)
+                .recent
+                .iter()
+                .copied()
+                .filter(|_| recent_colors);
+            let swatches = presets.chain(recent).fold(Vec::new(), |mut colors, color| {
+                if !colors.contains(&color) {
+                    colors.push(color);
+                }
+                colors
+            });
+            if !swatches.is_empty() {
                 let mut colors = div().flex().flex_wrap().gap(px(8.)).mt(px(8.));
-                for (index, preset) in predefine.iter().enumerate() {
-                    let Some(preset_color) = Color::parse(preset) else {
-                        continue;
-                    };
+                let focus_color = theme.colors().focus;
+                for (index, preset_color) in swatches.into_iter().enumerate() {
                     let selected = (preset_color.r - color.r).abs() < 0.005
                         && (preset_color.g - color.g).abs() < 0.005
                         && (preset_color.b - color.b).abs() < 0.005
@@ -1076,8 +1242,15 @@ impl RenderOnce for ColorPicker {
                                 Arc::new(id.clone()),
                                 format!("preset-{index}").into(),
                             ))
-                            .w(px(20.))
-                            .h(px(20.))
+                            .debug_selector(move || format!("color-swatch-{index}"))
+                            .w(px(24.))
+                            .h(px(24.))
+                            .role(gpui::Role::Button)
+                            .aria_label(preset_color.format(format, show_alpha))
+                            .aria_selected(selected)
+                            .focusable()
+                            .tab_stop(true)
+                            .focus_visible(move |style| style.border_2().border_color(focus_color))
                             .rounded(px(4.))
                             .bg(preset_color.hsla())
                             .when(show_alpha && preset_color.a < 1., |el| {
@@ -1105,6 +1278,46 @@ impl RenderOnce for ColorPicker {
                     );
                 }
                 panel = panel.child(colors);
+            }
+            let mut source_actions = div().flex().flex_wrap().gap(px(8.)).mt(px(8.));
+            let mut has_sources = false;
+            let (panel_label, eyedropper_label) = locale.color_picker_sources();
+            for (source, provider, key, label) in [
+                (
+                    ColorPickerSource::SystemPanel,
+                    system_panel,
+                    "system-panel",
+                    panel_label,
+                ),
+                (
+                    ColorPickerSource::Eyedropper,
+                    eyedropper,
+                    "eyedropper",
+                    eyedropper_label,
+                ),
+            ] {
+                let Some(provider) = provider else {
+                    continue;
+                };
+                has_sources = true;
+                let state = state.clone();
+                source_actions = source_actions.child(
+                    div()
+                        .debug_selector(move || format!("color-picker-{key}"))
+                        .child(
+                            el_button()
+                                .id(ElementId::NamedChild(Arc::new(id.clone()), key.into()))
+                                .small()
+                                .label(label)
+                                .disabled(state.read(cx).pending_source == Some(source))
+                                .onclick(move |_, window, cx| {
+                                    request_host_color(&state, source, &provider, window, cx)
+                                }),
+                        ),
+                );
+            }
+            if has_sources {
+                panel = panel.child(source_actions);
             }
             let current = color.format(format, show_alpha);
             let text_value = state
@@ -1279,6 +1492,111 @@ mod tests {
             active.borrow().as_slice(),
             [Some(SharedString::from("#ff0000"))]
         );
+    }
+
+    #[gpui::test]
+    fn host_color_sources_preview_commit_cancel_and_discard_stale_results(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{
+            cell::{Cell, RefCell},
+            time::Duration,
+        };
+        struct Harness {
+            result: Rc<Cell<Option<gpui::Rgba>>>,
+            committed: Rc<RefCell<Vec<Option<SharedString>>>>,
+            active: Rc<RefCell<Vec<Option<SharedString>>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let result = self.result.clone();
+                let device = result.clone();
+                let committed = self.committed.clone();
+                let active = self.active.clone();
+                div().p(px(20.)).child(
+                    el_color_picker()
+                        .id("host-test")
+                        .value(Some("#000000".into()))
+                        .color_source(ColorPickerSource::SystemPanel, move |_, _, cx| {
+                            let timer = cx.background_executor().timer(Duration::from_millis(10));
+                            let value = result.get();
+                            async move {
+                                timer.await;
+                                value
+                            }
+                        })
+                        .color_source(ColorPickerSource::Eyedropper, move |_, _, _| {
+                            std::future::ready(device.get())
+                        })
+                        .onactivechange(move |value, _, _| active.borrow_mut().push(value))
+                        .onchange(move |value, _, _| committed.borrow_mut().push(value)),
+                )
+            }
+        }
+        let result = Rc::new(Cell::new(Some(gpui::Rgba {
+            r: 1.,
+            g: 0.,
+            b: 0.,
+            a: 0.5,
+        })));
+        let committed = Rc::new(RefCell::new(Vec::new()));
+        let active = Rc::new(RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view(|_, _| Harness {
+            result: result.clone(),
+            committed: committed.clone(),
+            active: active.clone(),
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        };
+        let click = |view: &mut gpui::VisualTestContext, id| {
+            let center = view.debug_bounds(id).expect(id).center();
+            view.simulate_click(center, Default::default());
+            draw(view);
+        };
+        let wait = |view: &mut gpui::VisualTestContext| {
+            view.executor().advance_clock(Duration::from_millis(20));
+            draw(view);
+        };
+        draw(view);
+        view.simulate_click(point(px(36.), px(36.)), Default::default());
+        draw(view);
+        click(view, "color-picker-eyedropper");
+        assert_eq!(active.borrow().last(), Some(&Some("#ff0000".into())));
+        assert!(committed.borrow().is_empty());
+
+        result.set(None);
+        click(view, "color-picker-system-panel");
+        let before = active.borrow().len();
+        wait(view);
+        assert_eq!(active.borrow().len(), before);
+        assert!(committed.borrow().is_empty());
+
+        result.set(Some(gpui::Rgba {
+            r: 0.,
+            g: 1.,
+            b: 0.,
+            a: 1.,
+        }));
+        click(view, "color-picker-system-panel");
+        // Newer eyedropper request wins over the delayed panel response.
+        result.set(Some(gpui::Rgba {
+            r: 0.,
+            g: 0.,
+            b: 1.,
+            a: 1.,
+        }));
+        click(view, "color-picker-eyedropper");
+        wait(view);
+        assert_eq!(active.borrow().last(), Some(&Some("#0000ff".into())));
+        assert!(committed.borrow().is_empty());
+
+        click(view, "color-picker-system-panel");
+        wait(view);
+        assert_eq!(committed.borrow().as_slice(), [Some("#0000ff".into())]);
+        assert!(view.debug_bounds("color-picker-panel").is_none());
     }
 
     #[gpui::test]

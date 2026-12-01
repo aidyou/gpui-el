@@ -148,6 +148,7 @@ impl Gallery {
                     .id("time-picker-custom")
                     .value(Some("10:20".into()))
                     .prefix_icon(el_icon("timer"))
+                    .stepper(true)
                     .editable(false)
                     .clearable(false),
             ),
@@ -202,7 +203,7 @@ impl Gallery {
                 cx,
                 "time-picker-custom",
                 &s.time_picker_custom,
-                || "el_time_picker().prefix_icon(el_icon(\"timer\")).editable(false).clearable(false);".into(),
+                || "el_time_picker().prefix_icon(el_icon(\"timer\")).stepper(true).editable(false).clearable(false);".into(),
                 custom.into_any_element(),
             ))
             .child(

@@ -1205,6 +1205,8 @@ impl DatePicker {
         self
     }
 
+    /// Forces one panel for ranges, even when the window can fit two.
+    /// Narrow windows automatically use one panel regardless of this flag.
     pub fn single_panel(mut self, single: bool) -> Self {
         self.single_panel = single;
         self
@@ -1598,7 +1600,11 @@ impl RenderOnce for DatePicker {
                 theme.clone(),
                 cx,
             ));
-            if props.picker_type.is_range() && !props.single_panel {
+            let sidebar_width = if props.shortcuts.is_empty() { 0. } else { 110. };
+            let two_panels = props.picker_type.is_range()
+                && !props.single_panel
+                && viewport.width >= px(2. * PANEL_WIDTH + sidebar_width + 10.);
+            if two_panels {
                 dates = dates.child(
                     render_panel(
                         state.clone(),
@@ -1726,6 +1732,8 @@ impl RenderOnce for DatePicker {
     }
 }
 
+const PANEL_WIDTH: f32 = 280.;
+
 fn render_panel(
     state: gpui::Entity<DatePickerState>,
     side: PanelSide,
@@ -1744,7 +1752,7 @@ fn render_panel(
     let today = Local::now().date_naive();
     let selected = state.read(cx).selected_date();
     let range = state.read(cx).range_dates();
-    let mut panel = div().w(px(280.)).flex_col().p(px(12.));
+    let mut panel = div().w(px(PANEL_WIDTH)).flex_none().flex_col().p(px(12.));
     let child = |name: &str| ElementId::NamedChild(Arc::new(id.clone()), name.into());
     let prev_year = child(&format!("{}-prev-year", side.name()));
     let prev_month = child(&format!("{}-prev-month", side.name()));

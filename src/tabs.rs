@@ -599,6 +599,7 @@ impl RenderOnce for Tabs {
             accent
         };
         let inactive_text: Hsla = self.inactive_color.unwrap_or(colors.text_primary);
+        let focus_color = colors.focus;
         let content_background: Hsla = self.content_background.unwrap_or(colors.surface_overlay);
         let standalone_content_background = if self.kind == TabsType::BorderCard {
             None
@@ -700,7 +701,8 @@ impl RenderOnce for Tabs {
             .flex_shrink_0()
             .relative()
             .when(self.kind == TabsType::Pill, |el| {
-                el.bg(header_background).rounded(px(16.)).p(px(2.))
+                let radius = if cfg!(target_os = "macos") { 8. } else { 6. };
+                el.bg(header_background).rounded(px(radius)).p(px(2.))
             })
             .when(vertical, |el| el.flex_col())
             .when(self.stretch, |el| el.w_full())
@@ -859,7 +861,8 @@ impl RenderOnce for Tabs {
                     }
                 })
                 .when(kind == TabsType::Pill, |el| {
-                    let el = el.rounded(px(14.));
+                    let radius = if cfg!(target_os = "macos") { 6. } else { 4. };
+                    let el = el.rounded(px(radius));
                     if active {
                         el.bg(active_background).border_1().border_color(border)
                     } else {
@@ -871,7 +874,7 @@ impl RenderOnce for Tabs {
                         .hover(move |style| style.text_color(accent))
                         .focus_visible(move |style| {
                             style.shadow(vec![gpui::BoxShadow {
-                                color: accent,
+                                color: focus_color,
                                 offset: point(px(0.), px(0.)),
                                 blur_radius: px(0.),
                                 spread_radius: px(2.),
@@ -883,12 +886,33 @@ impl RenderOnce for Tabs {
                         .when(closable, |el| {
                             let remove = remove.clone();
                             let close_name = close_name.clone();
-                            el.on_key_down(move |event, window, cx| {
-                                if matches!(event.keystroke.key.as_str(), "delete" | "backspace") {
-                                    if let Some(handler) = remove.as_ref() {
-                                        handler(close_name.clone(), window, cx);
-                                    }
+                            let remove_key = remove.clone();
+                            let key_name = close_name.clone();
+                            el.aria_keyshortcuts(if cfg!(target_os = "macos") {
+                                "Delete Backspace Meta+W"
+                            } else {
+                                "Delete Backspace"
+                            })
+                            .on_key_down(move |event, window, cx| {
+                                let key = &event.keystroke;
+                                let cmd_w = cfg!(target_os = "macos") && key.key == "w"
+                                    && key.modifiers.platform && !key.modifiers.shift
+                                    && !key.modifiers.alt && !key.modifiers.control;
+                                if (key.modifiers == Default::default() && matches!(key.key.as_str(), "delete" | "backspace") || cmd_w)
+                                    && !event.is_held && !window.default_prevented()
+                                    && let Some(handler) = remove_key.as_ref()
+                                {
+                                    handler(key_name.clone(), window, cx);
                                     window.prevent_default();
+                                    cx.stop_propagation();
+                                    window.refresh();
+                                }
+                            })
+                            .on_aux_click(move |event, window, cx| {
+                                if matches!(event, gpui::ClickEvent::Mouse(mouse) if mouse.up.button == gpui::MouseButton::Middle)
+                                    && let Some(handler) = &remove
+                                {
+                                    handler(close_name.clone(), window, cx);
                                     cx.stop_propagation();
                                     window.refresh();
                                 }

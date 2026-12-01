@@ -454,12 +454,6 @@ impl RenderOnce for Button {
             .hover(move |s| paint(s, hover))
             .focusable()
             .tab_stop(true)
-            .on_mouse_down(MouseButton::Left, |_, window: &mut Window, _| {
-                // Keep a titlebar press on the control instead of starting a
-                // window move. GPUI's focus listener runs first, so this does
-                // not prevent the button from taking focus.
-                window.prevent_default();
-            })
             .active(move |s| paint(s, palette.active))
             .focus_visible(move |s| {
                 s.shadow(vec![gpui::BoxShadow {

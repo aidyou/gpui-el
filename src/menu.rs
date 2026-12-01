@@ -22,9 +22,9 @@ const COLLAPSED_WIDTH: f32 = 64.;
 
 /// Desktop menu surface presets.
 ///
-/// Element keeps Theme Chalk's web metrics. Mac and Kde follow native desktop
-/// conventions with compact rows; macOS draws an inset rounded accent fill and
-/// KDE a flush square gray fill. The default follows the platform. Individual
+/// Element keeps Theme Chalk's web metrics. Mac, Windows and Kde use compact
+/// desktop rows; Mac and Windows use inset highlights, while KDE uses a
+/// flush square fill. The default follows the platform. Individual
 /// knobs on [`Menu`] (`item_height`, `item_radius`, `item_inset`,
 /// `hover_color`, `popup_padding`) override any preset.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,12 +35,16 @@ pub enum MenuStyle {
     Mac,
     /// KDE/GNOME-like: 28 px rows, flush square gray fill.
     Kde,
+    /// Windows-style compact menu with inset, rounded highlights.
+    Windows,
 }
 
 impl Default for MenuStyle {
     fn default() -> Self {
         if cfg!(target_os = "macos") {
             Self::Mac
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
         } else {
             Self::Kde
         }
@@ -114,6 +118,22 @@ impl MenuStyle {
                 hover: HoverFill::Custom(rgb(0x0a84ff).into()),
                 hover_text: Some(rgb(0xffffff).into()),
                 font_size: tokens::font_size::SMALL,
+            },
+            MenuStyle::Windows => Metrics {
+                item_height: 32.,
+                sub_item_height: 32.,
+                popup_item_height: 32.,
+                horizontal_height: 32.,
+                padding_x: 12.,
+                popup_padding_x: 10.,
+                item_inset: 4.,
+                item_radius: 4.,
+                popup_padding: 4.,
+                popup_radius: 8.,
+                popup_min_width: 200.,
+                hover: HoverFill::FillLight,
+                hover_text: None,
+                font_size: tokens::font_size::BASE,
             },
             // 28 px rows at 13 px, flush square highlight, like Breeze menus.
             MenuStyle::Kde => Metrics {

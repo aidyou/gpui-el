@@ -559,7 +559,20 @@ fn drag_events(
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let layer_registry = layers::registry(window, cx);
-        let state = window.use_keyed_state(self.id.clone(), cx, DialogState::new);
+        let state = window.use_keyed_state(self.id.clone(), cx, {
+            let registry = layer_registry.downgrade();
+            move |window, cx| {
+                cx.on_release(move |state: &mut DialogState, cx| {
+                    if let (Some(registry), Some(ticket)) = (registry.upgrade(), state.layer.take())
+                    {
+                        registry.update(cx, |registry, _| registry.close_modal(ticket));
+                        cx.refresh_windows();
+                    }
+                })
+                .detach();
+                DialogState::new(window, cx)
+            }
+        });
         let focus = state.read(cx).focus.clone();
         let theme = Theme::current(cx);
         let now = motion::elapsed();

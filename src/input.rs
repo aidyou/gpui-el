@@ -32,7 +32,14 @@
 //! state; disabled fields leave the focus/tab order, and read-only fields stay
 //! focusable and selectable.
 
-use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
+
+use unicode_segmentation::UnicodeSegmentation;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, ElementId, FocusHandle, IntoElement, KeyDownEvent,
@@ -152,6 +159,8 @@ struct InputState {
     history: RefCell<InputHistory>,
     /// True while an IME composition already recorded its own undo snapshot.
     composition_history: bool,
+    suggestion_policy: Cell<SuggestionPolicy>,
+    suggestion_revision: Cell<u64>,
     props: Rc<RefCell<InputProps>>,
     handlers: Rc<RefCell<Option<Rc<InputHandlers>>>>,
     _subscriptions: Vec<Subscription>,
@@ -223,10 +232,17 @@ impl InputState {
             text_bounds: RefCell::new(None),
             history: RefCell::new(InputHistory::default()),
             composition_history: false,
+            suggestion_policy: Cell::default(),
+            suggestion_revision: Cell::default(),
             props,
             handlers,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn invalidate_suggestions(&self) {
+        self.suggestion_revision
+            .set(self.suggestion_revision.get().wrapping_add(1));
     }
 
     /// The selected range, ordered low to high.
@@ -250,7 +266,15 @@ type InputHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type InputKeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) -> bool>;
 type InputMouseDownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) -> bool>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type TextSuggestions = Rc<dyn Fn(&str, crate::Locale) -> Vec<SharedString>>;
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct SuggestionPolicy {
+    enabled: bool,
+    multiline: bool,
+}
+
+/// An Element Plus input field.
 #[derive(IntoElement)]
 #[must_use]
 pub struct Input {
@@ -279,6 +303,8 @@ pub struct Input {
     padding_x: Option<(f32, f32)>,
     text_alignment: Option<gpui::TextAlign>,
     accessibility_label: Option<SharedString>,
+    combo_expanded: Option<bool>,
+    text_suggestions: Option<TextSuggestions>,
     oninput: Option<InputHandler>,
     onchange: Option<InputHandler>,
     onfocus: Option<FocusHandler>,
@@ -324,6 +350,8 @@ impl Default for Input {
             padding_x: None,
             text_alignment: None,
             accessibility_label: None,
+            combo_expanded: None,
+            text_suggestions: None,
             oninput: None,
             onchange: None,
             onfocus: None,
@@ -349,6 +377,19 @@ impl Input {
     /// site, since caret, selection, and focus state are keyed by it.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    /// Supplies spelling or replacement suggestions for the selected text or
+    /// word at the caret when the edit menu opens. The callback runs on the UI
+    /// thread and must return promptly (use cached results for slow lookups).
+    /// It receives only the applicable text and locale, never password or IME
+    /// composition text. Choosing a suggestion is a normal undoable edit.
+    pub fn text_suggestions(
+        mut self,
+        provider: impl Fn(&str, crate::Locale) -> Vec<SharedString> + 'static,
+    ) -> Self {
+        self.text_suggestions = Some(Rc::new(provider));
         self
     }
 
@@ -508,6 +549,11 @@ impl Input {
 
     pub(crate) fn text_alignment(mut self, alignment: gpui::TextAlign) -> Self {
         self.text_alignment = Some(alignment);
+        self
+    }
+
+    pub(crate) fn combo_expanded(mut self, expanded: bool) -> Self {
+        self.combo_expanded = Some(expanded);
         self
     }
 
@@ -903,6 +949,7 @@ fn apply_history(
         state.caret = caret;
         state.anchor = anchor;
         state.marked = target.marked;
+        state.invalidate_suggestions();
         cx.notify();
     });
     *state.read(cx).props.borrow_mut() = InputProps {
@@ -1006,6 +1053,7 @@ fn replace_range_in_group(
         state.caret = caret;
         state.anchor = caret;
         state.marked = None;
+        state.invalidate_suggestions();
         cx.notify();
     });
     note_edit(state, kind, caret, cx);
@@ -1323,6 +1371,7 @@ impl gpui::InputHandler for InputHandlerImpl {
         let focus = self.state.read(cx).focus.clone();
         self.state.update(cx, |state, cx| {
             state.marked = Some(range.start..marked_end);
+            state.invalidate_suggestions();
             match selected {
                 Some(selected) => {
                     state.caret = selected.end;
@@ -1439,6 +1488,8 @@ impl RenderOnce for Input {
             padding_x,
             text_alignment,
             accessibility_label,
+            combo_expanded,
+            text_suggestions,
             oninput,
             onchange,
             onfocus,
@@ -1472,6 +1523,19 @@ impl RenderOnce for Input {
             } else {
                 prop_value.clone()
             };
+            let policy = SuggestionPolicy {
+                enabled: text_suggestions.is_some()
+                    && !password
+                    && !readonly
+                    && !disabled
+                    && combo_expanded.is_none(),
+                multiline: textarea,
+            };
+            if state.suggestion_policy.replace(policy) != policy
+                || state.props.borrow().value != value
+            {
+                state.invalidate_suggestions();
+            }
             *state.props.borrow_mut() = InputProps {
                 value: value.clone(),
                 maxlength,
@@ -1655,6 +1719,7 @@ impl RenderOnce for Input {
                             state.update(cx, |state, cx| {
                                 state.caret = 0;
                                 state.anchor = 0;
+                                state.invalidate_suggestions();
                                 cx.notify();
                             });
                             note_edit(&state, EditKind::Other, 0, cx);
@@ -1743,9 +1808,16 @@ impl RenderOnce for Input {
                 gpui::Role::PasswordInput
             } else if textarea {
                 gpui::Role::MultilineTextInput
+            } else if combo_expanded.is_some() {
+                if readonly {
+                    gpui::Role::ComboBox
+                } else {
+                    gpui::Role::EditableComboBox
+                }
             } else {
                 gpui::Role::TextInput
             })
+            .when_some(combo_expanded, |el, expanded| el.aria_expanded(expanded))
             .when(!password, |el| el.aria_value(value.clone()))
             .when(!placeholder.is_empty(), |el| {
                 el.aria_placeholder(placeholder.clone())
@@ -2271,8 +2343,165 @@ impl RenderOnce for Input {
                 .inset_0(),
             );
 
-        root.into_any_element()
+        if disabled || state.read(cx).marked.is_some() || combo_expanded.is_some() {
+            return root.into_any_element();
+        }
+        let (label, [cut, copy, paste, select_all]) = locale.input_edit_menu();
+        let selected = !selection.is_empty() && !password;
+        let suggestions =
+            text_suggestions.filter(|_| state.read(cx).suggestion_policy.get().enabled);
+        let suggestions_state = state.downgrade();
+        crate::el_dropdown()
+            .when_some(suggestions, |menu, provider| {
+                menu.open_items(move |cx| {
+                    let Some(state) = suggestions_state.upgrade() else {
+                        return Vec::new();
+                    };
+                    suggestion_items(&state, &provider, locale, cx)
+                })
+            })
+            .id(ElementId::NamedChild(Arc::new(id), "edit-menu".into()))
+            .trigger(crate::DropdownTrigger::ContextMenu)
+            .placement(crate::PopupPlacement::BottomStart)
+            .show_arrow(false)
+            .accessibility_label(label)
+            .item(crate::DropdownItem::new("cut", cut).disabled(readonly || !selected))
+            .item(crate::DropdownItem::new("copy", copy).disabled(!selected))
+            .item(crate::DropdownItem::new("paste", paste).disabled(readonly))
+            .item(crate::DropdownItem::new("select-all", select_all).disabled(value.is_empty()))
+            .oncommand(move |command, window, cx| {
+                let input = state.read(cx);
+                let props = input.props.borrow().clone();
+                let selection = input.selection();
+                let focus = input.focus.clone();
+                if props.disabled || input.marked.is_some() {
+                    return;
+                }
+                match command.as_ref() {
+                    "cut" | "copy" if !password && (command != "cut" || !props.readonly) => {
+                        if let Some(text) = props
+                            .value
+                            .get(selection.clone())
+                            .filter(|text| !text.is_empty())
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                            if command == "cut" {
+                                replace_range(&state, selection, "", window, cx);
+                            }
+                        }
+                    }
+                    "paste" if !props.readonly => {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                            let text = if textarea {
+                                text
+                            } else {
+                                text.replace(['\r', '\n'], "")
+                            };
+                            replace_range(&state, selection, &text, window, cx);
+                        }
+                    }
+                    "select-all" => {
+                        state.update(cx, |state, cx| {
+                            state.caret = props.value.len();
+                            state.anchor = 0;
+                            cx.notify();
+                        });
+                        window.notify_text_selection_changed(&focus);
+                    }
+                    _ => return,
+                }
+                focus.focus(window, cx);
+                cx.stop_propagation();
+            })
+            .child(root)
+            .into_any_element()
     }
+}
+
+fn suggestion_target(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
+    if !selection.is_empty() {
+        let selected = text.get(selection.clone())?;
+        return selected
+            .chars()
+            .any(char::is_alphanumeric)
+            .then_some(selection);
+    }
+    let caret = selection.start;
+    if !text.is_char_boundary(caret) {
+        return None;
+    }
+    text.unicode_word_indices()
+        .find(|(start, word)| *start <= caret && caret <= *start + word.len())
+        .map(|(start, word)| start..start + word.len())
+}
+
+fn suggestion_items(
+    state: &gpui::Entity<InputState>,
+    provider: &TextSuggestions,
+    locale: crate::Locale,
+    cx: &App,
+) -> Vec<crate::DropdownItem> {
+    let input = state.read(cx);
+    let policy = input.suggestion_policy.get();
+    if !policy.enabled || input.marked.is_some() {
+        return Vec::new();
+    }
+    let value = input.props.borrow().value.clone();
+    let selection = input.selection();
+    let Some(range) = suggestion_target(&value, selection.clone()) else {
+        return Vec::new();
+    };
+    let Some(text) = value.get(range.clone()).filter(|text| text.len() <= 256) else {
+        return Vec::new();
+    };
+    let revision = input.suggestion_revision.get();
+    let mut seen = std::collections::HashSet::new();
+    provider(text, locale)
+        .into_iter()
+        .filter(|replacement| {
+            !replacement.trim().is_empty()
+                && replacement.len() <= 256
+                && replacement.as_ref() != text
+                && !replacement
+                    .chars()
+                    .any(|ch| ch.is_control() && !(policy.multiline && ch == '\n'))
+                && seen.insert(replacement.clone())
+        })
+        .take(6)
+        .enumerate()
+        .map(|(index, replacement)| {
+            let state = state.downgrade();
+            let range = range.clone();
+            let selection = selection.clone();
+            crate::DropdownItem::new(format!("suggestion-{index}"), replacement.clone())
+                .divided(index == 0)
+                .action(move |window, cx| {
+                    let Some(state) = state.upgrade() else {
+                        return;
+                    };
+                    let input = state.read(cx);
+                    if input.suggestion_revision.get() != revision
+                        || !input.suggestion_policy.get().enabled
+                        || input.marked.is_some()
+                        || input.selection() != selection
+                        || !input.focus.is_rendered(window)
+                    {
+                        return;
+                    }
+                    let focus = input.focus.clone();
+                    replace_range_in_group(
+                        &state,
+                        range.clone(),
+                        &replacement,
+                        EditKind::Other,
+                        true,
+                        window,
+                        cx,
+                    );
+                    focus.focus(window, cx);
+                })
+        })
+        .collect()
 }
 
 /// Deletes the selection, or one character or word beside the caret.
@@ -2641,7 +2870,14 @@ mod tests {
             let mut handler = InputHandlerImpl {
                 state: state.clone(),
             };
+            state.read(cx).suggestion_policy.set(SuggestionPolicy {
+                enabled: true,
+                multiline: false,
+            });
             handler.replace_and_mark_text_in_range(Some(0..0), "你", None, window, cx);
+            let provider: TextSuggestions =
+                Rc::new(|_, _| panic!("must not call a provider during composition"));
+            assert!(suggestion_items(&state, &provider, crate::Locale::default(), cx).is_empty());
             assert!(reported.borrow().is_empty());
             assert_eq!(state.read(cx).props.borrow().value.as_ref(), "你");
             assert_eq!(state.read(cx).marked, Some(0..3));
@@ -2772,6 +3008,154 @@ mod tests {
             prefer_character_input: false,
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    #[gpui::test]
+    fn edit_menu_cuts_selected_text_and_restores_focus(cx: &mut gpui::TestAppContext) {
+        struct Harness(Rc<RefCell<String>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let value = self.0.clone();
+                let current = value.borrow().clone();
+                div().w(px(300.)).child(
+                    el_input()
+                        .id("edit-menu-test")
+                        .value(current)
+                        .oninput(move |reported, _, _| *value.borrow_mut() = reported.to_string()),
+                )
+            }
+        }
+        let text = Rc::new(RefCell::new(String::from("selected")));
+        let (_, view) = cx.add_window_view({
+            let text = text.clone();
+            move |_, _| Harness(text)
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(point(px(20.), px(16.)), Default::default());
+        press_key(
+            view,
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+        );
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        press_key(view, "shift-f10");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(view.debug_bounds("dropdown-menu").is_some());
+        press_key(view, "enter");
+        assert!(text.borrow().is_empty());
+        view.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("selected")
+            )
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        type_text(view, "X");
+        assert_eq!(text.borrow().as_str(), "X");
+    }
+
+    #[gpui::test]
+    fn host_text_suggestions_replace_only_the_target_and_are_undoable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness {
+            text: Rc<RefCell<String>>,
+            requests: Rc<RefCell<Vec<String>>>,
+            mode: Rc<Cell<u8>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let text = self.text.clone();
+                let value = text.borrow().clone();
+                let requests = self.requests.clone();
+                let input = el_input()
+                    .id("suggestions-test")
+                    .value(value)
+                    .password(self.mode.get() == 1)
+                    .readonly(self.mode.get() == 2)
+                    .text_suggestions(move |text, _| {
+                        requests.borrow_mut().push(text.to_string());
+                        vec!["the".into(), "the".into(), "invalid\nline".into()]
+                    })
+                    .oninput(move |value, _, _| *text.borrow_mut() = value.to_string());
+                div().w(px(300.)).child(input)
+            }
+        }
+        let text = Rc::new(RefCell::new(String::from("🎵 teh")));
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let mode = Rc::new(Cell::new(0));
+        let (_, view) = cx.add_window_view(|_, _| Harness {
+            text: text.clone(),
+            requests: requests.clone(),
+            mode: mode.clone(),
+        });
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        };
+        draw(view);
+        view.simulate_click(point(px(20.), px(16.)), Default::default());
+        press_key(view, "end");
+        draw(view);
+        assert!(requests.borrow().is_empty());
+        press_key(view, "shift-f10");
+        draw(view);
+        assert_eq!(requests.borrow().as_slice(), ["teh"]);
+        assert!(view.debug_bounds("dropdown-item-4").is_some());
+        assert!(view.debug_bounds("dropdown-item-5").is_none());
+        press_key(view, "end");
+        press_key(view, "enter");
+        draw(view);
+        assert_eq!(text.borrow().as_str(), "🎵 the");
+        press_key(
+            view,
+            if cfg!(target_os = "macos") {
+                "cmd-z"
+            } else {
+                "ctrl-z"
+            },
+        );
+        draw(view);
+        assert_eq!(text.borrow().as_str(), "🎵 teh");
+        press_key(view, "shift-f10");
+        draw(view);
+        assert_eq!(requests.borrow().len(), 2);
+        // A controlled edit while the menu is open invalidates its old suggestion.
+        *text.borrow_mut() = "🎵 new".into();
+        draw(view);
+        press_key(view, "end");
+        press_key(view, "enter");
+        draw(view);
+        assert_eq!(text.borrow().as_str(), "🎵 new");
+
+        for restricted in [1, 2] {
+            mode.set(restricted);
+            draw(view);
+            view.simulate_click(point(px(20.), px(16.)), Default::default());
+            press_key(view, "end");
+            press_key(view, "shift-f10");
+            draw(view);
+            assert!(view.debug_bounds("dropdown-item-4").is_none());
+            press_key(view, "escape");
+            draw(view);
+        }
+        assert_eq!(requests.borrow().len(), 2);
+    }
+
+    #[test]
+    fn suggestion_target_rejects_offsets_inside_utf8_scalars() {
+        let text = "🎵 café";
+        assert_eq!(suggestion_target(text, 8..8), Some(5..10));
+        assert_eq!(suggestion_target(text, 9..9), None);
+        assert_eq!(suggestion_target(text, 9..10), None);
+        assert_eq!(suggestion_target(text, 10..10), Some(5..10));
     }
 
     #[gpui::test]

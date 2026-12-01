@@ -273,10 +273,10 @@ const BADGE: &[Row] = &[
         "选择共享的品牌或反馈语义颜色角色。",
     ),
     (
-        "color, offset",
-        "Hsla / (f32, f32) · theme / (0, 0)",
-        "Override the marker background and offset it from the default top-right position.",
-        "覆盖标记背景，并从默认右上角位置偏移。",
+        "color, offset, inset",
+        "Hsla / (f32, f32) / bool · theme / (0, 0) / false",
+        "Override the marker color and position. Inset clamps the top and right edges for clipping containers.",
+        "覆盖标记颜色与位置；inset 在裁切容器内约束徽标的顶边与右边。",
     ),
     (
         "content",
@@ -319,8 +319,8 @@ const CARD: &[Row] = &[
     (
         "shadow, always_shadow, hover_shadow, never_shadow",
         "CardShadow · Always",
-        "Choose when the Theme Chalk light shadow is visible.",
-        "选择 Theme Chalk 浅阴影何时显示。",
+        "Show a static Theme Chalk shadow or no shadow. Hover does not highlight a passive Card.",
+        "显示静态 Theme Chalk 阴影或不显示；被动卡片不因悬停而变化。",
     ),
     (
         "accessibility_label",
@@ -1169,6 +1169,12 @@ const SCROLLBAR: &[Row] = &[
         "直接约束滚动盒。宽于视口的内容必须声明宽度；GPUI 没有 inline-block 包裹层。",
     ),
     (
+        "follow_system_visibility",
+        "bool · false",
+        "Opt in to the platform auto-hide preference for custom thumbs. Call always() to return to explicit visibility.",
+        "让自绘滑块遵循平台的自动隐藏偏好。调用 always() 可恢复显式可见性设置。",
+    ),
+    (
         "always, native, min_size",
         "bool / bool / f32 · false / false / 20",
         "Keep the thumbs visible, drop them for a plain overflow container, and set the minimum thumb length.",
@@ -1575,8 +1581,8 @@ const MENU: &[Row] = &[
     (
         "style, item_height, item_radius, item_inset",
         "MenuStyle / f32 · platform preset",
-        "Desktop density presets: Element keeps the web 56 px rows; Mac and Kde use compact native rows. The knobs override any preset: row height, hover-fill radius, and the margin between the fill and the menu edge.",
-        "桌面密度预设：Element 保持网页的 56 px 行高，Mac 与 Kde 使用原生紧凑行高。这些参数可覆盖任意预设：行高、悬停底色圆角，以及底色与菜单边缘的间距。",
+        "Desktop presets: Element keeps the web 56 px rows; Mac, Windows and Kde use compact rows. Overrides control row height, highlight radius and inset.",
+        "桌面预设：Element 保留 Web 的 56 px 行高；Mac、Windows 与 Kde 使用紧凑行高。可覆盖行高、高亮圆角与边缘留白。",
     ),
     (
         "hover_color, hover_text_color, popup_padding, font_size",
@@ -1734,6 +1740,12 @@ const RATE: &[Row] = &[
     ),
 ];
 const INPUT: &[Row] = &[
+    (
+        "text_suggestions",
+        "Fn(&str, Locale) -> Vec<SharedString> · none",
+        "Optionally supply spelling or replacement suggestions for the edit menu. The host supplies the results; accepting one is undoable.",
+        "可为编辑菜单提供拼写或文本替换建议。建议由宿主提供，接受替换后可撤销。",
+    ),
     (
         "el_input(), Input::new, id",
         "ElementId · call site",
@@ -2256,6 +2268,12 @@ const AUTO_COMPLETE_EVENTS: &[Row] = &[
     ),
 ];
 const COLOR_PICKER: &[Row] = &[
+    (
+        "color_source",
+        "ColorPickerSource / async provider · none",
+        "Show optional host actions for a system color panel or eyedropper. A panel acceptance commits; a sample only updates the draft.",
+        "可选接入宿主的系统色板或吸管。色板确认直接提交；吸管取色仅更新草稿。",
+    ),
     (
         "el_color_picker(), ColorPicker::new, id",
         "ElementId · call site",
@@ -2952,7 +2970,7 @@ const SCENARIOS_EVENTS: &[Row] = &[(
 const FORM: &[Row] = &[
     (
         "FormState::new, el_form, Form::new",
-        "Entity<FormState>",
+        "FormHandle (Rc<RefCell<FormState>>)",
         "Create shared model/rule/error state and a form container.",
         "创建共享模型/规则/错误状态与表单容器。",
     ),
@@ -2979,6 +2997,12 @@ const FORM: &[Row] = &[
         "FormLayout / FormLabelPosition / f32",
         "Choose horizontal, vertical, or inline rows and label geometry.",
         "选择横向、纵向或行内行与标签几何。",
+    ),
+    (
+        "scroll_to_error",
+        "ScrollHandle · —",
+        "Reveal the first invalid field in the supplied scrolling ancestor, then focus its group.",
+        "在指定的滚动祖先中显示第一个错误字段，并将焦点移到该字段组。",
     ),
     (
         "label_suffix, hide_required_asterisk, required_mark_left",
@@ -3671,9 +3695,15 @@ const TITLEBAR: &[Row] = &[
     ),
     (
         "TitleBar::height, show_controls, draggable, window_radius, glass",
-        "f32 / bool / u32 · 40 / true / true / 10 / false",
+        "f32 / bool / u32 · 28 (macOS) / 32 (Windows) / 40 (other)",
         "Set the bar height, platform controls, drag behavior, integer top-corner radius (`0` keeps native square corners), and translucent material. Glass needs a blurred window background and transparent host surface behind the bar; macOS ignores the radius.",
         "设置高度、平台控件、拖动行为、整数顶部圆角（`0` 保留原生方角）与半透明材质。玻璃效果需要模糊窗口背景和标题栏后方的透明宿主表面；macOS 忽略圆角值。",
+    ),
+    (
+        "macos_controls_inset, separator",
+        "f32 / bool · 80 / off on macOS",
+        "Reserve room for native macOS controls and configure the bottom divider. The inset can be supplied by the host.",
+        "为 macOS 原生窗口按钮预留空间，并配置底部分隔线；预留宽度可由宿主提供。",
     ),
     (
         "TitleBar::window_options, onclose",
@@ -3718,6 +3748,12 @@ const DIALOG: &[Row] = &[
         "SharedString / f32 · localized / true / 460×220",
         "Set the native window content, localized action labels, and requested content size.",
         "设置原生窗口内容、本地化操作文字与请求的内容尺寸。",
+    ),
+    (
+        "DialogWindow::body",
+        "Fn(&mut Window, &mut App) -> IntoElement",
+        "Render custom scrollable content in place of the text message while keeping the standard dialog actions.",
+        "用自定义可滚动正文替换文字消息，保留标准对话框操作。",
     ),
     (
         "DialogWindow::titlebar, modal, onconfirm, oncancel, ondismiss, open",
@@ -3818,6 +3854,12 @@ const DRAWER: &[Row] = &[
         "ElementId / bool · call site / false",
         "Create a controlled edge-anchored drawer at the window root.",
         "在窗口根级创建受控贴边抽屉。",
+    ),
+    (
+        "inspector",
+        "bool · false",
+        "Place the drawer inline beside a flexible sibling, without a backdrop or focus trap.",
+        "在弹性兄弟元素旁内联显示抽屉，无背景遮罩和焦点陷阱。",
     ),
     (
         "direction, size, size_ratio, min_size, max_size, with_header",
@@ -3932,6 +3974,12 @@ const NOTIFICATION: &[Row] = &[
         "Duration / NotificationPosition / f32 · 4500 ms / TopRight / 0",
         "Control auto-close and corner placement; zero duration stays open.",
         "控制自动关闭与角落位置；零时长保持打开。",
+    ),
+    (
+        "persistent, persistent_records, NotificationRecord::into_options",
+        "NotificationOptions / Vec<NotificationRecord>",
+        "Keep critical notifications visible and snapshot them for host-owned storage and restoration.",
+        "让关键通知持续显示，并生成可由宿主保存与恢复的快照。",
     ),
     (
         "progress, pause_on_hover",

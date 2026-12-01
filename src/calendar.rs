@@ -413,6 +413,7 @@ impl RenderOnce for Calendar {
                                 .id("calendar-previous-month")
                                 .small()
                                 .label(locale.calendar_previous_month())
+                                .accessibility_label(locale.calendar_previous_month())
                                 .onclick({
                                     let state = state.clone();
                                     move |_, window, cx| {
@@ -446,6 +447,7 @@ impl RenderOnce for Calendar {
                                     .id("calendar-next-month")
                                     .small()
                                     .label(locale.calendar_next_month())
+                                    .accessibility_label(locale.calendar_next_month())
                                     .onclick({
                                         let state = state.clone();
                                         move |_, window, cx| {

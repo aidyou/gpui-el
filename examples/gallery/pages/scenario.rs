@@ -1,21 +1,34 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
-use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, SharedString, Task, div, prelude::*, px};
 use gpui_el::{
-    Column, FormHandle, FormRule, FormValidateTrigger, Table, TableRowSelection, WINDOW_SHADOW_SIZE,
-    el_button, el_dialog, el_form, el_form_item, el_input, tokens,
+    Column, FormHandle, FormRule, FormValidateTrigger, SelectOption, SelectValue, Table,
+    TableRowSelection, Theme, WINDOW_SHADOW_SIZE, el_button, el_dialog, el_form, el_form_item,
+    el_input, el_select, tokens,
 };
 
 use crate::{Gallery, copy::Copy};
 
+const DEFAULT_ROWS: usize = 5_000;
+const SIZES: [(usize, &str); 4] = [
+    (DEFAULT_ROWS, "5,000"),
+    (10_000, "10,000 × 10"),
+    (100_000, "100,000 × 10"),
+    (300_000, "300,000 × 10"),
+];
+
 thread_local! {
-    static SCENARIO_ROWS: Rc<Vec<usize>> = Rc::new((0..5_000).collect());
+    static SCENARIO_ROWS: Rc<Vec<usize>> = Rc::new(build_rows(DEFAULT_ROWS, ""));
 }
 
 pub(crate) struct State {
     pub(crate) nested_open: bool,
-    pub(crate) query: SharedString,
-    pub(crate) selected: usize,
+    query: SharedString,
+    selected: usize,
+    size: usize,
+    displayed_size: usize,
+    rows: Rc<Vec<usize>>,
+    refresh: Option<Task<()>>,
     pub(crate) submitted: bool,
     form: FormHandle,
 }
@@ -46,20 +59,55 @@ impl Default for State {
             nested_open: false,
             query: SharedString::default(),
             selected: 0,
+            size: DEFAULT_ROWS,
+            displayed_size: DEFAULT_ROWS,
+            rows: SCENARIO_ROWS.with(Rc::clone),
+            refresh: None,
             submitted: false,
             form,
         }
     }
 }
 
-fn matches_filter(index: usize, query: &str) -> bool {
-    query.is_empty()
-        || format!("row {index}")
-            .to_ascii_lowercase()
-            .contains(&query.to_ascii_lowercase())
+fn build_rows(size: usize, query: &str) -> Vec<usize> {
+    let query = query.to_ascii_lowercase();
+    if query.is_empty() {
+        return (0..size).collect();
+    }
+    (0..size)
+        .filter(|index| format!("row {index}").contains(&query))
+        .collect()
 }
 
 impl Gallery {
+    fn refresh_scenario_rows(&mut self, cx: &mut Context<Self>) {
+        // Dropping the old task prevents a stale result from reaching the table.
+        self.scenario.refresh.take();
+        let size = self.scenario.size;
+        let query = self.scenario.query.to_string();
+        self.scenario.refresh = Some(cx.spawn(async move |view, cx| {
+            if !query.is_empty() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+            }
+            let rows = cx
+                .background_executor()
+                .spawn(async move { build_rows(size, &query) })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                let table = &mut this.scenario;
+                if size != table.displayed_size {
+                    table.selected = 0;
+                }
+                table.rows = Rc::new(rows);
+                table.displayed_size = size;
+                table.refresh = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
     pub(crate) fn scenario_form(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
         let view = cx.entity();
         let form = self.scenario.form.clone();
@@ -147,19 +195,16 @@ impl Gallery {
 
     pub(crate) fn scenario_table(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
         let view = cx.entity();
-        let rows = if self.scenario.query.is_empty() {
-            SCENARIO_ROWS.with(Rc::clone)
-        } else {
-            Rc::new(
-                (0..5_000)
-                    .filter(|index| matches_filter(*index, self.scenario.query.as_ref()))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let count = rows.len();
-        let table = Table::from_shared_rows(rows)
-            .id("scenario-table")
-            .row_key(|index| SharedString::from(format!("row-{index}")))
+        let scenario = &self.scenario;
+        let colors = cx
+            .try_global::<Theme>()
+            .cloned()
+            .unwrap_or_default()
+            .colors();
+        let count = scenario.rows.len();
+        let mut table = Table::from_shared_rows(scenario.rows.clone())
+            .id(("scenario-table", scenario.displayed_size))
+            .row_key(|index| *index)
             .row_selection(TableRowSelection::Multiple)
             .selectable(true)
             .copyable(true)
@@ -189,16 +234,59 @@ impl Gallery {
                     });
                 }
             });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(self.section(
+        if scenario.displayed_size != DEFAULT_ROWS {
+            for number in 4..=10 {
+                let column = Column::new(format!("{} {number}", s.scenario_column))
+                    .width(if number == 4 { 360. } else { 120. })
+                    .text(move |row: &usize, _| {
+                        if number == 4 {
+                            format!("{} {row}", s.scenario_long_text).into()
+                        } else {
+                            format!("{row} / {number}").into()
+                        }
+                    });
+                table = table.column(if number == 10 {
+                    column.render(|row, _| {
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(row.to_string())
+                            .into_any_element()
+                    })
+                } else {
+                    column
+                });
+            }
+        }
+        let size_picker = el_select()
+            .id("scenario-size")
+            .accessibility_label(s.scenario_dataset.as_str())
+            .value(Some(scenario.size.to_string().into()))
+            .options(SIZES.map(|(size, label)| SelectOption::new(size.to_string(), label)))
+            .onchange({
+                let view = view.clone();
+                move |value, _, cx| {
+                    if let SelectValue::Single(Some(value)) = value
+                        && let Ok(size) = value.parse::<usize>()
+                        && SIZES.iter().any(|(allowed, _)| *allowed == size)
+                    {
+                        view.update(cx, |this, cx| {
+                            if this.scenario.size != size {
+                                this.scenario.size = size;
+                                this.refresh_scenario_rows(cx);
+                            }
+                        });
+                    }
+                }
+            });
+        div().flex().flex_col().gap(px(16.)).child(
+            self.section(
                 cx,
                 "scenario-table",
                 &s.scenario_table,
                 || {
-                    "el_table(rows).virtualized(true).row_selection(TableRowSelection::Multiple).copyable(true);"
+                    r#"Table::from_shared_rows(rows)
+    .height(280.).virtualized(true).row_key(|row: &usize| *row)
+    .row_selection(TableRowSelection::Multiple).selectable(true).copyable(true);"#
                         .into()
                 },
                 div()
@@ -208,35 +296,58 @@ impl Gallery {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.))
-                            .child(div().w(px(220.)).child(
-                                el_input()
-                                    .id("scenario-filter")
-                                    .placeholder(s.scenario_filter.clone())
-                                    .value(self.scenario.query.clone())
-                                    .oninput({
-                                        let view = view.clone();
-                                        move |value, _, cx| {
-                                            view.update(cx, |this, cx| {
-                                                this.scenario.query = value;
-                                                cx.notify();
-                                            });
-                                        }
-                                    }),
-                            ))
+                            .child(
+                                div()
+                                    .w(px(180.))
+                                    .max_w_full()
+                                    .debug_selector(|| "scenario-size".into())
+                                    .child(size_picker),
+                            )
+                            .child(
+                                div()
+                                    .w(px(220.))
+                                    .max_w_full()
+                                    .debug_selector(|| "scenario-filter".into())
+                                    .child(
+                                        el_input()
+                                            .id("scenario-filter")
+                                            .placeholder(s.scenario_filter.clone())
+                                            .value(self.scenario.query.clone())
+                                            .oninput({
+                                                let view = view.clone();
+                                                move |value, _, cx| {
+                                                    view.update(cx, |this, cx| {
+                                                        if this.scenario.query != value {
+                                                            this.scenario.query = value;
+                                                            this.refresh_scenario_rows(cx);
+                                                        }
+                                                    });
+                                                }
+                                            }),
+                                    ),
+                            )
                             .child(
                                 div()
                                     .text_size(px(12.))
-                                    .text_color(gpui::rgb(0x909399))
-                                    .child(format!(
-                                        "{}: {count} · {}: {}",
-                                        s.scenario_table, s.scenario_selected, self.scenario.selected
-                                    )),
+                                    .text_color(colors.text_regular)
+                                    .child(if scenario.refresh.is_some() {
+                                        s.select_loading.clone()
+                                    } else {
+                                        format!(
+                                            "{}: {count} · {}: {}",
+                                            s.scenario_table,
+                                            s.scenario_selected,
+                                            scenario.selected
+                                        )
+                                    }),
                             ),
                     )
                     .child(table),
-            ))
+            ),
+        )
     }
 
     pub(crate) fn scenario_overlay(&self, s: &'static Copy, cx: &Context<Self>) -> AnyElement {
@@ -294,7 +405,7 @@ impl Gallery {
                 0.
             })
             .chrome_inset(tokens::titlebar::HEIGHT)
-            .backdrop_radius(tokens::radius::WINDOW as f32)
+            .backdrop_radius(tokens::radius::WINDOW)
             .title(s.scenario_nested.as_str())
             .child(form_box)
             .footer(
@@ -319,5 +430,61 @@ impl Gallery {
                 });
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Page;
+
+    #[gpui::test]
+    fn large_table_dataset_switch_and_latest_filter(cx: &mut gpui::TestAppContext) {
+        let (gallery, view) = cx.add_window_view(|_, cx| {
+            gpui_el::Locale::English.set(cx);
+            cx.set_reduce_motion(true);
+            let gallery = Gallery {
+                page: Page::ScenarioTable,
+                ..Gallery::default()
+            };
+            gallery.apply_theme(cx);
+            gallery
+        });
+        view.simulate_resize(gpui::size(px(1040.), px(660.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(|_, cx| {
+            gallery.update(cx, |gallery, _| {
+                assert_eq!(gallery.scenario.rows.len(), DEFAULT_ROWS)
+            });
+        });
+        let size = view.debug_bounds("scenario-size").expect("dataset picker");
+        view.simulate_click(size.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("select-popup").is_some());
+        view.simulate_keystrokes("end");
+        view.simulate_keystrokes("enter");
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(|_, cx| {
+            gallery.update(cx, |gallery, _| {
+                assert_eq!(gallery.scenario.displayed_size, 300_000);
+                assert_eq!(gallery.scenario.rows.len(), 300_000);
+            });
+        });
+        assert!(view.debug_bounds("table-header-9").is_some());
+
+        let filter = view.debug_bounds("scenario-filter").expect("row filter");
+        view.simulate_click(filter.center(), gpui::Modifiers::default());
+        view.simulate_input("ROW 29999");
+        view.simulate_input("9");
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_millis(120));
+        view.run_until_parked();
+        view.update(|_, cx| {
+            gallery.update(cx, |gallery, _| {
+                assert_eq!(gallery.scenario.rows.as_slice(), [299_999]);
+                assert!(gallery.scenario.refresh.is_none());
+            });
+        });
     }
 }

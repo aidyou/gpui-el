@@ -55,16 +55,12 @@ impl Render for TitleBarDemo {
                     .child(self.s.titlebar_center.as_str()),
             )
             .right(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        el_button()
-                            .id("titlebar-demo-tool")
-                            .small()
-                            .label(self.s.titlebar_right.as_str()),
-                    ),
+                div().flex().items_center().gap(px(6.)).child(
+                    el_button()
+                        .id("titlebar-demo-tool")
+                        .small()
+                        .label(self.s.titlebar_right.as_str()),
+                ),
             )
         } else {
             bar
@@ -172,12 +168,9 @@ impl Render for TitleBarDemo {
                             .onclick(|_, window, _| window.remove_window()),
                     ),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(muted)
-                    .child("Drag the bar, double-click to zoom, and use the platform window controls."),
-            );
+            .child(div().text_size(px(12.)).text_color(muted).child(
+                "Drag the bar, double-click to zoom, and use the platform window controls.",
+            ));
         let demo = div()
             .size_full()
             .flex()
@@ -207,9 +200,7 @@ fn open_titlebar_demo(cx: &mut App, parent: &Window, s: &'static Copy) {
     // transparent host behind the titlebar; the demo owns both.
     options.window_background = WindowBackgroundAppearance::Blurred;
     options.app_id = Some("gpui-el-titlebar-demo".into());
-    let _ = cx.open_window(options, move |_, cx| {
-        cx.new(|cx| TitleBarDemo::new(s, cx))
-    });
+    let _ = cx.open_window(options, move |_, cx| cx.new(|cx| TitleBarDemo::new(s, cx)));
 }
 
 impl Gallery {

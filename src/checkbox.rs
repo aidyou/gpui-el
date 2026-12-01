@@ -20,6 +20,7 @@ use gpui::{
 use crate::{Direction, Theme, icon::Icon, theme::Fill, tokens};
 
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App)>;
+type DoubleClickHandler = Box<dyn Fn(&mut Window, &mut App)>;
 type GroupChangeHandler = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
 
 /// Checkbox sizes map to `$checkbox-height` and `$checkbox-font-size`.
@@ -123,6 +124,7 @@ pub struct Checkbox {
     /// The check/dash color, separate from the filled box; white by default.
     mark_color: Option<Hsla>,
     onchange: Option<ChangeHandler>,
+    ondoubleclick: Option<DoubleClickHandler>,
 }
 
 impl Checkbox {
@@ -227,6 +229,15 @@ impl Checkbox {
     /// disabled mark.
     pub fn mark_color(mut self, color: impl Into<Hsla>) -> Self {
         self.mark_color = Some(color.into());
+        self
+    }
+
+    pub(crate) fn ondoubleclick(
+        mut self,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.ondoubleclick = Some(Box::new(handler));
+        self.ensure_id();
         self
     }
 
@@ -399,6 +410,7 @@ impl RenderOnce for Checkbox {
             return root.cursor_not_allowed().into_any_element();
         }
         let checked = self.checked;
+        let ondoubleclick = self.ondoubleclick;
         if let Some(handler) = self.onchange {
             root = root
                 .focusable()
@@ -417,7 +429,17 @@ impl RenderOnce for Checkbox {
                 })
                 // An indeterminate box checks on the next activation, and a
                 // checked one unchecks; both are simply `!checked`.
-                .on_click(move |_, window, cx| handler(!checked, window, cx));
+                .on_click(move |event, window, cx| {
+                    if let Some(double) = &ondoubleclick
+                        && matches!(event, gpui::ClickEvent::Mouse(_))
+                        && event.click_count() == 2
+                    {
+                        double(window, cx);
+                        cx.stop_propagation();
+                    } else {
+                        handler(!checked, window, cx);
+                    }
+                });
         }
         root.into_any_element()
     }

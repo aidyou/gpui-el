@@ -117,6 +117,8 @@ impl RenderOnce for Breadcrumb {
             .id(self.id.clone())
             .debug_selector(|| "breadcrumb".into())
             .flex()
+            .min_w_0()
+            .overflow_hidden()
             .items_center()
             .text_size(px(14.))
             .line_height(px(14.))
@@ -126,6 +128,7 @@ impl RenderOnce for Breadcrumb {
         for (index, item) in self.items.into_iter().enumerate() {
             let last = index + 1 == count;
             let clickable = item.href.is_some() || item.onclick.is_some();
+            let full_label = item.label.clone();
             let href = item.href;
             let onclick = item.onclick;
             let mut inner = div()
@@ -135,6 +138,7 @@ impl RenderOnce for Breadcrumb {
                 ))
                 .debug_selector(|| "breadcrumb-item".into())
                 .flex()
+                .min_w_0()
                 .items_center()
                 .child(
                     div()
@@ -143,6 +147,10 @@ impl RenderOnce for Breadcrumb {
                             format!("label-{index}").into(),
                         ))
                         .debug_selector(move || format!("breadcrumb-label-{index}"))
+                        .min_w_0()
+                        .truncate()
+                        .when(last || clickable, |el| el.aria_label(full_label))
+                        .when(last, |el| el.aria_description(locale.breadcrumb_current()))
                         .when(!last, |el| el.font_weight(tokens::FONT_WEIGHT_PRIMARY))
                         .text_color(rgb(if last {
                             theme.regular_text()
@@ -183,7 +191,7 @@ impl RenderOnce for Breadcrumb {
                         .into_any_element()
                 });
             }
-            root = root.child(inner.aria_selected(last));
+            root = root.child(inner);
         }
         root.into_any_element()
     }

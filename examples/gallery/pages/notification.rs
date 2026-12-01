@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use gpui::{AnyElement, Context, Div, div, prelude::*, px};
 use gpui_el::{
     FeedbackType, NotificationOptions, NotificationPosition, el_button, el_notification_stack,
@@ -79,8 +77,7 @@ impl Gallery {
                         .child(push(
                             "notification-persistent",
                             s.message_persistent.as_str(),
-                            NotificationOptions::new(s.message_persistent.as_str())
-                                .duration(Duration::ZERO),
+                            NotificationOptions::new(s.message_persistent.as_str()).persistent(),
                         )),
                 ),
             )

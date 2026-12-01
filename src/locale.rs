@@ -66,6 +66,7 @@ struct MenuMessages {
 #[serde(deny_unknown_fields)]
 struct NavigationMessages {
     breadcrumb: String,
+    breadcrumb_current: String,
     dropdown_toggle: String,
     tabs_add: String,
     tabs_close: String,
@@ -210,6 +211,8 @@ struct TagMessages {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TableMessages {
+    pub(crate) resize_column: String,
+    pub(crate) move_column: String,
     copy: String,
     copied: String,
     pub(crate) empty: String,
@@ -244,6 +247,11 @@ struct InputMessages {
     clear: String,
     show_password: String,
     hide_password: String,
+    edit_menu: String,
+    cut: String,
+    copy: String,
+    paste: String,
+    select_all: String,
 }
 
 #[derive(Deserialize)]
@@ -273,6 +281,8 @@ struct AutoCompleteMessages {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ColorPickerMessages {
+    system_panel: String,
+    eyedropper: String,
     clear: String,
     confirm: String,
     default_label: String,
@@ -288,6 +298,11 @@ struct TimePickerMessages {
     end_placeholder: String,
     start_time: String,
     end_time: String,
+    hour: String,
+    minute: String,
+    second: String,
+    increase: String,
+    decrease: String,
 }
 
 #[derive(Deserialize)]
@@ -366,6 +381,7 @@ impl Messages {
         Self {
             navigation: NavigationMessages {
                 breadcrumb: "Breadcrumb".into(),
+                breadcrumb_current: "Current page".into(),
                 dropdown_toggle: "Toggle dropdown".into(),
                 tabs_add: "Add tab".into(),
                 tabs_close: "Close tab".into(),
@@ -385,6 +401,8 @@ impl Messages {
                 close: "Close".into(),
             },
             table: TableMessages {
+                resize_column: "Resize column".into(),
+                move_column: "Move column".into(),
                 copy: "Copy as markdown".into(),
                 copied: "Copied".into(),
                 empty: "No data".into(),
@@ -413,6 +431,11 @@ impl Messages {
                 clear: "Clear input".into(),
                 show_password: "Show password".into(),
                 hide_password: "Hide password".into(),
+                edit_menu: "Edit text".into(),
+                cut: "Cut".into(),
+                copy: "Copy".into(),
+                paste: "Paste".into(),
+                select_all: "Select All".into(),
             },
             input_number: InputNumberMessages {
                 increase: "Increase".into(),
@@ -431,6 +454,8 @@ impl Messages {
                 loading: "Loading".into(),
             },
             color_picker: ColorPickerMessages {
+                system_panel: "System Colors…".into(),
+                eyedropper: "Sample Screen Color…".into(),
                 clear: "Clear".into(),
                 confirm: "Confirm".into(),
                 default_label: "Color picker".into(),
@@ -443,6 +468,11 @@ impl Messages {
                 end_placeholder: "End time".into(),
                 start_time: "Start time".into(),
                 end_time: "End time".into(),
+                hour: "Hour".into(),
+                minute: "Minute".into(),
+                second: "Second".into(),
+                increase: "Increase".into(),
+                decrease: "Decrease".into(),
             },
             date_picker: DatePickerMessages {
                 placeholder: "Select date".into(),
@@ -599,6 +629,9 @@ impl Locale {
     }
     pub(crate) fn breadcrumb_label(self) -> &'static str {
         &self.messages().navigation.breadcrumb
+    }
+    pub(crate) fn breadcrumb_current(self) -> &'static str {
+        &self.messages().navigation.breadcrumb_current
     }
     pub(crate) fn dropdown_toggle(self) -> &'static str {
         &self.messages().navigation.dropdown_toggle
@@ -775,6 +808,13 @@ impl Locale {
     pub(crate) fn input_show_password(self) -> &'static str {
         &self.messages().input.show_password
     }
+    pub(crate) fn input_edit_menu(self) -> (&'static str, [&'static str; 4]) {
+        let input = &self.messages().input;
+        (
+            &input.edit_menu,
+            [&input.cut, &input.copy, &input.paste, &input.select_all],
+        )
+    }
     pub(crate) fn input_hide_password(self) -> &'static str {
         &self.messages().input.hide_password
     }
@@ -809,6 +849,11 @@ impl Locale {
     pub(crate) fn auto_complete_loading(self) -> &'static str {
         &self.messages().auto_complete.loading
     }
+    pub(crate) fn color_picker_sources(self) -> (&'static str, &'static str) {
+        let picker = &self.messages().color_picker;
+        (&picker.system_panel, &picker.eyedropper)
+    }
+
     pub(crate) fn color_picker_clear(self) -> &'static str {
         &self.messages().color_picker.clear
     }
@@ -835,6 +880,13 @@ impl Locale {
     }
     pub(crate) fn time_picker_start_time(self) -> &'static str {
         &self.messages().time_picker.start_time
+    }
+    pub(crate) fn time_step_labels(self) -> ([&'static str; 3], [&'static str; 2]) {
+        let labels = &self.messages().time_picker;
+        (
+            [&labels.hour, &labels.minute, &labels.second],
+            [&labels.increase, &labels.decrease],
+        )
     }
     pub(crate) fn time_picker_end_time(self) -> &'static str {
         &self.messages().time_picker.end_time

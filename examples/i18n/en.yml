@@ -48,7 +48,7 @@ grid_mixed: Mixed column widths
 grid_offset: Column offsets and shifts
 grid_alignment: Alignment
 grid_responsive: Responsive layout
-grid_resize: Resize the window to see the columns change at the viewport breakpoints.
+grid_resize: Resize the window to see the columns change at the row container’s breakpoints.
 vertical_menu: Collapsible sidebar
 horizontal_menu: Horizontal menu and overflow
 menu_nested: Nested submenus and groups
@@ -566,7 +566,10 @@ tree_select_intro: Select from an expandable tree with single or multiple node v
 tree_intro: Browse and select nodes in an expandable file/settings tree with keyboard navigation and viewport-only rendering.
 message_box_intro: Confirm or cancel a focused action with a Dialog-based message box.
 scenario_form_intro: Nested modal plus a validated form with focus return.
-scenario_table_intro: 5,000-row filtered table with selection, copy, and virtual scrolling.
+scenario_table_intro: Filter, select, and copy virtual rows. Switch the dataset for desktop performance testing.
+scenario_dataset: Dataset size
+scenario_column: Column
+scenario_long_text: 这是一段用于验证桌面表格滚动和跨单元格文字选择的长中文示例。
 scenario_form_page: Nested modal + form
 scenario_table_page: Large table
 scenario_nested: Nested modal + form

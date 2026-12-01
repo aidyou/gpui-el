@@ -5,11 +5,15 @@
 //! popper surface, three menu sizes, disabled/divided items, command events,
 //! hide-on-click, keyboard navigation, and a split-button trigger.
 
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
-    WeakFocusHandle, Window, div, prelude::*, px, rgb,
+    AnyElement, App, ElementId, FocusHandle, IntoElement, Keystroke, RenderOnce, ScrollHandle,
+    SharedString, WeakFocusHandle, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -34,6 +38,7 @@ pub struct DropdownItem {
     icon: Option<Icon>,
     disabled: bool,
     divided: bool,
+    action: Option<ClickHandler>,
 }
 
 impl DropdownItem {
@@ -44,6 +49,7 @@ impl DropdownItem {
             icon: None,
             disabled: false,
             divided: false,
+            action: None,
         }
     }
 
@@ -57,6 +63,11 @@ impl DropdownItem {
         self
     }
 
+    pub(crate) fn action(mut self, action: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.action = Some(Rc::new(action));
+        self
+    }
+
     pub fn divided(mut self, divided: bool) -> Self {
         self.divided = divided;
         self
@@ -66,6 +77,7 @@ impl DropdownItem {
 type CommandHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type VisibleHandler = Rc<dyn Fn(bool, &mut App)>;
 type ClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type OpenItems = Box<dyn FnOnce(&mut App) -> Vec<DropdownItem>>;
 
 /// An Element Plus dropdown menu.
 #[derive(IntoElement)]
@@ -74,6 +86,7 @@ pub struct Dropdown {
     id: ElementId,
     child: AnyElement,
     items: Vec<DropdownItem>,
+    open_items: Option<OpenItems>,
     placement: PopupPlacement,
     effect: TooltipEffect,
     trigger: DropdownTrigger,
@@ -106,6 +119,7 @@ impl Default for Dropdown {
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             child: div().into_any_element(),
             items: Vec::new(),
+            open_items: None,
             placement: PopupPlacement::Bottom,
             effect: TooltipEffect::Light,
             trigger: DropdownTrigger::Click,
@@ -145,6 +159,14 @@ impl Dropdown {
 
     pub fn item(mut self, item: DropdownItem) -> Self {
         self.items.push(item);
+        self
+    }
+
+    pub(crate) fn open_items(
+        mut self,
+        items: impl FnOnce(&mut App) -> Vec<DropdownItem> + 'static,
+    ) -> Self {
+        self.open_items = Some(Box::new(items));
         self
     }
 
@@ -252,6 +274,57 @@ struct DropdownState {
     keyboard_open: bool,
     previous_focus: Option<WeakFocusHandle>,
     menu_focus: Option<FocusHandle>,
+    scroll: ScrollHandle,
+    typeahead: Option<(String, Instant)>,
+    open_items: Vec<DropdownItem>,
+}
+
+impl DropdownState {
+    fn highlight(&mut self, index: usize) {
+        self.active = Some(index);
+        self.scroll.scroll_to_item(index);
+    }
+
+    fn search(&mut self, key: &Keystroke, items: &[DropdownItem], now: Instant) -> Option<usize> {
+        if key.modifiers.control || key.modifiers.platform || key.modifiers.alt {
+            return None;
+        }
+        let text = key.key_char.as_deref().unwrap_or(&key.key);
+        let mut chars = text.chars();
+        let ch = chars
+            .next()
+            .filter(|ch| !ch.is_control() && !ch.is_whitespace())?;
+        if chars.next().is_some() {
+            return None;
+        }
+        let typed: String = ch.to_lowercase().collect();
+        let recent = self
+            .typeahead
+            .take()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < Duration::from_millis(700));
+        let (prefix, include_active) = match recent {
+            Some((prefix, _)) if prefix != typed => (prefix + &typed, true),
+            _ => (typed, false),
+        };
+        let start = self
+            .active
+            .filter(|index| *index < items.len())
+            .unwrap_or(0);
+        let start = if self.active.is_some() && !include_active {
+            start.saturating_add(1)
+        } else {
+            start
+        };
+        let found = items
+            .iter()
+            .enumerate()
+            .skip(start)
+            .chain(items.iter().enumerate().take(start))
+            .find(|(_, item)| !item.disabled && item.label.to_lowercase().starts_with(&prefix))
+            .map(|(index, _)| index);
+        self.typeahead = Some((prefix, now));
+        found
+    }
 }
 
 /// The next enabled item after `from`, wrapping around. `None` when every
@@ -299,7 +372,7 @@ fn button_with_size(button: Button, size: ButtonSize) -> Button {
 }
 
 impl RenderOnce for Dropdown {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownState::default());
         let open = self.visible.unwrap_or_else(|| state.read(cx).open);
         if self.visible.is_some() && state.read(cx).open != open {
@@ -309,9 +382,32 @@ impl RenderOnce for Dropdown {
             let focus = cx.focus_handle();
             state.update(cx, |state, _| state.menu_focus = Some(focus));
         }
+        if state.read(cx).last_open != open || self.open_items.is_none() {
+            let extra = if open && !self.disabled {
+                self.open_items
+                    .take()
+                    .map(|items| items(cx))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            state.update(cx, |state, _| state.open_items = extra);
+        }
+        if open && !self.disabled {
+            self.items.extend(state.read(cx).open_items.iter().cloned());
+        }
         let first_enabled = self.items.iter().position(|item| !item.disabled);
         if state.read(cx).last_open != open {
-            state.update(cx, |state, _| state.last_open = open);
+            state.update(cx, |state, _| {
+                state.last_open = open;
+                state.typeahead = None;
+                if open {
+                    state.active = None;
+                    if let Some(index) = first_enabled {
+                        state.highlight(index);
+                    }
+                }
+            });
             if open {
                 if state.read(cx).keyboard_open {
                     state.update(cx, |state, _| state.keyboard_open = false);
@@ -323,8 +419,6 @@ impl RenderOnce for Dropdown {
                             }
                         });
                     }
-                } else if state.read(cx).active.is_none() {
-                    state.update(cx, |state, _| state.active = first_enabled);
                 }
             } else if let Some(previous) = state.update(cx, |state, _| state.previous_focus.take())
             {
@@ -356,7 +450,9 @@ impl RenderOnce for Dropdown {
             if item.disabled {
                 return;
             }
-            if let Some(handler) = oncommand.clone() {
+            if let Some(action) = &item.action {
+                action(window, cx);
+            } else if let Some(handler) = oncommand.clone() {
                 handler(item.command.clone(), window, cx);
             }
             if hide_on_click {
@@ -381,7 +477,9 @@ impl RenderOnce for Dropdown {
                 ButtonSize::Small => 4.,
             }))
             .when_some(self.max_height, |el, height| {
-                el.max_h(px(height)).overflow_y_scroll()
+                el.max_h(px(height))
+                    .overflow_y_scroll()
+                    .track_scroll(&state.read(cx).scroll)
             })
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .when_some(menu_focus, |el, focus| {
@@ -392,13 +490,17 @@ impl RenderOnce for Dropdown {
                 let state = menu_state.clone();
                 let command = command.clone();
                 let enabled = enabled.clone();
+                let items = items.clone();
                 move |event, window, cx| {
                     let current = state.read(cx).active;
                     let key = event.keystroke.key.as_str();
                     match key {
                         "down" | "up" => {
                             if let Some(index) = step_enabled(&enabled, current, key == "down") {
-                                state.update(cx, |state, _| state.active = Some(index));
+                                state.update(cx, |state, _| {
+                                    state.typeahead = None;
+                                    state.highlight(index);
+                                });
                                 window.refresh();
                                 cx.stop_propagation();
                             }
@@ -410,7 +512,10 @@ impl RenderOnce for Dropdown {
                                 enabled.iter().rposition(|item| *item)
                             };
                             if let Some(index) = found {
-                                state.update(cx, |state, _| state.active = Some(index));
+                                state.update(cx, |state, _| {
+                                    state.typeahead = None;
+                                    state.highlight(index);
+                                });
                                 window.refresh();
                                 cx.stop_propagation();
                             }
@@ -439,7 +544,16 @@ impl RenderOnce for Dropdown {
                             state.update(cx, |state, _| state.open = false);
                             window.refresh();
                         }
-                        _ => {}
+                        _ => {
+                            let found = state.update(cx, |state, _| {
+                                state.search(&event.keystroke, &items, Instant::now())
+                            });
+                            if let Some(index) = found {
+                                state.update(cx, |state, _| state.highlight(index));
+                                window.refresh();
+                                cx.stop_propagation();
+                            }
+                        }
                     }
                 }
             });
@@ -485,9 +599,11 @@ impl RenderOnce for Dropdown {
                     .border_t_1()
                     .border_color(rgb(theme.border_lighter()))
                 })
+                .when(active && !item.disabled, |el| {
+                    el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
+                })
                 .when(!item.disabled, |el| {
-                    el.cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
+                    el.hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                         .on_hover(move |hovered, window, cx| {
                             if *hovered {
                                 row_state.update(cx, |state, _| state.active = Some(index));
@@ -567,14 +683,20 @@ impl RenderOnce for Dropdown {
             })
             .on_trigger_key_down({
                 let state = state.clone();
+                let context = self.trigger == DropdownTrigger::ContextMenu;
+                let disabled = self.disabled;
                 move |event, window, cx| {
-                    if state.read(cx).open {
+                    if disabled || window.default_prevented() || state.read(cx).open {
                         return;
                     }
                     let key = event.keystroke.key.as_str();
-                    // Enter/Space on the trigger opens the menu; Down also
-                    // opens it with the first enabled row active.
-                    if !matches!(key, "enter" | "space" | "down") {
+                    let open = if context {
+                        matches!(key, "contextmenu" | "menu")
+                            || (key == "f10" && event.keystroke.modifiers.shift)
+                    } else {
+                        matches!(key, "enter" | "space" | "down")
+                    };
+                    if !open {
                         return;
                     }
                     let previous = window.focused(cx).map(|focus| focus.downgrade());
@@ -737,9 +859,12 @@ mod tests {
                     el_dropdown()
                         .id("keyboard")
                         .trigger(DropdownTrigger::Click)
+                        .max_height(75.)
                         .item(DropdownItem::new("a", "A").disabled(true))
                         .item(DropdownItem::new("b", "B"))
                         .item(DropdownItem::new("c", "C"))
+                        .item(DropdownItem::new("z-disabled", "Zebra").disabled(true))
+                        .item(DropdownItem::new("z", "Zinc"))
                         .child(
                             div()
                                 .id("trigger-wrap")
@@ -777,11 +902,16 @@ mod tests {
             "Down on the focused trigger opens the menu"
         );
 
-        // Active starts at the first enabled row (B); Down lands on C, and
-        // Enter runs it exactly once.
+        // Down skips the disabled first item; type-ahead skips the disabled
+        // matching item and brings the last row into the scroll viewport.
         view.simulate_keystrokes("down");
+        view.simulate_keystrokes("z");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let menu = view.debug_bounds("dropdown-menu").unwrap();
+        let last = view.debug_bounds("dropdown-item-4").unwrap();
+        assert!(menu.contains(&last.center()), "active item must be visible");
         view.simulate_keystrokes("enter");
-        assert_eq!(*commands.borrow(), ["c"]);
+        assert_eq!(*commands.borrow(), ["z"]);
         view.update(|window, cx| window.draw(cx).clear(cx));
         view.run_until_parked();
         view.update(|window, cx| window.draw(cx).clear(cx));

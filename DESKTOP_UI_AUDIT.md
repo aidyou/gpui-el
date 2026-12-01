@@ -357,25 +357,58 @@
 - Alert：Role::Alert + closable 右侧避让；Tag 关闭按钮命中区至少 20 px。
 - Image：查看器拖拽平移。
 
-## 6. 当前阶段未完成项
+## 6. 当前整改状态
 
-以下不是实机测试缺口，而是尚未实现的代码/设计项：
+§0–§5 保留审计基线与推进记录；当前状态以本节和 [待整改清单](DESKTOP_AUDIT_BACKLOG.md#当前未完成清单2026-12-01) 为准。
 
-- 输入：Input 右键菜单/拼写替换仍未实现；Form 首错仍不滚动。
-- 窗口：TitleBar 平台高度、traffic lights 位置、真实材质、系统菜单栏未实机定案；WindowFrame 仅 Linux CSD。
-- 数据与增强：Table 列宽调整/列重排/右键菜单/行双击；Tree 默认填满高度；Grid 容器宽度查询；Pagination 紧凑桌面布局；Transfer 双击移动与标签截断；DatePicker 窄窗单/双面板自适应；TimePicker stepper；Calendar 月份箭头可访问名称；AutoComplete/Cascader 完整组合框语义；ColorPicker 系统色板/吸管/最近颜色。
-- 导航与窗口：Drawer 的 Inspector/Sheet 呈现；Breadcrumb current 语义与长标签截断；Tabs Cmd+W/中键关闭与平台 Pill 样式；TitleBar 平台高度、traffic lights、材质、系统菜单栏；Menu Windows 预设。
-- 反馈：Message/Notification 的 focus 暂停、桌面 placement 与持久策略；Loading `aria-busy`；Skeleton 脉冲形态；Notification 关键消息持久化。
-- 细节：Card hover 阴影的假可点击感；Badge 边缘裁切；AvatarGroup tooltip 可访问性；高对比主题下的选中/焦点复核。
-- TitleBar 窗口按钮已改为文本几何字形，不随应用图标库切换；仍需在 Windows/Linux 实机确认字形。
+### 已落地（源码与自动化测试）
+
+- 输入与表单：Input 右键与键盘编辑菜单复用既有编辑、撤销与剪贴板路径；IME 组合期间不打开，密码项不提供剪切/复制。`Form::scroll_to_error` 在宿主提供滚动句柄时滚动并聚焦首错；InputNumber 补大步进。
+- 数据：Table 列宽调整与视觉重排、行双击与右键回调（菜单由宿主提供）、Tree 填满可用高度、Grid 容器断点、紧凑 Pagination、Transfer 双击移动与截断提示。列交互不改变声明列索引、行键、排序、选择与导出顺序；合并单元格表不支持列宽调整和重排。
+- 选择器：DatePicker 窄窗适配、TimePicker 步进、Calendar 月份箭头命名、AutoComplete/Cascader 补组合框或选项语义与窗口内定位。ColorPicker 可用键盘调色、聚焦预设色、记录最近确认色；最近色仅在组件存活期间保留，不是系统色板。
+- 导航与窗口：Drawer 提供非模态内联 Inspector；需要窗口模态 Sheet 时由宿主使用 `DialogWindow::body` 和 `WindowKind::Dialog`，而不是把内联 Drawer 冒充系统 Sheet。Breadcrumb 补当前项与截断提示；Tabs 增加中键关闭和 macOS 局部 Cmd+W（系统菜单优先级待实机核对）；`MenuStyle::Windows` 是应用内菜单样式，不是系统菜单栏。
+- 反馈：Message/Notification 支持焦点暂停、定位与不自动消失；`NotificationState::persistent_records` 和 `NotificationRecord::into_options` 提供跨会话恢复数据，宿主负责实际存储、清除和重新绑定动作。Loading 在 AccessKit 树设置 busy；Skeleton 改为脉冲。
+- 桌面细节：Card 不再给被动卡片悬停阴影；Badge 可用 `inset(true)` 避免顶/右边裁切，采用非公告标签；AvatarGroup 折叠数量标签包含隐藏成员名称；Collapse 标题最小 32 px、Descriptions 标题 13–15 px、Steps 窄窗纵排（simple 横滚）、Carousel 在焦点内显示导航箭头。高对比色经对比度测试，实际组件和系统高对比外观仍需验收。
+- **大表实机入口**：`ScenarioTable` 保留 5,000 行示例，并可切换 1 万/10 万/30 万行 × 10 列固定数据集，含长中文、可选择文本与自定义单元格。快速更换筛选条件只发布最新结果；规模切换重置表格交互状态。自动化验证切换到 30 万行、十列及筛选结果，不测真实帧耗时。
+- **滚动条偏好**：`Scrollbar::follow_system_visibility(true)` 可让自绘滑块读取 GPUI 平台报告的自动隐藏偏好，保留原默认行为与 `always(...)` 显式模式；这不是系统绘制的滚动条，真实后端仍按 S01 验收。
+- **窄窗长内容**：Message 可换行，最多显示四行且保留关闭按钮与完整无障碍名称；长正文应交给 MessageBox 或持久通知。Popconfirm 的正文单独限高滚动，确认/取消不跟随正文滚动。MessageBox 的窄窗键盘回归使用长中文和无空格串。
+- **宿主接入接口**：`Input::text_suggestions` 在编辑菜单打开时把选中文本或光标处单词和语言交给宿主；密码、只读、禁用、组合框及 IME 预编辑不请求建议。建议由用户选择，走受控输入与撤销路径；不是自动更正。`ColorPicker::color_source` 可分别接入系统色板和吸管：色板确认直接提交，吸管只更新草稿；取消和过期响应不提交。无适配时保留现有应用内交互。
+
+### 尚未关闭
+
+- **真实系统服务**：GPUI 0.1.19 没有公开拼写、文本替换或系统取色服务。本库只实现了宿主接口；面板、权限、关闭清理和焦点恢复由目标宿主负责，仍需在目标 OS 实测。
+- **窗口集成**：TitleBar 已区分 macOS/Windows/其他平台的默认逻辑高度（28/32/40），macOS 默认由 AppKit 放置 traffic lights、有可覆盖空间预留且不强制画底线。GPUI 不公开按钮 frame 读取；`glass` 只绘制 tint，效果依赖宿主配置窗口 blur，并由宿主处理减少透明度。系统菜单由宿主 `App::set_menus` 安装。需验收多窗口 Sheet 归属、窗口材质、平台字形、系统快捷键及 Linux CSD，高 DPI 与分数缩放。
+- **无障碍与发布**：AccessKit 0.24.1 可标记 busy，但当前 AT-SPI 适配器不映射该状态，Orca 端到端仍缺上游支持。其余读屏、系统主题偏好、触控板、release 大表性能、上游归档与发布预演详见待整改清单。
 
 ## 7. 验证边界
 
-- 本轮为源码级审计；未在 macOS、Windows、Linux X11/Wayland 实机验证，也未做 VoiceOver/Narrator/Orca 验收。
+- 本轮有源码、自动化测试和部分上游浏览器计算样式证据；未在 macOS、Windows、Linux X11/Wayland 实机验证，也未做 VoiceOver/Narrator/Orca 验收。
 - 未提供 Figma 节点，未做 macOS 27 Figma kit 的逐节点对照。
 - 后续每项改造应补对应单元/交互测试，并在目标桌面复核视觉、焦点和输入法行为。
 
-### 本轮验证
+### 上游快照与样式抽查
+
+**取舍规则：Element Plus 定默认视觉和组件语义，桌面规范定操作方式和系统集成。** 没有桌面收益的视觉差异回到基线；有收益的差异（如可见键盘焦点、原生文本编辑、减少动效与高对比覆盖）明确说明用户任务和验证办法。没有平台能力或实机证据时，记录边界，不用自绘效果冒称原生服务。
+
+按用户指定的 `element-plus-dev` 快照验证。[README](README.md#上游参考快照) 记录完整目录 SHA-256 与复算方式；五份既有文件指纹一致，未将下载时间、版本标签或包内 `gitHead` 当作整份源码的 commit。
+
+**方法。** 以 Node `24.22.2` 与锁文件同版 Dart Sass `1.108.2` 分别编译 `packages/theme-chalk/src/index.scss` 和 `dark/css-vars.scss`（`sass --no-source-map <输入> <输出>`，输出放在临时目录）。Playwright `1.65.1` / Chromium Headless Shell `159.0.8154.6` 在 `1040 × 660` CSS px、DPR 1 下使用最小 HTML 复现上游组件样式类（不是完整 Vue 应用）。移动鼠标至空白区域，禁用过渡与动画，分别切换根节点 `.dark`；读取 `getComputedStyle` 和 `getBoundingClientRect`，并与 GPUI 源码绘制参数对照。
+
+| 样本 | 上游浏览器结果 | GPUI 对照与取舍 |
+| --- | --- | --- |
+| Button 默认 / 主按钮 / 禁用 | 默认高 32、字号 14、字重 500、水平 padding 15、圆角 4 px。主按钮白字 `#409eff` 底；暗色默认 `#cfd3dc` 文字、`#141414` 底、`#4c4d4f` 边框。 | `button/style.rs` 默认高 32、字号 14、水平 padding 15 px，圆角 5 px 是现有桌面令牌偏差；不据抽样批量改全库圆角。按钮执行与禁用语义不能依赖手型或禁止指针。 |
+| Input 默认 | wrapper 外框高 32，输入字号 14；wrapper 水平 padding 11、圆角 4 px、内描边 1 px，明暗底色 `#ffffff` / `#141414`。 | `input.rs` 默认高 32、字号 14，8 px 圆角是已经公开记录的配置默认值，4 px 可显式选择；保留原生选区、IME 和键盘焦点反馈，不复制 HTML 盒模型。 |
+| Select 默认 / 选中项 | 触发器高 32、字号 14、圆角 4；选中项高 34、字号 14、左 padding 20 px，`#409eff`、字重 700。 | `select.rs` 选项高 34、字号 14、左 padding 20 px，选中项采用字重 500，且有选中语义、多选勾号及高对比路径。字重差异不视作平台硬性要求，随桌面实际可辨性复核。 |
+
+上述证据仅覆盖指定类的稳定浏览器计算样式以及 Rust 参数，不代表 GPUI 实际像素、字体回退、动态状态、全组件样式或目标桌面已验收。
+
+### 最新验证（2026-12-01）
+
+- `cargo test -j 1 --offline --all-targets`：库 420 通过、1 忽略；集成测试 3 通过；展厅 57 通过、1 忽略。覆盖宿主拼写建议与取色、窄窗长内容、滚动条可见性偏好，以及 Table 三档十列虚拟窗口和展厅的大表切换与异步筛选。历史记录中曾被跳过的 Button 键盘/指针回归本次通过。
+- `cargo test -j 1 --offline --doc`：10 通过；`cargo fmt --all -- --check`、`cargo clippy -j 1 --offline --all-targets -- -D warnings` 和 `git diff --check` 通过。
+- `cargo package --list --offline --allow-dirty` 通过。发布预演未通过：离线默认源被 registry 替换阻断，显式指定 crates.io 需要 HTTP，联网重试超时。本轮没有发布。
+
+### 历史验证
 
 - `cargo test --offline popconfirm::tests`：2 通过。
 - `cargo test --offline image::tests`：4 通过；覆盖键盘打开、方向键切换、缩放和关闭后的重开。

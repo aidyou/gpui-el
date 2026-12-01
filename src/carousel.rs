@@ -471,7 +471,7 @@ impl RenderOnce for Carousel {
         viewport = viewport.child(track);
 
         let show_arrows = self.arrow != CarouselArrow::Never
-            && (self.arrow == CarouselArrow::Always || hovered)
+            && (self.arrow == CarouselArrow::Always || hovered || keyboard_focused)
             && len > 1;
         if show_arrows {
             let active = state.read(cx).active;

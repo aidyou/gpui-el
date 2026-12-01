@@ -1,5 +1,6 @@
 navigation:
   breadcrumb: 面包屑
+  breadcrumb_current: 当前页面
   dropdown_toggle: 切换下拉菜单
   tabs_add: 添加标签页
   tabs_scroll_left: 向左滚动标签页
@@ -66,6 +67,8 @@ menu:
 tag:
   close: 关闭
 table:
+  resize_column: 调整列宽
+  move_column: 移动列
   copy: 复制为 Markdown
   copied: 复制成功
   empty: 暂无数据
@@ -92,6 +95,11 @@ input:
   clear: 清空输入
   show_password: 显示密码
   hide_password: 隐藏密码
+  edit_menu: 编辑文本
+  cut: 剪切
+  copy: 复制
+  paste: 粘贴
+  select_all: 全选
 input_number:
   increase: 增加
   decrease: 减少
@@ -106,6 +114,8 @@ select:
 auto_complete:
   loading: 加载中
 color_picker:
+  system_panel: 系统颜色…
+  eyedropper: 从屏幕取色…
   clear: 清空
   confirm: 确定
   default_label: 颜色选择器
@@ -117,6 +127,11 @@ time_picker:
   end_placeholder: 结束时间
   start_time: 开始时间
   end_time: 结束时间
+  hour: 小时
+  minute: 分钟
+  second: 秒
+  increase: 增加
+  decrease: 减少
 date_picker:
   placeholder: 选择日期
   start_placeholder: 开始日期

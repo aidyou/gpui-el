@@ -405,7 +405,11 @@ mod tests {
                         .id("keyboard-message-box")
                         .open(self.open)
                         .title("Delete file")
-                        .message("This cannot be undone.")
+                        .message(format!(
+                            "{} {}",
+                            "此操作无法撤销。".repeat(40),
+                            "X".repeat(210)
+                        ))
                         .onconfirm(move |_, _| confirms.set(confirms.get() + 1))
                         .oncancel(move |_, _| cancels.set(cancels.get() + 1))
                         .onclose(move |_, _| closes.set(closes.get() + 1)),
@@ -435,7 +439,12 @@ mod tests {
             });
             view.simulate_event(gpui::KeyUpEvent { keystroke });
         };
+        view.simulate_resize(gpui::size(px(260.), px(210.)));
         draw(view);
+        let body = view.debug_bounds("dialog-body").unwrap();
+        let footer = view.debug_bounds("dialog-footer").unwrap();
+        assert!(body.size.height > px(0.) && body.bottom() <= footer.top());
+        assert!(footer.bottom() <= px(210.));
         press(view, "enter");
         assert_eq!(confirms.get(), 1, "Enter activates the default action");
         view.simulate_keystrokes("shift-tab");

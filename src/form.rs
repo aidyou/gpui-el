@@ -6,17 +6,23 @@
 //!
 //! Native differences: this implementation uses a shared `FormState` handle
 //! and synchronous string rules; nested property paths, automatic field
-//! registration/trigger validation, scroll-to-error, and imperative focus/blur
-//! exposes are not mapped. Async validation is composed by the host: call
+//! registration/trigger validation and imperative focus/blur exposes are not
+//! mapped. To reveal the first error inside a scrollable ancestor, pass its
+//! handle via [`Form::scroll_to_error`]. Async validation is composed by the host: call
 //! `begin_async_validation`, await the check, then `finish_async_validation`
 //! with the generation (stale results are discarded). `submit` focuses the
 //! first errored field.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, Pixels, RenderOnce, ScrollHandle,
+    SharedString, Window, canvas, div, prelude::*, px, rgb,
 };
 
 use crate::{Locale, Theme, el_button, el_icon};
@@ -175,6 +181,13 @@ struct FormHandlers {
 /// Shared handle for a Form and its FormItems.
 pub type FormHandle = Rc<RefCell<FormState>>;
 
+#[derive(Clone)]
+struct FieldTarget {
+    focus: FocusHandle,
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    scroll: Option<ScrollHandle>,
+}
+
 /// Shared state for a Form and its FormItems.
 #[derive(Default)]
 pub struct FormState {
@@ -185,7 +198,8 @@ pub struct FormState {
     config: FormConfig,
     handlers: FormHandlers,
     /// Field focus handles registered by FormItem, for first-error focus.
-    focus: BTreeMap<SharedString, FocusHandle>,
+    focus: BTreeMap<SharedString, FieldTarget>,
+    scroll_to_error: Option<ScrollHandle>,
     /// Incremented by begin_async_validation; stale results are discarded.
     validation_generation: u64,
 }
@@ -198,7 +212,7 @@ impl FormState {
     pub fn set_model(&mut self, model: FormModel) {
         self.model = model.clone();
         self.initial_model = model;
-        self.errors.clear();
+        self.clear_validate(None);
     }
 
     pub fn set_initial_model(&mut self, model: FormModel) {
@@ -206,7 +220,12 @@ impl FormState {
     }
 
     pub fn set_field(&mut self, prop: impl Into<SharedString>, value: impl Into<SharedString>) {
-        self.model.insert(prop.into(), value.into());
+        let prop = prop.into();
+        let value = value.into();
+        if self.model.get(&prop) != Some(&value) {
+            self.validation_generation = self.validation_generation.wrapping_add(1);
+            self.model.insert(prop, value);
+        }
     }
 
     pub fn set_field_and_validate(
@@ -217,7 +236,7 @@ impl FormState {
         cx: &mut App,
     ) -> Vec<FormError> {
         let prop = prop.into();
-        self.model.insert(prop.clone(), value.into());
+        self.set_field(prop.clone(), value);
         self.validate_triggered(Some(&prop), trigger, cx)
     }
 
@@ -242,6 +261,7 @@ impl FormState {
 
     pub fn set_rules(&mut self, rules: impl IntoIterator<Item = FormRule>) {
         self.rules = rules.into_iter().collect();
+        self.validation_generation = self.validation_generation.wrapping_add(1);
     }
 
     pub fn error(&self, prop: &SharedString) -> Option<&SharedString> {
@@ -249,6 +269,7 @@ impl FormState {
     }
 
     pub fn clear_validate(&mut self, prop: Option<&SharedString>) {
+        self.validation_generation = self.validation_generation.wrapping_add(1);
         if let Some(prop) = prop {
             self.errors.remove(prop);
         } else {
@@ -332,7 +353,7 @@ impl FormState {
 
     pub fn reset(&mut self) {
         self.model = self.initial_model.clone();
-        self.errors.clear();
+        self.clear_validate(None);
     }
 
     /// Starts an async validation cycle and returns its generation. A newer
@@ -354,22 +375,38 @@ impl FormState {
         true
     }
 
-    /// Focuses the first field with an error, in rule order. Returns false
-    /// when there is no error or no registered field handle.
+    /// Focuses the first rendered field group with an error, in rule order.
+    /// With a scroll handle, first reveals that group in the supplied viewport.
     pub fn focus_first_error(&self, window: &mut Window, cx: &mut App) -> bool {
-        let prop = self
+        let target = self
             .rules
             .iter()
-            .find(|rule| self.errors.contains_key(&rule.prop))
-            .map(|rule| rule.prop.clone())
-            .or_else(|| self.errors.keys().next().cloned());
-        let Some(prop) = prop else {
+            .map(|rule| &rule.prop)
+            .chain(self.errors.keys())
+            .filter(|prop| self.errors.contains_key(*prop))
+            .filter_map(|prop| self.focus.get(prop))
+            .find(|target| target.focus.is_rendered(window));
+        let Some(target) = target else {
             return false;
         };
-        let Some(focus) = self.focus.get(&prop) else {
-            return false;
-        };
-        focus.focus(window, cx);
+        if let (Some(scroll), Some(bounds)) = (&target.scroll, target.bounds.get()) {
+            let viewport = scroll.bounds();
+            let delta =
+                if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
+                    viewport.top() - bounds.top()
+                } else if bounds.bottom() > viewport.bottom() {
+                    viewport.bottom() - bounds.bottom()
+                } else {
+                    px(0.)
+                };
+            if delta != px(0.) {
+                let mut offset = scroll.offset();
+                offset.y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+                scroll.set_offset(offset);
+                window.refresh();
+            }
+        }
+        target.focus.focus(window, cx);
         true
     }
 
@@ -415,6 +452,7 @@ pub struct Form {
     status_icon: bool,
     disabled: bool,
     show_actions: bool,
+    scroll_to_error: Option<ScrollHandle>,
     onvalidate: Option<ValidateHandler>,
     onsubmit: Option<SubmitHandler>,
     onreset: Option<ResetHandler>,
@@ -443,6 +481,7 @@ impl Form {
             status_icon: false,
             disabled: false,
             show_actions: false,
+            scroll_to_error: None,
             onvalidate: None,
             onsubmit: None,
             onreset: None,
@@ -456,6 +495,13 @@ impl Form {
 
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_any_element());
+        self
+    }
+
+    /// Reveals the first error in the vertically scrollable ancestor tracking
+    /// `handle`. Omitting the handle keeps focus-only behavior.
+    pub fn scroll_to_error(mut self, handle: ScrollHandle) -> Self {
+        self.scroll_to_error = Some(handle);
         self
     }
 
@@ -561,6 +607,7 @@ impl RenderOnce for Form {
             status_icon,
             disabled,
             show_actions,
+            scroll_to_error,
             onvalidate,
             onsubmit,
             onreset,
@@ -576,6 +623,7 @@ impl RenderOnce for Form {
             inline_message,
             status_icon,
         };
+        state.borrow_mut().scroll_to_error = scroll_to_error;
         state.borrow_mut().handlers = FormHandlers {
             onvalidate,
             onsubmit,
@@ -738,7 +786,16 @@ impl RenderOnce for FormItem {
             .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
-        state.borrow_mut().focus.insert(prop.clone(), focus.clone());
+        let bounds = Rc::new(Cell::new(None));
+        let scroll = state.borrow().scroll_to_error.clone();
+        state.borrow_mut().focus.insert(
+            prop.clone(),
+            FieldTarget {
+                focus: focus.clone(),
+                bounds: bounds.clone(),
+                scroll: scroll.clone(),
+            },
+        );
         let config = state.borrow().config.clone();
         let error = error.or_else(|| state.borrow().error(&prop).cloned());
         let required = required.unwrap_or_else(|| {
@@ -817,6 +874,14 @@ impl RenderOnce for FormItem {
         let mut item = div()
             .id(id)
             .track_focus(&focus)
+            .relative()
+            .when(scroll.is_some(), |item| {
+                item.child(
+                    canvas(move |area, _, _| bounds.set(Some(area)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+            })
             .w_full()
             // The field group carries the label and the current validation
             // message, so assistive technology can associate both with the
@@ -865,6 +930,63 @@ impl RenderOnce for FormItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn submit_reveals_and_focuses_first_rendered_error(cx: &mut gpui::TestAppContext) {
+        struct Harness(FormHandle, ScrollHandle);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .id("form-viewport")
+                    .h(px(100.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.1)
+                    .child(
+                        el_form(self.0.clone())
+                            .scroll_to_error(self.1.clone())
+                            .vertical()
+                            .child(div().h(px(220.)).flex_none())
+                            .child(
+                                el_form_item(self.0.clone(), "name")
+                                    .label("Name")
+                                    .child(div().h(px(30.))),
+                            )
+                            .child(div().h(px(220.)).flex_none()),
+                    )
+            }
+        }
+        let form = FormState::new();
+        form.borrow_mut()
+            .set_rules([FormRule::new("name").required(true)]);
+        let scroll = ScrollHandle::new();
+        let (_, view) = cx.add_window_view(|_, _| Harness(form.clone(), scroll.clone()));
+        view.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(scroll.offset().y, px(0.));
+            assert!(!form.borrow_mut().submit(window, cx));
+            assert!(scroll.offset().y < px(0.));
+            let form = form.borrow();
+            assert!(
+                form.focus
+                    .get(&SharedString::from("name"))
+                    .unwrap()
+                    .focus
+                    .is_focused(window)
+            );
+        });
+    }
+
+    #[test]
+    fn model_mutation_and_reset_invalidate_in_flight_errors() {
+        let mut form = FormState::default();
+        form.set_field("email", "old");
+        let generation = form.begin_async_validation();
+        form.set_field("email", "new");
+        assert!(!form.finish_async_validation(generation, vec![]));
+        let generation = form.begin_async_validation();
+        form.reset();
+        assert!(!form.finish_async_validation(generation, vec![]));
+    }
 
     #[test]
     fn stale_async_results_are_discarded() {

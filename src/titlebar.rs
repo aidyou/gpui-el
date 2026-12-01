@@ -43,8 +43,8 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, App, ClickEvent, Decorations, ElementId, IntoElement, MouseButton, Pixels, Point,
-    RenderOnce, TitlebarOptions, Window, WindowControlArea, WindowOptions, div, point, prelude::*,
-    px, rgb,
+    RenderOnce, TitlebarOptions, Window, WindowControlArea, WindowOptions, div, prelude::*, px,
+    rgb,
 };
 
 use crate::{Locale, Theme, theme::Fill, tokens};
@@ -66,6 +66,8 @@ pub struct TitleBar {
     center: Option<AnyElement>,
     right: Option<AnyElement>,
     height: f32,
+    macos_controls_inset: f32,
+    separator: bool,
     show_controls: bool,
     draggable: bool,
     glass: bool,
@@ -86,7 +88,9 @@ impl TitleBar {
             left: None,
             center: None,
             right: None,
-            height: tokens::titlebar::HEIGHT,
+            height: Self::default_height(),
+            macos_controls_inset: tokens::titlebar::MACOS_CONTROLS_INSET,
+            separator: !cfg!(target_os = "macos"),
             show_controls: true,
             draggable: true,
             glass: false,
@@ -95,16 +99,27 @@ impl TitleBar {
         }
     }
 
-    /// Returns [`WindowOptions`] compatible with this titlebar.
-    ///
-    /// The titlebar is transparent, the native macOS traffic lights are placed
-    /// for the default 40 px bar, and AppKit leaves dragging to the app.
+    /// Default logical height for the custom chrome, not a measured platform frame.
+    pub const fn default_height() -> f32 {
+        if cfg!(target_os = "macos") {
+            28.
+        } else if cfg!(target_os = "windows") {
+            32.
+        } else {
+            tokens::titlebar::HEIGHT
+        }
+    }
+
+    /// Returns transparent titlebar options. On macOS, AppKit places the
+    /// traffic lights by default. A host can set `traffic_light_position` on
+    /// the returned options when it owns custom toolbar geometry.
+    /// Install the system menu separately with [`App::set_menus`].
     pub fn window_options() -> WindowOptions {
         WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: None,
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(12.), px(14.))),
+                traffic_light_position: None,
             }),
             app_owns_titlebar_drag: true,
             ..Default::default()
@@ -135,8 +150,23 @@ impl TitleBar {
         self.height = if height.is_finite() {
             height.max(24.)
         } else {
-            tokens::titlebar::HEIGHT
+            Self::default_height()
         };
+        self
+    }
+
+    /// Reserves space on both sides of the centered slot for macOS controls.
+    /// The host may override the fallback using its own native measurements.
+    pub fn macos_controls_inset(mut self, inset: f32) -> Self {
+        if inset.is_finite() {
+            self.macos_controls_inset = inset.max(0.);
+        }
+        self
+    }
+
+    /// Controls the bottom divider. Off on macOS by default.
+    pub fn separator(mut self, enabled: bool) -> Self {
+        self.separator = enabled;
         self
     }
 
@@ -399,12 +429,12 @@ impl RenderOnce for TitleBar {
         let show_maximize = show_custom_controls && supported.maximize;
         let show_native_macos = is_macos && self.show_controls && !window.is_fullscreen();
         let left_pad = if show_native_macos {
-            px(tokens::titlebar::MACOS_CONTROLS_INSET)
+            px(self.macos_controls_inset)
         } else {
             px(tokens::titlebar::PADDING_X)
         };
         let right_reserve = if show_native_macos {
-            px(tokens::titlebar::MACOS_CONTROLS_INSET)
+            px(self.macos_controls_inset)
         } else if show_custom_controls {
             Self::control_width(show_minimize, show_maximize)
         } else {
@@ -516,8 +546,9 @@ impl RenderOnce for TitleBar {
             .rounded_tr(top_right)
             .bg(background)
             .text_color(rgb(theme.primary_text()))
-            .border_b_1()
-            .border_color(rgb(theme.border_lighter()))
+            .when(self.separator, |el| {
+                el.border_b_1().border_color(colors.border_light)
+            })
             .child(
                 div()
                     .id("titlebar-drag-area")
@@ -530,6 +561,12 @@ impl RenderOnce for TitleBar {
                     .when(self.draggable, |el| {
                         el.window_control_area(WindowControlArea::Drag)
                             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                // A focusable child (or an explicit window control)
+                                // already owns this press, including double-clicks.
+                                if window.default_prevented() {
+                                    drag_state.update(cx, |state, _| state.origin = None);
+                                    return;
+                                }
                                 if event.click_count == 2 {
                                     drag_state.update(cx, |state, _| state.origin = None);
                                     if double_click_macos {
@@ -540,10 +577,8 @@ impl RenderOnce for TitleBar {
                                     cx.stop_propagation();
                                     return;
                                 }
-                                if !window.default_prevented() {
-                                    drag_state
-                                        .update(cx, |state, _| state.origin = Some(event.position));
-                                }
+                                drag_state
+                                    .update(cx, |state, _| state.origin = Some(event.position));
                             })
                             .on_mouse_move(move |event, window, cx| {
                                 if !event.dragging() {

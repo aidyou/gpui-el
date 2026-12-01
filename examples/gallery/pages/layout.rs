@@ -126,19 +126,22 @@ impl Gallery {
                     }),
                 ),
             );
-        let responsive = el_row().gutter(10.).cols((0..4).map(|i| {
-            let narrow = i == 0 || i == 3;
-            if narrow {
-                el_col().xs(8).sm(6).md(4).lg(3).xl(1)
-            } else {
-                el_col().xs(4).sm(6).md(8).lg(9).xl(11)
-            }
-            .child(block(
-                if i % 2 == 0 { light } else { alternate },
-                36.,
-                if narrow { "Narrow" } else { "Wide" },
-            ))
-        }));
+        let responsive = el_row()
+            .container_query("responsive-demo")
+            .gutter(10.)
+            .cols((0..4).map(|i| {
+                let narrow = i == 0 || i == 3;
+                if narrow {
+                    el_col().xs(8).sm(6).md(4).lg(3).xl(1)
+                } else {
+                    el_col().xs(4).sm(6).md(8).lg(9).xl(11)
+                }
+                .child(block(
+                    if i % 2 == 0 { light } else { alternate },
+                    36.,
+                    if narrow { "Narrow" } else { "Wide" },
+                ))
+            }));
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
         stack()
@@ -207,7 +210,7 @@ aligned(RowAlign::Bottom);"#,
                 &s.grid_responsive,
                 r#"let narrow = || el_col().xs(8).sm(6).md(4).lg(3).xl(1).child("Narrow");
 let wide = || el_col().xs(4).sm(6).md(8).lg(9).xl(11).child("Wide");
-el_row().gutter(10.).cols([narrow(), wide(), wide(), narrow()]);"#,
+el_row().container_query("responsive-demo").gutter(10.).cols([narrow(), wide(), wide(), narrow()]);"#,
                 div()
                     .flex()
                     .flex_col()

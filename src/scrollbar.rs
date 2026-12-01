@@ -233,6 +233,7 @@ pub struct Scrollbar {
     height: Option<f32>,
     max_height: Option<f32>,
     always: bool,
+    follow_system_visibility: bool,
     native: bool,
     min_size: f32,
     handle: Option<ScrollHandle>,
@@ -269,9 +270,29 @@ impl Scrollbar {
     }
 
     /// Keeps the thumbs visible instead of showing them on hover.
+    /// Calling this switches from system visibility to an explicit setting.
     pub fn always(mut self, always: bool) -> Self {
         self.always = always;
+        self.follow_system_visibility = false;
         self
+    }
+
+    /// Defers thumb visibility to the host platform's scrollbar preference.
+    /// If auto-hide is enabled, the custom thumbs appear on hover or drag.
+    /// This does not replace them with operating-system-drawn scrollbars.
+    pub fn follow_system_visibility(mut self, enabled: bool) -> Self {
+        self.follow_system_visibility = enabled;
+        self
+    }
+
+    fn shows_thumbs(&self, interactive: bool, system_auto_hide: impl FnOnce() -> bool) -> bool {
+        !self.native
+            && (interactive
+                || if self.follow_system_visibility {
+                    !system_auto_hide()
+                } else {
+                    self.always
+                })
     }
 
     /// Skips the custom thumbs and leaves the plain overflow container.
@@ -351,6 +372,7 @@ impl RenderOnce for Scrollbar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self
             .id
+            .clone()
             .unwrap_or_else(|| ElementId::CodeLocation(*std::panic::Location::caller()));
         let state = window.use_keyed_state(id.clone(), cx, |_, _| ScrollbarState::default());
         let focus = window
@@ -368,7 +390,7 @@ impl RenderOnce for Scrollbar {
         let max = handle.max_offset();
         let position = scrolled_position(&handle);
         let interactive = state.read(cx).hover || state.read(cx).drag.is_some();
-        let show_thumbs = !self.native && (self.always || interactive);
+        let show_thumbs = self.shows_thumbs(interactive, || cx.should_auto_hide_scrollbars());
         let theme = Theme::current(cx);
         let thumb_base: gpui::Hsla = self
             .inactive_color
@@ -672,6 +694,25 @@ impl RenderOnce for Scrollbar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_visibility_is_opt_in_and_respects_explicit_overrides() {
+        let scrollbar = Scrollbar::new("visibility");
+        assert!(!scrollbar.shows_thumbs(false, || false));
+        let scrollbar = scrollbar.follow_system_visibility(true);
+        assert!(scrollbar.shows_thumbs(false, || false));
+        assert!(!scrollbar.shows_thumbs(false, || true));
+        assert!(scrollbar.shows_thumbs(true, || true));
+        let scrollbar = scrollbar.always(false);
+        assert!(!scrollbar.shows_thumbs(false, || false));
+        assert!(scrollbar.always(true).shows_thumbs(false, || true));
+        assert!(
+            !Scrollbar::new("native")
+                .follow_system_visibility(true)
+                .native(true)
+                .shows_thumbs(true, || false)
+        );
+    }
 
     #[test]
     fn thumb_colors_are_optional() {

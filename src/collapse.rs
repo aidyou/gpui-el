@@ -201,7 +201,7 @@ impl RenderOnce for Collapse {
                 .aria_label(title.clone())
                 .aria_expanded(active)
                 .w_full()
-                .min_h(px(48.))
+                .min_h(px(tokens::control_height::DEFAULT))
                 .flex()
                 .items_center()
                 .px(px(8.))

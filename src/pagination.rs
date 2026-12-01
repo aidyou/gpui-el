@@ -74,6 +74,7 @@ pub struct Pagination {
     layout: Vec<PaginationLayout>,
     page_sizes: Vec<usize>,
     size: PaginationSize,
+    compact: bool,
     background: bool,
     hide_on_single_page: bool,
     extra: Option<AnyElement>,
@@ -107,6 +108,7 @@ impl Pagination {
             ],
             page_sizes: vec![10, 20, 30, 40, 50, 100],
             size: PaginationSize::Default,
+            compact: false,
             background: false,
             hide_on_single_page: false,
             extra: None,
@@ -183,6 +185,13 @@ impl Pagination {
 
     pub fn size(mut self, size: PaginationSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Keeps the configured controls, but replaces numbered buttons with
+    /// a current/total readout. Use Prev and Next in the layout to navigate.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
         self
     }
 
@@ -407,6 +416,18 @@ impl RenderOnce for Pagination {
                         left = left.child(element);
                     }
                 }
+                PaginationLayout::Pager if self.compact => {
+                    let status = div()
+                        .text_size(px(font_size))
+                        .text_color(label_color)
+                        .debug_selector(|| "pagination-compact-status".into())
+                        .child(format!("{current} / {page_count}"));
+                    if right_side {
+                        right = right.child(status);
+                    } else {
+                        left = left.child(status);
+                    }
+                }
                 PaginationLayout::Pager => {
                     let mut pager = div().flex().items_center().gap(px(4.));
                     for item in pager_items(page_count, current, self.pager_count) {
@@ -622,6 +643,7 @@ impl RenderOnce for Pagination {
             .flex()
             .w_full()
             .items_center()
+            .when(self.compact, |el| el.flex_wrap().gap(px(4.)))
             .child(left)
             .child(right)
     }

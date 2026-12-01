@@ -57,9 +57,9 @@ impl DescriptionsSize {
             label_gap,
             vertical_label_gap,
         ) = match self {
-            Self::Large => (20., 16., 14., 15., 12., 16., 16., 8.),
-            Self::Default => (16., 16., 14., 11., 8., 12., 16., 6.),
-            Self::Small => (12., 14., 12., 7., 4., 8., 12., 4.),
+            Self::Large => (20., 15., 14., 15., 12., 16., 16., 8.),
+            Self::Default => (16., 14., 14., 11., 8., 12., 16., 6.),
+            Self::Small => (12., 13., 12., 7., 4., 8., 12., 4.),
         };
         Metrics {
             header_margin,

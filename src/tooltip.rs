@@ -278,6 +278,7 @@ impl Tooltip {
 struct TooltipState {
     open: bool,
     target_bounds: Option<Bounds<Pixels>>,
+    pointer_anchor: Option<gpui::Point<Pixels>>,
     popup_bounds: Option<Bounds<Pixels>>,
     popup_size: Option<Size<Pixels>>,
     show_task: Option<gpui::Task<()>>,
@@ -305,6 +306,9 @@ fn apply_open(
         state.hide_task.take();
         state.auto_task.take();
         state.open = open;
+        if !open {
+            state.pointer_anchor = None;
+        }
     });
     if changed {
         if open {
@@ -353,6 +357,8 @@ fn schedule_show(
         task_state.update(cx, |state, cx| {
             state.show_task.take();
             state.open = true;
+            cx.notify();
+            cx.refresh_windows();
             if let Some(handler) = onshow.clone() {
                 handler(cx);
             }
@@ -535,8 +541,16 @@ impl RenderOnce for Tooltip {
                     if event.keystroke.key == "escape" && window.default_prevented() {
                         return;
                     }
-                    if close && event.keystroke.key == "escape" {
-                        apply_open(state.clone(), false, Duration::ZERO, None, None, cx);
+                    if close && event.keystroke.key == "escape" && state.read(cx).open {
+                        apply_open(
+                            state.clone(),
+                            false,
+                            Duration::ZERO,
+                            None,
+                            onhide.clone(),
+                            cx,
+                        );
+                        window.prevent_default();
                         cx.stop_propagation();
                         window.refresh();
                     }
@@ -662,7 +676,8 @@ impl RenderOnce for Tooltip {
                     let auto_close = self.auto_close;
                     let onshow = self.onshow.clone();
                     let onhide = self.onhide.clone();
-                    move |_, window, cx| {
+                    move |event, window, cx| {
+                        state.update(cx, |state, _| state.pointer_anchor = Some(event.position));
                         schedule_show(
                             state.clone(),
                             Duration::ZERO,
@@ -671,12 +686,16 @@ impl RenderOnce for Tooltip {
                             onhide.clone(),
                             cx,
                         );
+                        cx.stop_propagation();
                         window.refresh();
                     }
                 }),
             };
         }
         if open && let Some(target) = state.read(cx).target_bounds {
+            let target = state.read(cx).pointer_anchor.map_or(target, |position| {
+                Bounds::new(position, gpui::size(px(0.), px(0.)))
+            });
             let viewport = window.viewport_size();
             let popup_size = state.read(cx).popup_size;
             let resolved = resolve_placement(

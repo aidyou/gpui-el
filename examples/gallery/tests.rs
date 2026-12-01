@@ -229,7 +229,7 @@ fn gallery_image_page_opens_preview(cx: &mut gpui::TestAppContext) {
     view.simulate_resize(size(px(1040.), px(1400.)));
     view.update(|window, cx| window.draw(cx).clear(cx));
     let image = view
-        .debug_bounds("image-preview-trigger")
+        .debug_bounds("image-preview-demo")
         .expect("image preview trigger");
     assert!(
         image.size.width > px(0.) && image.size.height > px(0.),
@@ -950,6 +950,11 @@ fn gallery_tooltip_family_opens_and_closes(cx: &mut gpui::TestAppContext) {
         .debug_bounds("tooltip-basic-area")
         .expect("tooltip area");
     tooltip_view.simulate_mouse_move(trigger.center(), None, Default::default());
+    tooltip_view.run_until_parked();
+    tooltip_view
+        .executor()
+        .advance_clock(Duration::from_millis(100));
+    tooltip_view.run_until_parked();
     tooltip_view.update(|window, cx| window.draw(cx).clear(cx));
     assert!(tooltip_view.debug_bounds("tooltip-popup").is_some());
     tooltip_view.simulate_click(gpui::point(px(1000.), px(850.)), gpui::Modifiers::default());
@@ -971,7 +976,7 @@ fn gallery_tooltip_family_opens_and_closes(cx: &mut gpui::TestAppContext) {
     let trigger = popover_view
         .debug_bounds("popover-basic-area")
         .expect("popover area");
-    popover_view.simulate_mouse_move(trigger.center(), None, Default::default());
+    popover_view.simulate_click(trigger.center(), gpui::Modifiers::default());
     popover_view.update(|window, cx| window.draw(cx).clear(cx));
     assert!(popover_view.debug_bounds("popover-title").is_some());
 

@@ -37,7 +37,13 @@ cargo run --example gallery
 | `pnpm-lock.yaml` | `948aae0c532c0222cafa91381c8e126f325111d7` |
 | `pnpm-workspace.yaml` | `f6421d9f659ddc49c1cb9b8fa6a38778e16f511e` |
 
-后续应补记可获取的固定 commit，或维护者提供的完整源码归档位置和 SHA-256。若只能改用另一固定版本，先按宪法对照组件实现、样式及文档差异，再评审切换，不静默更新默认值。
+本轮已用用户指定的 `element-plus-dev` 目录复核上述两份锁定文件及宪法所列三份主题文件。完整目录的规范化 tar 流 SHA-256 为 `085dd07e440b20aa722f3eb7231d0000df6d8fa15d61bf7d67ac307709b47edb`。取得同一份原始源码后，在安装依赖前复算（GNU tar 1.34，`UPSTREAM` 指向源码根目录）：
+
+```sh
+LC_ALL=C tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$UPSTREAM" -cf - . | sha256sum
+```
+
+此指纹用于识别本轮整份本地快照，不冒充公开 commit 或可下载归档。抽样计算样式见[桌面化审计](DESKTOP_UI_AUDIT.md#上游快照与样式抽查)。跨机器分发仍需提供同一原始快照或确认公开 commit；若要换基线，须先对照组件实现、样式及文档差异，再评审切换。
 
 ## 开发交接：首提交 `e9cd627`
 
@@ -54,9 +60,9 @@ cargo run --example gallery
 
 各组件严格验证使用 `cargo fmt`、`cargo clippy --lib --tests --offline -- -D warnings`、对应库测试、展厅测试与 `cargo check --examples --offline`。动画组件在减少动效或窗口非活动时停止续帧。上述结果不等于 macOS/Windows/X11/Wayland、读屏、高 DPI、release 性能或发布包验收。
 
-## 当前未完成（2026-11-30）
+## 当前未完成（2026-12-01）
 
-完整清单与验收条件见 [DESKTOP_AUDIT_BACKLOG.md](DESKTOP_AUDIT_BACKLOG.md#当前未完成清单2026-11-30)。
+完整清单与验收条件见 [DESKTOP_AUDIT_BACKLOG.md](DESKTOP_AUDIT_BACKLOG.md#当前未完成清单2026-12-01)。
 
 - **源码/测试仍开放：** 文件上传按宿主需求提供集成契约（当前无具体宿主需求，未虚构通用传输 API）。
 - **必须实机验收：** M03 Dialog、T01 Table 大数据 release 性能与导出、K02 VoiceOver/Narrator/Orca 读屏、S01 滚动/动效、M01/M02/F02 模态与 Drawer；以及 macOS、Windows、X11、Wayland、高 DPI 和减少动态效果。

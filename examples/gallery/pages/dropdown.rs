@@ -15,10 +15,11 @@ impl Gallery {
                 cx,
                 "dropdown-basic",
                 &s.dropdown_basic,
-                || "el_dropdown().item(DropdownItem::new(\"save\", \"Save\")).child(el_button().label(\"Actions\"));".into(),
+                || "el_dropdown().trigger(DropdownTrigger::Hover).item(DropdownItem::new(\"save\", \"Save\")).child(el_button().label(\"Actions\"));".into(),
                 div().debug_selector(|| "dropdown-basic-area".into()).child(
                     el_dropdown()
                         .id("dropdown-basic-demo")
+                        .trigger(DropdownTrigger::Hover)
                         .item(DropdownItem::new("edit", s.dropdown_edit.as_str()).icon(Icon::named("edit")))
                         .item(DropdownItem::new("copy", s.dropdown_copy.as_str()).icon(Icon::named("copy")))
                         .item(DropdownItem::new("delete", s.dropdown_delete.as_str()).icon(Icon::named("delete")).divided(true))

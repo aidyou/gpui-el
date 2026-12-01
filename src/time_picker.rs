@@ -440,6 +440,9 @@ impl TimePickerState {
             }
             time = candidate;
         }
+        if time == current {
+            return;
+        }
         let formatted = time.format(self.props.format).to_string();
         if self.props.range {
             if side == 0 {
@@ -575,6 +578,7 @@ pub struct TimePicker {
     range: bool,
     range_value: (Option<SharedString>, Option<SharedString>),
     format: TimeFormat,
+    stepper: bool,
     size: InputSize,
     disabled: bool,
     readonly: bool,
@@ -611,6 +615,7 @@ impl Default for TimePicker {
             range: false,
             range_value: (None, None),
             format: TimeFormat::HourMinute,
+            stepper: false,
             size: InputSize::Default,
             disabled: false,
             readonly: false,
@@ -651,6 +656,12 @@ impl TimePicker {
 
     pub fn value(mut self, value: Option<SharedString>) -> Self {
         self.value = value;
+        self
+    }
+
+    /// Replaces scrolling lists with increment and decrement buttons for each time segment.
+    pub fn stepper(mut self, enabled: bool) -> Self {
+        self.stepper = enabled;
         self
     }
 
@@ -825,6 +836,8 @@ struct TimeColumns<'a> {
     list_h: Pixels,
     theme: &'a Theme,
     active_color: Option<Hsla>,
+    stepper: bool,
+    locale: Locale,
 }
 
 fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
@@ -836,6 +849,69 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
     let mut column_lists = div().flex();
     for (index, (name, count, selected)) in values.into_iter().enumerate() {
         if index == 2 && columns.format == TimeFormat::HourMinute {
+            continue;
+        }
+        if columns.stepper {
+            let (units, [increase_label, decrease_label]) = columns.locale.time_step_labels();
+            let Some(unit) = units.get(index) else {
+                continue;
+            };
+            let side = columns.side;
+            let mut segment = div().flex().flex_col().flex_1().min_w_0().items_center();
+            for direction in [1, -1] {
+                let increase = direction > 0;
+                let subject = if columns.state.read(cx).props.range {
+                    let side_name = if side == 0 {
+                        columns.locale.time_picker_start_time()
+                    } else {
+                        columns.locale.time_picker_end_time()
+                    };
+                    format!("{side_name}: {unit}")
+                } else {
+                    unit.to_string()
+                };
+                let verb = if increase {
+                    increase_label
+                } else {
+                    decrease_label
+                };
+                let state = columns.state.clone();
+                let button = div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(columns.id.clone()),
+                        format!("{side}-{name}-step-{direction}").into(),
+                    ))
+                    .debug_selector(move || format!("time-step-{side}-{name}-{direction}"))
+                    .w_full()
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("{verb} {subject}"))
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible({
+                        let color = columns.theme.colors().focus;
+                        move |style| style.border_1().border_color(color)
+                    })
+                    .on_click(move |_, window, cx| {
+                        state.update(cx, |state, cx| {
+                            state.active_side = side;
+                            state.unit = index;
+                            state.step(direction, window, cx);
+                        });
+                        window.refresh();
+                        cx.stop_propagation();
+                    })
+                    .child(el_icon(if increase { "arrow-up" } else { "arrow-down" }).size(12.));
+                if !increase {
+                    segment =
+                        segment.child(div().text_size(px(13.)).child(format!("{selected:02}")));
+                }
+                segment = segment.child(button);
+            }
+            column_lists = column_lists.child(segment);
             continue;
         }
         let scroll = columns
@@ -923,6 +999,7 @@ impl RenderOnce for TimePicker {
             range,
             range_value,
             format,
+            stepper,
             size,
             disabled,
             readonly,
@@ -1136,7 +1213,7 @@ impl RenderOnce for TimePicker {
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "time-picker-panel".into())
-                .w(if range { px(354.) } else { px(180.) })
+                .w(px(if range { 354. } else { 180. }).min((viewport.width - px(8.)).max(px(0.))))
                 .flex_col()
                 .rounded(px(2.))
                 .border_1()
@@ -1165,12 +1242,15 @@ impl RenderOnce for TimePicker {
                             list_h,
                             theme: &theme,
                             active_color,
+                            stepper,
+                            locale,
                         },
                         cx,
                     );
                     content = content.child(
                         div()
-                            .w(px(161.))
+                            .flex_1()
+                            .min_w_0()
                             .flex_col()
                             .items_center()
                             .child(
@@ -1207,6 +1287,8 @@ impl RenderOnce for TimePicker {
                         list_h,
                         theme: &theme,
                         active_color,
+                        stepper,
+                        locale,
                     },
                     cx,
                 ));

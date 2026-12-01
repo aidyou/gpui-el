@@ -1,5 +1,6 @@
 navigation:
   breadcrumb: Breadcrumb
+  breadcrumb_current: Current page
   dropdown_toggle: Toggle dropdown
   tabs_add: Add tab
   tabs_scroll_left: Scroll tabs left
@@ -66,6 +67,8 @@ menu:
 tag:
   close: Close
 table:
+  resize_column: Resize column
+  move_column: Move column
   copy: Copy as markdown
   copied: Copied
   empty: No data
@@ -92,6 +95,11 @@ input:
   clear: Clear input
   show_password: Show password
   hide_password: Hide password
+  edit_menu: Edit text
+  cut: Cut
+  copy: Copy
+  paste: Paste
+  select_all: Select All
 input_number:
   increase: Increase
   decrease: Decrease
@@ -106,6 +114,8 @@ select:
 auto_complete:
   loading: Loading
 color_picker:
+  system_panel: System Colors…
+  eyedropper: Sample Screen Color…
   clear: Clear
   confirm: Confirm
   default_label: Color picker
@@ -117,6 +127,11 @@ time_picker:
   end_placeholder: End time
   start_time: Start time
   end_time: End time
+  hour: Hour
+  minute: Minute
+  second: Second
+  increase: Increase
+  decrease: Decrease
 date_picker:
   placeholder: Select date
   start_placeholder: Start date

@@ -258,8 +258,19 @@ impl RenderOnce for Loading {
             .relative()
             .when(self.fullscreen, |el| el.size_full())
             .children(self.children);
+        let active = self.active;
         let finish = |root: gpui::Div| match self.id {
-            Some(id) => root.id(id).into_any_element(),
+            Some(id) => root
+                .id(id)
+                .role(gpui::Role::Group)
+                .a11y_synthetic_children(move |tree| {
+                    if active {
+                        tree.parent_node().set_busy();
+                    } else {
+                        tree.parent_node().clear_busy();
+                    }
+                })
+                .into_any_element(),
             None => root.into_any_element(),
         };
         if !self.active {

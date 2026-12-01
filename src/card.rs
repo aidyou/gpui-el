@@ -16,6 +16,7 @@ use crate::{Locale, Theme, tokens};
 pub enum CardShadow {
     #[default]
     Always,
+    /// A passive card does not react to hover. Use `Always` for a static shadow.
     Hover,
     Never,
 }
@@ -170,10 +171,7 @@ impl RenderOnce for Card {
             .overflow_hidden();
         match self.shadow {
             CardShadow::Always => root = root.shadow(shadow),
-            CardShadow::Hover => {
-                root = root.hover(move |style| style.shadow(shadow));
-            }
-            CardShadow::Never => {}
+            CardShadow::Hover | CardShadow::Never => {}
         }
 
         if let Some(header) = self.header {

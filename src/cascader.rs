@@ -825,6 +825,7 @@ impl RenderOnce for Cascader {
             .id(ElementId::NamedChild(Arc::new(id.clone()), "input".into()))
             .value(display)
             .placeholder(placeholder.unwrap_or_else(|| locale.cascader_placeholder().into()))
+            .combo_expanded(open)
             .size(size)
             .radius_small()
             .disabled(disabled)
@@ -971,6 +972,7 @@ impl RenderOnce for Cascader {
                             Arc::new(id.clone()),
                             format!("column-{column}").into(),
                         ))
+                        .role(gpui::Role::ListBox)
                         .w(px(160.))
                         .max_h(column_h)
                         .py(px(6.))
@@ -1014,6 +1016,14 @@ impl RenderOnce for Cascader {
                                 Arc::new(id.clone()),
                                 format!("node-{column}-{index}").into(),
                             ))
+                            .role(gpui::Role::ListBoxOption)
+                            .aria_label(node.label.clone())
+                            .aria_selected(selected)
+                            .when(!node.children.is_empty() || (lazy && !node.leaf), |el| {
+                                el.aria_expanded(
+                                    state.read(cx).expanded.get(column) == Some(&node.value),
+                                )
+                            })
                             .flex_none()
                             .h(px(34.))
                             .flex()
@@ -1101,6 +1111,7 @@ impl RenderOnce for Cascader {
                         Arc::new(id.clone()),
                         "results".into(),
                     ))
+                    .role(gpui::Role::ListBox)
                     .w(px(280.))
                     .max_h(px(274.))
                     .py(px(6.))
@@ -1115,6 +1126,9 @@ impl RenderOnce for Cascader {
                                 Arc::new(id.clone()),
                                 format!("result-{index}").into(),
                             ))
+                            .role(gpui::Role::ListBoxOption)
+                            .aria_label(labels.clone())
+                            .aria_selected(selection_paths(&selection).contains(&&path))
                             .h(px(34.))
                             .flex()
                             .items_center()

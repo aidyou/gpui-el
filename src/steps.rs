@@ -264,10 +264,17 @@ impl RenderOnce for Steps {
                 )
             })
             .collect();
+        // Keep every step reachable when the row is too dense for its viewport.
+        // Simple mode stays horizontal and scrolls; regular mode can stack.
+        let narrow = self.direction == StepsDirection::Horizontal
+            && f32::from(window.viewport_size().width)
+                < self.items.len() as f32 * self.space.unwrap_or(116.);
+        let vertical = !self.simple && (self.direction == StepsDirection::Vertical || narrow);
         let mut root = div()
             .id(self.id.clone())
             .debug_selector(|| "steps".into())
             .flex()
+            .min_w_0()
             .when(self.simple, |el| {
                 el.items_center()
                     .p(px(13.))
@@ -275,10 +282,8 @@ impl RenderOnce for Steps {
                     .rounded(px(4.))
                     .bg(rgb(theme.fill(crate::theme::Fill::Light)))
             })
-            .when(
-                !self.simple && self.direction == StepsDirection::Vertical,
-                |el| el.flex_col(),
-            );
+            .when(vertical, |el| el.flex_col())
+            .when(self.simple, |el| el.overflow_x_scroll());
         for (index, item) in self.items.iter().cloned().enumerate() {
             let Some(&status) = statuses.get(index) else {
                 continue;
@@ -308,7 +313,8 @@ impl RenderOnce for Steps {
                     .debug_selector(move || format!("step-{index}"))
                     .flex()
                     .items_center()
-                    .when(!last, |el| el.flex_1())
+                    .when(!last && !narrow, |el| el.flex_1())
+                    .when(narrow, |el| el.flex_none())
                     .child(
                         div()
                             .w(px(16.))
@@ -330,7 +336,7 @@ impl RenderOnce for Steps {
                     )
                     .child(
                         div()
-                            .text_size(px(16.))
+                            .text_size(px(crate::tokens::font_size::BASE))
                             .line_height(px(20.))
                             .when(status == StepStatus::Process, |el| {
                                 el.font_weight(gpui::FontWeight::BOLD)
@@ -358,7 +364,6 @@ impl RenderOnce for Steps {
                 root = root.child(step);
                 continue;
             }
-            let vertical = self.direction == StepsDirection::Vertical;
             let custom_icon = item.icon.is_some();
             let icon_size = if custom_icon && !vertical { 40. } else { 24. };
             let connector_fill = statuses
@@ -371,7 +376,7 @@ impl RenderOnce for Steps {
                 ))
                 .debug_selector(move || format!("step-{index}"))
                 .relative()
-                .when(self.space.is_some(), |el| {
+                .when(!narrow && self.space.is_some(), |el| {
                     if vertical {
                         el.h(px(self.space.unwrap_or(0.)))
                     } else {
@@ -451,7 +456,7 @@ impl RenderOnce for Steps {
                 })
                 .child(
                     div()
-                        .text_size(px(16.))
+                        .text_size(px(crate::tokens::font_size::BASE))
                         .line_height(if vertical { px(24.) } else { px(38.) })
                         .when(status == StepStatus::Process, |el| {
                             el.font_weight(gpui::FontWeight::BOLD)
@@ -521,7 +526,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn vertical_steps_render_titles_and_descriptions(cx: &mut gpui::TestAppContext) {
+    fn horizontal_steps_stack_only_in_a_narrow_viewport(cx: &mut gpui::TestAppContext) {
         struct Harness;
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -529,7 +534,6 @@ mod tests {
                     el_steps()
                         .id("steps")
                         .active(1)
-                        .direction(StepsDirection::Vertical)
                         .step(StepItem::new("Account").description("Create account"))
                         .step(StepItem::new("Profile").description("Fill profile"))
                         .step(StepItem::new("Done").description("Review")),
@@ -539,8 +543,15 @@ mod tests {
         let (_, view) = cx.add_window_view(|_, _| Harness);
         view.simulate_resize(gpui::size(px(800.), px(600.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(view.debug_bounds("step-0").is_some());
-        assert!(view.debug_bounds("step-1").is_some());
-        assert!(view.debug_bounds("step-2").is_some());
+        let first = view.debug_bounds("step-0").unwrap();
+        let second = view.debug_bounds("step-1").unwrap();
+        assert!(second.left() > first.left());
+        assert_eq!(second.top(), first.top());
+        view.simulate_resize(gpui::size(px(280.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let first = view.debug_bounds("step-0").unwrap();
+        let second = view.debug_bounds("step-1").unwrap();
+        assert_eq!(second.left(), first.left());
+        assert!(second.top() > first.top());
     }
 }

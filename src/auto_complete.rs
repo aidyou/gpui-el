@@ -665,6 +665,7 @@ impl RenderOnce for AutoComplete {
             .id(ElementId::NamedChild(Arc::new(id.clone()), "input".into()))
             .value(value)
             .placeholder(placeholder)
+            .combo_expanded(open)
             .size(size)
             .radius_small()
             .disabled(disabled)
@@ -792,6 +793,7 @@ impl RenderOnce for AutoComplete {
             let mut popup = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "popup".into()))
                 .debug_selector(|| "autocomplete-popup".into())
+                .role(gpui::Role::ListBox)
                 .flex()
                 .flex_col()
                 .py(px(10.))
@@ -898,6 +900,7 @@ impl RenderOnce for AutoComplete {
                         .whitespace_nowrap()
                         .truncate()
                         .text_color(rgb(theme.regular_text()))
+                        .role(gpui::Role::ListBoxOption)
                         .aria_selected(active)
                         .aria_label(option.label.clone())
                         .child(match option_render.as_ref() {

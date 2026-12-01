@@ -101,10 +101,11 @@ impl Gallery {
                     cx,
                     "pagination-small",
                     &s.pagination_small,
-                    || "el_pagination(100).small().background(true).layout(\"prev, pager, next\");".into(),
+                    || "el_pagination(100).small().compact(true).background(true).layout(\"prev, pager, next\");".into(),
                     el_pagination(100)
                         .id("pagination-small")
                         .small()
+                        .compact(true)
                         .background(true)
                         .layout("prev, pager, next"),
                 ),

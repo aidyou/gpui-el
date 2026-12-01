@@ -136,6 +136,7 @@ impl Gallery {
             el_color_picker()
                 .id("color-picker-no-clear")
                 .value(Some("#909399".into()))
+                .recent_colors(true)
                 .clearable(false)
                 .predefine(presets()),
         );
@@ -186,7 +187,7 @@ impl Gallery {
                 cx,
                 "color-picker-clear",
                 &s.color_picker_clear,
-                || "el_color_picker().clearable(false);".into(),
+                || "el_color_picker().recent_colors(true).clearable(false);".into(),
                 no_clear.into_any_element(),
             ))
             .child(

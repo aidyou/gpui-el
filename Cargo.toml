@@ -16,11 +16,11 @@ serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 tempfile = "3"
 ttf-parser = "0.25"
+unicode-segmentation = "1"
 
 [dev-dependencies]
 gpui = { package = "gpui-fast", version = "=0.1.19", features = ["test-support"] }
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", features = ["x11", "wayland"] }
-unicode-segmentation = "1"
 
 [profile.dev.package."*"]
 opt-level = 2

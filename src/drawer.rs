@@ -79,6 +79,7 @@ pub struct Drawer {
     content: AnyElement,
     footer: Option<AnyElement>,
     direction: DrawerDirection,
+    inspector: bool,
     size: Option<DrawerSize>,
     min_size: Option<f32>,
     max_size: Option<f32>,
@@ -116,6 +117,7 @@ impl Default for Drawer {
             content: div().into_any_element(),
             footer: None,
             direction: DrawerDirection::Right,
+            inspector: false,
             size: None,
             min_size: None,
             max_size: None,
@@ -171,6 +173,15 @@ impl Drawer {
 
     pub fn footer(mut self, footer: impl IntoElement) -> Self {
         self.footer = Some(footer.into_any_element());
+        self
+    }
+
+    /// Renders in the parent's layout instead of overlaying the window. Put
+    /// the inspector beside a flexible sibling; it occupies no space once closed.
+    /// Inspectors have no backdrop or focus trap. `direction` still determines
+    /// the size axis and resize edge; the parent determines the panel position.
+    pub fn inspector(mut self, enabled: bool) -> Self {
+        self.inspector = enabled;
         self
     }
 
@@ -497,6 +508,7 @@ impl RenderOnce for Drawer {
             content,
             footer,
             direction,
+            inspector,
             size,
             min_size,
             max_size,
@@ -518,15 +530,29 @@ impl RenderOnce for Drawer {
             initial_focus,
         } = self;
 
+        let modal = modal && !inspector;
         let layer_registry = layers::registry(window, cx);
-        let state = window.use_keyed_state(id.clone(), cx, DrawerState::new);
+        let state = window.use_keyed_state(id.clone(), cx, {
+            let registry = layer_registry.downgrade();
+            move |window, cx| {
+                cx.on_release(move |state: &mut DrawerState, cx| {
+                    if let (Some(registry), Some(ticket)) = (registry.upgrade(), state.layer.take())
+                    {
+                        registry.update(cx, |registry, _| registry.close_modal(ticket));
+                        cx.refresh_windows();
+                    }
+                })
+                .detach();
+                DrawerState::new(window, cx)
+            }
+        });
         let focus = state.read(cx).focus.clone();
         let theme = Theme::current(cx);
         let now = motion::elapsed();
         let duration = if Theme::motion_reduced(cx) {
             0.
         } else {
-            theme.motion_speed.scale(0.3)
+            theme.motion_speed.scale(if inspector { 0.2 } else { 0.3 })
         };
 
         if state.read(cx).target_open != open {
@@ -549,12 +575,12 @@ impl RenderOnce for Drawer {
                 }
                 state.generation
             });
-            if open && state.read(cx).layer.is_none() {
+            if open && !inspector && state.read(cx).layer.is_none() {
                 let ticket = layer_registry.update(cx, |registry, _| registry.open_modal());
                 state.update(cx, |state, _| state.layer = Some(ticket));
             }
             let handler = if open { onopen } else { onclosing };
-            if open {
+            if open && (!inspector || initial_focus.is_some()) {
                 focus.focus(window, cx);
                 if let Some(initial) = initial_focus {
                     let weak = state.downgrade();
@@ -653,9 +679,13 @@ impl RenderOnce for Drawer {
                 state.resize_start = None;
             });
         }
-        let mut size = size
-            .map(|size| size.resolve(extent))
-            .unwrap_or(extent * 0.3);
+        let mut size = size.map(|size| size.resolve(extent)).unwrap_or_else(|| {
+            if inspector {
+                px(280.).min(extent * 0.45)
+            } else {
+                extent * 0.3
+            }
+        });
         if resizable && let Some(resized) = state.read(cx).resized {
             size = px(resized);
         }
@@ -692,17 +722,21 @@ impl RenderOnce for Drawer {
             .flex_col()
             .flex_none()
             .bg(rgb(theme.background()))
-            .shadow(theme.overlay_shadow())
+            .when(!inspector, |el| {
+                el.shadow(theme.overlay_shadow()).left(dx).top(dy)
+            })
             .text_color(rgb(theme.primary_text()))
             .track_focus(&focus)
             .tab_index(isize::MIN)
             .tab_group()
             .tab_stop(false)
-            .role(gpui::Role::Dialog)
+            .role(if inspector {
+                gpui::Role::Complementary
+            } else {
+                gpui::Role::Dialog
+            })
             .when_some(label, |el, label| el.aria_label(label))
             .occlude()
-            .left(dx)
-            .top(dy)
             .capture_key_down({
                 let panel = focus.clone();
                 let end = state.read(cx).end.clone();
@@ -989,6 +1023,75 @@ impl RenderOnce for Drawer {
             );
         }
 
+        if inspector {
+            let visible_size = size * progress;
+            let resize_state = state.clone();
+            let finish_resize = state.clone();
+            return div()
+                .id(child_id("inspector"))
+                .debug_selector(|| "drawer-inspector".into())
+                .relative()
+                .flex()
+                .flex_none()
+                .overflow_hidden()
+                .when(horizontal, |el| el.w(visible_size).h_full())
+                .when(!horizontal, |el| el.flex_col().h(visible_size).w_full())
+                .child(panel)
+                .child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let state = resize_state.clone();
+                            let handler = onresize.clone();
+                            window.on_mouse_event(
+                                move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                                    if phase != gpui::DispatchPhase::Capture {
+                                        return;
+                                    }
+                                    let Some(drag) = state.read(cx).resize_start else {
+                                        return;
+                                    };
+                                    if event.pressed_button != Some(MouseButton::Left) {
+                                        state.update(cx, |state, _| state.resize_start = None);
+                                        return;
+                                    }
+                                    let next = drag_drawer_size(
+                                        direction,
+                                        drag,
+                                        f32::from(event.position.x),
+                                        f32::from(event.position.y),
+                                        f32::from(extent),
+                                        min_size,
+                                        max_size,
+                                    );
+                                    state.update(cx, |state, _| state.resized = Some(next));
+                                    if let Some(handler) = &handler {
+                                        handler(next, window, cx);
+                                    }
+                                    window.refresh();
+                                    cx.stop_propagation();
+                                },
+                            );
+                            let state = finish_resize.clone();
+                            window.on_mouse_event(
+                                move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                                    if phase == gpui::DispatchPhase::Capture
+                                        && event.button == MouseButton::Left
+                                        && state.read(cx).resize_start.is_some()
+                                    {
+                                        state.update(cx, |state, _| state.resize_start = None);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+                .into_any_element();
+        }
+
         let mut backdrop = div()
             .id(child_id("backdrop"))
             .debug_selector(|| "drawer-backdrop".into())
@@ -1222,6 +1325,48 @@ mod tests {
             ),
             350.
         );
+    }
+
+    #[gpui::test]
+    fn inspector_allocates_space_without_a_backdrop(cx: &mut gpui::TestAppContext) {
+        struct Probe;
+        impl gpui::Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .flex()
+                    .w(px(500.))
+                    .h(px(200.))
+                    .child(
+                        div()
+                            .id("work")
+                            .debug_selector(|| "inspector-work".into())
+                            .flex_1(),
+                    )
+                    .child(
+                        el_drawer()
+                            .id("inspector")
+                            .open(true)
+                            .inspector(true)
+                            .size(160.)
+                            .child("Details"),
+                    )
+            }
+        }
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| Probe);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.debug_bounds("inspector-work").unwrap().size.width,
+            px(340.)
+        );
+        assert_eq!(
+            view.debug_bounds("drawer-inspector").unwrap().size.width,
+            px(160.)
+        );
+        assert!(view.debug_bounds("drawer-backdrop").is_none());
     }
 
     #[gpui::test]

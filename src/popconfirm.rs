@@ -128,9 +128,9 @@ impl Popconfirm {
         self
     }
 
-    /// Sets a fixed popup width in logical pixels, clamped to the 150 px
-    /// minimum. Without this call the popup content sizes itself between
-    /// 180 and 320 px.
+    /// Requests a fixed popup width in logical pixels. The requested width is
+    /// at least 150 px, but the popup can shrink to fit the window. Without an
+    /// override, it sizes to the content within the desktop width limits.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width.max(150.));
         self
@@ -247,7 +247,10 @@ impl RenderOnce for Popconfirm {
                 }
             }
         }
-        let auto_width = self.width.is_none();
+        let viewport = window.viewport_size();
+        let content_width = (viewport.width - px(32.)).max(px(0.));
+        // Keep the confirmation actions outside the scrollable question.
+        let question_height = (viewport.height - px(100.)).max(px(20.));
         let confirm_focus = state.read(cx).confirm_focus.clone();
         let locale = Locale::current(cx);
         let confirm_text = self
@@ -267,14 +270,24 @@ impl RenderOnce for Popconfirm {
                     .color(self.icon_color.map_or(warning, |color| rgb(color).into())),
             );
         }
-        main = main.child(self.title);
+        main = main.child(
+            div()
+                .debug_selector(|| "popconfirm-question-text".into())
+                .min_w_0()
+                .flex_auto()
+                .whitespace_normal()
+                .child(self.title),
+        );
         let cancel_handler = self.oncancel.clone();
         let confirm_handler = self.onconfirm.clone();
         let content = div()
             .debug_selector(|| "popconfirm-content".into())
             .flex()
             .flex_col()
-            .when(auto_width, |el| el.min_w(px(180.)).max_w(px(320.)))
+            .when(self.width.is_none(), |el| {
+                el.min_w(px(180.).min(content_width))
+            })
+            .max_w(px(294.).min(content_width))
             .on_key_down({
                 let state = state.clone();
                 move |event, window, cx| {
@@ -285,11 +298,24 @@ impl RenderOnce for Popconfirm {
                     }
                 }
             })
-            .child(main)
+            .child(
+                div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(self.id.clone()),
+                        "question".into(),
+                    ))
+                    .debug_selector(|| "popconfirm-question".into())
+                    .min_w_0()
+                    .max_h(question_height)
+                    .overflow_y_scroll()
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                    .child(main),
+            )
             .child(
                 div()
                     .mt(px(8.))
                     .flex()
+                    .flex_wrap()
                     .justify_end()
                     .gap(px(8.))
                     .child(
@@ -459,6 +485,48 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(cancelled.get(), 1);
         assert!(view.debug_bounds("tooltip-popup").is_none());
+    }
+
+    #[gpui::test]
+    fn long_confirmation_keeps_actions_inside_a_small_viewport(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().child(
+                    el_popconfirm()
+                        .id("long-confirm")
+                        .visible(true)
+                        .title(format!(
+                            "{} {}",
+                            "请确认此操作。".repeat(40),
+                            "X".repeat(210)
+                        ))
+                        .child(el_button().id("long-trigger").label("Open")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(225.), px(190.)));
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let question = view.debug_bounds("popconfirm-question").unwrap();
+        let text = view.debug_bounds("popconfirm-question-text").unwrap();
+        assert!(
+            text.size.height > question.size.height,
+            "long text should wrap and scroll"
+        );
+        for selector in ["tooltip-popup", "popconfirm-confirm", "popconfirm-cancel"] {
+            let bounds = view.debug_bounds(selector).expect(selector);
+            assert!(
+                bounds.left() >= px(0.) && bounds.right() <= px(225.),
+                "{selector}: {bounds:?}"
+            );
+            assert!(
+                bounds.top() >= px(0.) && bounds.bottom() <= px(190.),
+                "{selector}: {bounds:?}"
+            );
+        }
     }
 
     #[gpui::test]

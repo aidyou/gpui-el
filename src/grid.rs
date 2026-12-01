@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Div, IntoElement, ParentElement, RenderOnce, Window, div, prelude::*, px,
-    relative,
+    AnyElement, App, Div, ElementId, IntoElement, ParentElement, RenderOnce, Window, canvas, div,
+    prelude::*, px, relative,
 };
 
 pub fn el_row() -> Row {
@@ -37,6 +37,7 @@ pub struct Row {
     justify: RowJustify,
     align: RowAlign,
     columns: Vec<Col>,
+    container_id: Option<ElementId>,
 }
 
 impl Row {
@@ -65,13 +66,28 @@ impl Row {
         self.columns.extend(cols);
         self
     }
+    /// Resolves column breakpoints against the laid-out row, not the window.
+    /// Use a stable ID unique among sibling container queries.
+    pub fn container_query(mut self, id: impl Into<ElementId>) -> Self {
+        self.container_id = Some(id.into());
+        self
+    }
 }
 
 impl RenderOnce for Row {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let half = self.gutter / 2.;
-        div()
+        let owner = window.current_view();
+        let measurement = self.container_id.map(|id| {
+            let width = window.use_keyed_state(id.clone(), cx, |_, _| 0_f32);
+            (id, width)
+        });
+        let width = measurement.as_ref().map_or_else(
+            || f32::from(window.viewport_size().width),
+            |(_, width)| *width.read(cx),
+        );
+        let row = div()
+            .relative()
             .flex()
             .flex_wrap()
             .mx(px(-half))
@@ -93,8 +109,35 @@ impl RenderOnce for Row {
                 self.columns
                     .into_iter()
                     .filter_map(|col| col.resolve(width, half)),
-            )
+            );
+        match measurement {
+            Some((id, measured)) => row
+                .id(id)
+                .child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            let width = (f32::from(bounds.size.width) - 2. * half).max(0.);
+                            if breakpoint_count(width) != breakpoint_count(*measured.read(cx)) {
+                                measured.update(cx, |value, _| *value = width);
+                                cx.notify(owner);
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element(),
+            None => row.into_any_element(),
+        }
     }
+}
+
+const BREAKPOINTS: [f32; 4] = [768., 992., 1200., 1920.];
+
+fn breakpoint_count(width: f32) -> usize {
+    BREAKPOINTS.partition_point(|threshold| width >= *threshold)
 }
 
 /// Optional overrides at one breakpoint. Unspecified properties inherit the preceding breakpoint.
@@ -169,19 +212,13 @@ impl Col {
 
     fn at(&self, width: f32) -> ColSpec {
         let mut spec = self.base;
-        let applies = [
-            width < 768.,
-            width >= 768.,
-            width >= 992.,
-            width >= 1200.,
-            width >= 1920.,
-        ];
-        for (next, _) in self
-            .breakpoints
-            .iter()
-            .zip(applies)
-            .filter(|(_, applies)| *applies)
-        {
+        let count = breakpoint_count(width);
+        let active = if count == 0 {
+            &self.breakpoints[..1]
+        } else {
+            self.breakpoints.get(1..=count).unwrap_or_default()
+        };
+        for next in active {
             spec = ColSpec {
                 span: next.span.or(spec.span),
                 offset: next.offset.or(spec.offset),
@@ -306,6 +343,57 @@ mod tests {
                 (0., 80., 120.),
                 (120., 90., 120.),
             ]
+        );
+    }
+
+    #[gpui::test]
+    fn container_queries_follow_the_row_in_a_wide_window(cx: &mut gpui::TestAppContext) {
+        struct Probe;
+        impl gpui::Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div().w(px(400.)).child(
+                            el_row().container_query("narrow-row").col(
+                                el_col().xs(24).sm(12).child(
+                                    div()
+                                        .id("narrow-child")
+                                        .debug_selector(|| "narrow-child".into())
+                                        .w_full()
+                                        .h(px(20.)),
+                                ),
+                            ),
+                        ),
+                    )
+                    .child(
+                        div().w(px(800.)).child(
+                            el_row().container_query("wide-row").col(
+                                el_col().xs(24).sm(12).child(
+                                    div()
+                                        .id("wide-child")
+                                        .debug_selector(|| "wide-child".into())
+                                        .w_full()
+                                        .h(px(20.)),
+                                ),
+                            ),
+                        ),
+                    )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Probe);
+        view.simulate_resize(gpui::size(px(1100.), px(600.)));
+        for _ in 0..2 {
+            view.update(|w, cx| w.draw(cx).clear(cx));
+        }
+        assert_eq!(
+            view.debug_bounds("narrow-child").unwrap().size.width,
+            px(400.)
+        );
+        assert_eq!(
+            view.debug_bounds("wide-child").unwrap().size.width,
+            px(400.)
         );
     }
 

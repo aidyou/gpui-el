@@ -6,8 +6,9 @@
 //! countdown progress bar.
 //!
 //! Accessibility: each notification exposes `Role::Alert`; the title names it
-//! and the message stays available as content. Use a zero duration when the
-//! notification must not disappear before it is read.
+//! and the message stays available as content. The timer pauses when a
+//! control inside the notification receives focus. Use a zero duration
+//! when the notification must not disappear before it is read.
 
 use std::{
     collections::BTreeMap,
@@ -21,10 +22,22 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use crate::{FeedbackType, Locale, Theme, el_button, el_icon, layers};
+use crate::{FeedbackType, Locale, Theme, el_button, el_icon, layers, message::feedback_focus};
 
 /// Notification corner placement.
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum NotificationPosition {
     TopLeft,
     #[default]
@@ -88,6 +101,12 @@ impl NotificationOptions {
         self
     }
 
+    /// Keeps the notification visible until dismissed and adds a close button.
+    /// This is an in-window lifetime policy, not storage across application runs.
+    pub fn persistent(self) -> Self {
+        self.duration(Duration::ZERO).show_close(true)
+    }
+
     pub fn duration(mut self, duration: Duration) -> Self {
         self.duration = duration;
         self
@@ -129,16 +148,43 @@ impl NotificationOptions {
     }
 }
 
+/// Data the host can save and restore across runs. Callbacks and timers are
+/// deliberately excluded; the host owns storage, action routing and retention.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NotificationRecord {
+    pub title: Option<String>,
+    pub message: String,
+    pub kind: Option<FeedbackType>,
+    pub position: NotificationPosition,
+}
+
+impl NotificationRecord {
+    /// Restores a dismissible notification without starting a timer.
+    pub fn into_options(self) -> NotificationOptions {
+        let mut options = NotificationOptions::new(self.message)
+            .persistent()
+            .position(self.position);
+        options.title = self.title.map(Into::into);
+        options.kind = self.kind;
+        options
+    }
+}
+
 struct NotificationItem {
     id: u64,
     options: NotificationOptions,
     remaining: Duration,
     started_at: Option<Instant>,
     hovered: bool,
+    focused: bool,
     close_task: Option<gpui::Task<()>>,
 }
 
 impl NotificationItem {
+    fn paused(&self) -> bool {
+        self.focused || (self.hovered && self.options.pause_on_hover)
+    }
+
     fn remaining_now(&self) -> Duration {
         self.remaining.saturating_sub(
             self.started_at
@@ -169,6 +215,7 @@ impl NotificationState {
             options,
             started_at: None,
             hovered: false,
+            focused: false,
             close_task: None,
         });
         let duration = self
@@ -186,7 +233,7 @@ impl NotificationState {
             return;
         };
         item.close_task.take();
-        if duration.is_zero() {
+        if item.options.duration.is_zero() || item.paused() {
             item.started_at = None;
             return;
         }
@@ -225,22 +272,56 @@ impl NotificationState {
     }
 
     pub fn set_hovered(&mut self, id: u64, hovered: bool, cx: &mut gpui::Context<Self>) {
+        self.update_pause(id, Some(hovered), None, cx);
+    }
+
+    fn update_pause(
+        &mut self,
+        id: u64,
+        hover: Option<bool>,
+        focus: Option<bool>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
             return;
         };
-        if item.hovered == hovered {
-            return;
+        let was_paused = item.paused();
+        if let Some(hover) = hover {
+            item.hovered = hover;
         }
-        item.hovered = hovered;
-        if hovered && item.options.pause_on_hover {
-            item.remaining = item.remaining_now();
-            item.started_at = None;
-            item.close_task.take();
-        } else if !hovered && item.options.pause_on_hover {
-            let remaining = item.remaining;
-            self.schedule_close(id, remaining, cx);
+        if let Some(focus) = focus {
+            item.focused = focus;
+        }
+        match (was_paused, item.paused()) {
+            (false, true) => {
+                item.remaining = item.remaining_now();
+                item.started_at = None;
+                item.close_task.take();
+            }
+            (true, false) => {
+                let remaining = item.remaining;
+                self.schedule_close(id, remaining, cx);
+            }
+            _ => return,
         }
         cx.notify();
+    }
+
+    /// Returns a snapshot of undismissed, non-expiring notifications. Save it
+    /// in host-owned storage and restore each record into an empty queue via
+    /// [`NotificationRecord::into_options`] and [`Self::push`]. Re-save after a
+    /// dismissal so that dismissed notifications do not return on restart.
+    pub fn persistent_records(&self) -> Vec<NotificationRecord> {
+        self.items
+            .iter()
+            .filter(|item| item.options.duration.is_zero())
+            .map(|item| NotificationRecord {
+                title: item.options.title.as_ref().map(ToString::to_string),
+                message: item.options.message.to_string(),
+                kind: item.options.kind,
+                position: item.options.position,
+            })
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -289,16 +370,19 @@ impl RenderOnce for NotificationStack {
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let viewport = window.viewport_size();
-        let mut groups: BTreeMap<NotificationPosition, Vec<&NotificationItem>> = BTreeMap::new();
+        let mut groups = BTreeMap::<NotificationPosition, Vec<_>>::new();
         for item in &items.items {
-            groups.entry(item.options.position).or_default().push(item);
+            groups.entry(item.options.position).or_default().push((
+                item.id,
+                item.options.clone(),
+                item.remaining_now(),
+            ));
         }
-        if items.items.iter().any(|item| {
-            item.options.progress
-                && !item.options.duration.is_zero()
-                && item.started_at.is_some()
-                && !item.hovered
-        }) {
+        if items
+            .items
+            .iter()
+            .any(|item| item.options.progress && item.started_at.is_some())
+        {
             window.request_animation_frame();
         }
         let mut root = div()
@@ -307,7 +391,10 @@ impl RenderOnce for NotificationStack {
             .absolute()
             .inset_0();
         for (position, items) in groups {
-            let offset = items.first().map(|item| item.options.offset).unwrap_or(0.);
+            let offset = items
+                .first()
+                .map(|(_, options, _)| options.offset)
+                .unwrap_or(0.);
             let mut stack = div()
                 .absolute()
                 .inset_0()
@@ -320,8 +407,19 @@ impl RenderOnce for NotificationStack {
                 .when(!position.is_bottom(), |el| {
                     el.justify_start().pt(px(offset))
                 });
-            for item in items {
-                let options = &item.options;
+            for (id, options, remaining) in items {
+                let focus_id =
+                    ElementId::NamedChild(Arc::new(self.id.clone()), format!("focus-{id}").into());
+                let focus = feedback_focus(focus_id, window, cx, {
+                    let queue = self.state.downgrade();
+                    move |focused, cx| {
+                        if let Some(queue) = queue.upgrade() {
+                            queue.update(cx, |state, cx| {
+                                state.update_pause(id, None, Some(focused), cx)
+                            });
+                        }
+                    }
+                });
                 let color = options
                     .kind
                     .map(|kind| kind.color(&theme))
@@ -329,8 +427,10 @@ impl RenderOnce for NotificationStack {
                 let mut notification = div()
                     .id(ElementId::NamedChild(
                         Arc::new(self.id.clone()),
-                        format!("notification-{}", item.id).into(),
+                        format!("notification-{id}").into(),
                     ))
+                    .track_focus(&focus)
+                    .tab_stop(false)
                     .relative()
                     .w(px(330.))
                     .max_w(viewport.width - px(32.))
@@ -357,7 +457,6 @@ impl RenderOnce for NotificationStack {
                     )
                     .on_hover({
                         let state = self.state.clone();
-                        let id = item.id;
                         move |hovered, _, cx| {
                             state.update(cx, |state, cx| state.set_hovered(id, *hovered, cx))
                         }
@@ -406,7 +505,7 @@ impl RenderOnce for NotificationStack {
                             el_button()
                                 .id(ElementId::NamedChild(
                                     Arc::new(self.id.clone()),
-                                    format!("close-{}", item.id).into(),
+                                    format!("close-{id}").into(),
                                 ))
                                 .text()
                                 .small()
@@ -414,7 +513,6 @@ impl RenderOnce for NotificationStack {
                                 .accessibility_label(locale.tag_close())
                                 .onclick({
                                     let state = self.state.clone();
-                                    let id = item.id;
                                     move |_, _, cx| {
                                         state.update(cx, |state, cx| state.close(id, cx))
                                     }
@@ -423,9 +521,8 @@ impl RenderOnce for NotificationStack {
                     );
                 }
                 if options.progress && !options.duration.is_zero() {
-                    let percentage = (item.remaining_now().as_secs_f32()
-                        / options.duration.as_secs_f32())
-                    .clamp(0., 1.);
+                    let percentage =
+                        (remaining.as_secs_f32() / options.duration.as_secs_f32()).clamp(0., 1.);
                     notification = notification.child(
                         div()
                             .absolute()
@@ -449,6 +546,85 @@ impl RenderOnce for NotificationStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn closing_control_focus_and_hover_independently_hold_the_timer(cx: &mut gpui::TestAppContext) {
+        struct Harness(Entity<NotificationState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(el_notification_stack(self.0.clone()))
+            }
+        }
+        let queue = cx.update(NotificationState::new);
+        let id = queue.update(cx, |state, cx| {
+            state.push(
+                NotificationOptions::new("Saved").duration(Duration::from_secs(1)),
+                cx,
+            )
+        });
+        let (_, view) = cx.add_window_view(|_, _| Harness(queue.clone()));
+        view.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        view.run_until_parked();
+        view.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        view.run_until_parked();
+        view.update(|window, cx| {
+            assert!(queue.read(cx).items[0].focused);
+            queue.update(cx, |state, cx| state.set_hovered(id, true, cx));
+            window.blur(cx);
+            window.draw(cx).clear(cx);
+        });
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        view.update(|_, cx| {
+            assert!(!queue.read(cx).is_empty());
+            queue.update(cx, |state, cx| state.set_hovered(id, false, cx));
+        });
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        assert!(view.update(|_, cx| queue.read(cx).is_empty()));
+    }
+
+    #[gpui::test]
+    fn persistent_records_round_trip_without_reviving_dismissed_or_timed_items(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let source = cx.update(NotificationState::new);
+        let record = source.update(cx, |state, cx| {
+            let dismissed = state.push(NotificationOptions::new("Dismissed").persistent(), cx);
+            state.push(NotificationOptions::new("Transient"), cx);
+            state.push(
+                NotificationOptions::new("Needs attention")
+                    .title("Warning")
+                    .kind(FeedbackType::Warning)
+                    .position(NotificationPosition::BottomLeft)
+                    .persistent(),
+                cx,
+            );
+            state.close(dismissed, cx);
+            let records = state.persistent_records();
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].message, "Needs attention");
+            serde_yaml_ng::to_string(&records).unwrap()
+        });
+        let records: Vec<NotificationRecord> = serde_yaml_ng::from_str(&record).unwrap();
+        let restored = cx.update(NotificationState::new);
+        restored.update(cx, |state, cx| {
+            state.push(records[0].clone().into_options(), cx);
+        });
+        cx.executor().advance_clock(Duration::from_secs(10));
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(restored.read(cx).persistent_records(), records));
+    }
 
     #[gpui::test]
     fn auto_close_zero_duration_and_hover_pause(cx: &mut gpui::TestAppContext) {

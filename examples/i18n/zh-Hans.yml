@@ -48,7 +48,7 @@ grid_mixed: 混合布局
 grid_offset: 列偏移与移位
 grid_alignment: 对齐方式
 grid_responsive: 响应式布局
-grid_resize: 调整窗口宽度，查看列宽如何随视口断点变化。
+grid_resize: 调整窗口宽度，查看列宽如何随行容器的断点变化。
 vertical_menu: 可折叠侧栏
 horizontal_menu: 横向菜单与溢出
 menu_nested: 多级子菜单与分组
@@ -566,7 +566,10 @@ tree_select_intro: 从可展开的树中选择单个或多个节点值，支持�
 tree_intro: 在可展开的文件/设置树中浏览和选择节点，支持键盘导航与仅构建可见行。
 message_box_intro: 用基于 Dialog 的消息框确认或取消当前操作。
 scenario_form_intro: 嵌套模态与带校验、焦点恢复的表单工作流。
-scenario_table_intro: 5,000 行筛选、选择、复制与虚拟滚动表格。
+scenario_table_intro: 筛选、选择和复制虚拟表格中的内容，可切换数据规模进行桌面压测。
+scenario_dataset: 数据规模
+scenario_column: 列
+scenario_long_text: 这是一段用于验证桌面表格滚动和跨单元格文字选择的长中文示例。
 scenario_form_page: 嵌套模态 + 表单
 scenario_table_page: 大数据表格
 scenario_nested: 嵌套模态 + 表单

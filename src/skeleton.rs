@@ -273,15 +273,15 @@ impl SkeletonItem {
     }
 }
 
-fn shimmer_left(phase: f32) -> f32 {
-    phase * 1.4 - 0.25
+fn pulse_opacity(phase: f32) -> f32 {
+    (1. - (phase * std::f32::consts::TAU).cos()) * 0.18
 }
 
 impl RenderOnce for SkeletonItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let base: gpui::Hsla = rgb(theme.fill(crate::theme::Fill::Base)).into();
-        let highlight = rgb(theme.fill(crate::theme::Fill::Dark)).opacity(0.65);
+        let highlight = rgb(theme.fill(crate::theme::Fill::Dark));
         let (width, height, radius) = self.metrics();
         let animate = self.animated && !Theme::motion_reduced(cx) && window.is_window_active();
         let phase = animate.then(|| {
@@ -308,10 +308,8 @@ impl RenderOnce for SkeletonItem {
             root = root.child(
                 div()
                     .absolute()
-                    .left(relative(shimmer_left(phase)))
-                    .w(relative(0.25))
-                    .h_full()
-                    .bg(highlight),
+                    .inset_0()
+                    .bg(highlight.opacity(pulse_opacity(phase))),
             );
         }
         if self.variant == SkeletonVariant::Image {
@@ -369,10 +367,10 @@ mod tests {
     }
 
     #[test]
-    fn shimmer_stays_outside_then_crosses_the_placeholder() {
-        assert_eq!(shimmer_left(0.), -0.25);
-        assert!(shimmer_left(0.5) > 0. && shimmer_left(0.5) < 1.);
-        assert!(shimmer_left(1.) > 1.);
+    fn pulse_is_subtle_and_returns_to_base_at_loop_boundary() {
+        assert_eq!(pulse_opacity(0.), 0.);
+        assert!(pulse_opacity(0.5) <= 0.36 && pulse_opacity(0.5) > 0.);
+        assert_eq!(pulse_opacity(1.), 0.);
     }
 
     struct Harness {

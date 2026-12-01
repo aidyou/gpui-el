@@ -137,7 +137,7 @@ impl Gallery {
                 0.
             })
             .chrome_inset(tokens::titlebar::HEIGHT)
-            .backdrop_radius(tokens::radius::WINDOW as f32)
+            .backdrop_radius(tokens::radius::WINDOW)
             .kind(self.message_box.kind)
             .title(s.message_box_page.as_str())
             .message(if s.message_box_basic == "Basic confirmation" {

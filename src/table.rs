@@ -1225,6 +1225,8 @@ pub struct Table<T: 'static> {
     stripe: bool,
     border: bool,
     show_header: bool,
+    columns_resizable: bool,
+    columns_reorderable: bool,
     height: Option<f32>,
     max_height: Option<f32>,
     empty: Option<AnyElement>,
@@ -1232,6 +1234,8 @@ pub struct Table<T: 'static> {
     row_height: Option<RowHeight<T>>,
     span_method: Option<SpanMethod<T>>,
     onrowclick: Option<RowClick<T>>,
+    onrowdblclick: Option<RowClick<T>>,
+    onrowcontextmenu: Option<RowClick<T>>,
     row_key: Option<RowKey<T>>,
     default_sort: Option<TableSort>,
     controlled_sort: Option<Option<TableSort>>,
@@ -1280,6 +1284,8 @@ impl<T: 'static> Table<T> {
             stripe: false,
             border: false,
             show_header: true,
+            columns_resizable: false,
+            columns_reorderable: false,
             height: None,
             max_height: None,
             empty: None,
@@ -1287,6 +1293,8 @@ impl<T: 'static> Table<T> {
             row_height: None,
             span_method: None,
             onrowclick: None,
+            onrowdblclick: None,
+            onrowcontextmenu: None,
             row_key: None,
             default_sort: None,
             controlled_sort: None,
@@ -1452,6 +1460,22 @@ impl<T: 'static> Table<T> {
         self
     }
 
+    /// Enables per-table column width adjustment by dragging the header edge.
+    /// The edge is also keyboard accessible with Left/Right. Merged-cell
+    /// tables retain their declared widths.
+    pub fn columns_resizable(mut self, enabled: bool) -> Self {
+        self.columns_resizable = enabled;
+        self
+    }
+
+    /// Enables reordering via a header grip or its Left/Right keys. Fixed
+    /// columns stay in their pane; tree tables keep the first column in place.
+    /// Visual order does not change callback indices, selection, or export.
+    pub fn columns_reorderable(mut self, enabled: bool) -> Self {
+        self.columns_reorderable = enabled;
+        self
+    }
+
     pub fn show_header(mut self, show_header: bool) -> Self {
         self.show_header = show_header;
         self
@@ -1514,6 +1538,25 @@ impl<T: 'static> Table<T> {
         span: impl Fn(&T, usize, usize) -> Option<CellSpan> + 'static,
     ) -> Self {
         self.span_method = Some(Rc::new(span));
+        self
+    }
+
+    /// Handles a pointer double-click without changing the single-click contract.
+    pub fn onrowdblclick(
+        mut self,
+        handler: impl Fn(&T, usize, &ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.onrowdblclick = Some(Rc::new(handler));
+        self
+    }
+
+    /// Requests a host-owned context menu on secondary click or the menu key
+    /// (Shift+F10). For a keyboard request `event.mouse_position()` is `None`.
+    pub fn onrowcontextmenu(
+        mut self,
+        handler: impl Fn(&T, usize, &ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.onrowcontextmenu = Some(Rc::new(handler));
         self
     }
 
@@ -1801,6 +1844,258 @@ fn selection_box(
         })
 }
 
+#[derive(Clone, PartialEq)]
+struct ColumnSpec(SharedString, Option<f32>, Option<f32>, Option<TableFixed>);
+
+#[derive(Default)]
+struct ColumnLayout {
+    schema: Vec<ColumnSpec>,
+    widths: HashMap<usize, f32>,
+    order: Vec<usize>,
+    drag: Option<ColumnDrag>,
+}
+
+#[derive(Clone, Copy)]
+enum ColumnDrag {
+    Resize {
+        index: usize,
+        x: Pixels,
+        width: f32,
+        original: Option<f32>,
+        direction: f32,
+        min: f32,
+        max: f32,
+    },
+    Reorder {
+        index: usize,
+        part: &'static str,
+        x: Pixels,
+    },
+}
+
+type ColumnBounds = Rc<RefCell<HashMap<usize, ColumnGeometry>>>;
+
+struct ColumnGeometry {
+    part: &'static str,
+    visible: Bounds<Pixels>,
+    width: Pixels,
+}
+
+impl ColumnLayout {
+    fn move_to(&mut self, source: usize, target: usize) {
+        if source != target
+            && let (Some(from), Some(to)) = (
+                self.order.iter().position(|i| *i == source),
+                self.order.iter().position(|i| *i == target),
+            )
+        {
+            self.order.remove(from);
+            self.order.insert(to, source);
+        }
+    }
+
+    fn cancel(&mut self) -> bool {
+        let drag = self.drag.take();
+        if let Some(ColumnDrag::Resize {
+            index, original, ..
+        }) = drag
+        {
+            if let Some(width) = original {
+                self.widths.insert(index, width);
+            } else {
+                self.widths.remove(&index);
+            }
+        }
+        drag.is_some()
+    }
+}
+
+#[derive(Clone)]
+struct ColumnControls {
+    layout: Entity<ColumnLayout>,
+    bounds: ColumnBounds,
+    resize: bool,
+    reorder: bool,
+    lock_first: bool,
+    locale: Locale,
+    owner: gpui::EntityId,
+}
+
+fn column_control(
+    table: &ElementId,
+    index: usize,
+    part: &'static str,
+    label: &SharedString,
+    minimum: f32,
+    controls: &ColumnControls,
+    theme: &Theme,
+) -> impl IntoElement {
+    let focus = theme.colors().focus;
+    let direction = if part == "right" { -1. } else { 1. };
+    let mut root = div().absolute().inset_0().child(
+        gpui::canvas(
+            {
+                let bounds = controls.bounds.clone();
+                move |area, window, _| {
+                    let visible = area.intersect(&window.content_mask().bounds);
+                    if visible.size.width > px(0.) && visible.size.height > px(0.) {
+                        bounds.borrow_mut().insert(
+                            index,
+                            ColumnGeometry {
+                                part,
+                                visible,
+                                width: area.size.width,
+                            },
+                        );
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .size_full(),
+    );
+    for resize in [true, false] {
+        if (resize && !controls.resize)
+            || (!resize && (!controls.reorder || controls.lock_first && index == 0))
+        {
+            continue;
+        }
+        let labels = controls.locale.table_messages();
+        let name = if resize {
+            &labels.resize_column
+        } else {
+            &labels.move_column
+        };
+        let id = ElementId::NamedChild(
+            Arc::new(table.clone()),
+            format!("column-{resize}-{index}").into(),
+        );
+        let controls = controls.clone();
+        let mouse = controls.clone();
+        let grip = div()
+            .id(id)
+            .debug_selector(move || format!("table-column-{resize}-{index}"))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(if resize { 8. } else { 16. }))
+            .when(direction > 0., |el| {
+                el.right(px(if resize { 0. } else { 8. }))
+            })
+            .when(direction < 0., |el| {
+                el.left(px(if resize { 0. } else { 8. }))
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .role(if resize {
+                gpui::Role::Splitter
+            } else {
+                gpui::Role::Button
+            })
+            .aria_label(format!("{name}: {label}"))
+            .aria_keyshortcuts("ArrowLeft ArrowRight")
+            .focusable()
+            .tab_stop(true)
+            .when(resize, |el| el.cursor(gpui::CursorStyle::ResizeLeftRight))
+            .when(!resize, |el| {
+                el.cursor(gpui::CursorStyle::OpenHand)
+                    .child(crate::el_icon("rank").size(12.))
+            })
+            .hover(move |style| style.bg(focus.opacity(0.15)))
+            .focus_visible(move |style| style.bg(focus.opacity(0.25)))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                let Some(actual_width) = mouse
+                    .bounds
+                    .borrow()
+                    .get(&index)
+                    .map(|geometry| geometry.width)
+                else {
+                    return;
+                };
+                let width = mouse
+                    .layout
+                    .read(cx)
+                    .widths
+                    .get(&index)
+                    .copied()
+                    .unwrap_or_else(|| f32::from(actual_width));
+                let max = f32::from(window.viewport_size().width)
+                    .max(width)
+                    .max(minimum);
+                mouse.layout.update(cx, |state, _| {
+                    state.cancel();
+                    state.drag = Some(if resize {
+                        ColumnDrag::Resize {
+                            index,
+                            x: event.position.x,
+                            width,
+                            original: state.widths.get(&index).copied(),
+                            direction,
+                            min: minimum,
+                            max,
+                        }
+                    } else {
+                        ColumnDrag::Reorder {
+                            index,
+                            part,
+                            x: event.position.x,
+                        }
+                    });
+                });
+                cx.stop_propagation();
+            })
+            .on_key_down(move |event, window, cx| {
+                let step = match event.keystroke.key.as_str() {
+                    "left" => -1.,
+                    "right" => 1.,
+                    _ => return,
+                };
+                let bounds = controls.bounds.borrow();
+                let Some(geometry) = bounds.get(&index) else {
+                    return;
+                };
+                let max = f32::from(window.viewport_size().width).max(minimum);
+                controls.layout.update(cx, |state, _| {
+                    if resize {
+                        let width = state
+                            .widths
+                            .get(&index)
+                            .copied()
+                            .unwrap_or_else(|| f32::from(geometry.width));
+                        state.widths.insert(
+                            index,
+                            (width + step * direction * 8.).clamp(minimum, max.max(width)),
+                        );
+                    } else {
+                        let group: Vec<_> = state
+                            .order
+                            .iter()
+                            .copied()
+                            .filter(|i| {
+                                !(controls.lock_first && *i == 0)
+                                    && bounds.get(i).is_some_and(|geometry| geometry.part == part)
+                            })
+                            .collect();
+                        if let Some(position) = group.iter().position(|i| *i == index)
+                            && let Some(target) = position
+                                .checked_add_signed(step as isize)
+                                .and_then(|at| group.get(at))
+                        {
+                            state.move_to(index, *target);
+                        }
+                    }
+                });
+                cx.notify(controls.owner);
+                window.prevent_default();
+                cx.stop_propagation();
+                window.refresh();
+            });
+        root = root.child(grip);
+    }
+    root
+}
+
 fn header_cell<T: 'static>(
     table: &ElementId,
     column_index: usize,
@@ -1809,7 +2104,7 @@ fn header_cell<T: 'static>(
     size: TableSize,
     theme: &Theme,
     sorting: Option<&SortHeader<T>>,
-) -> impl IntoElement {
+) -> gpui::Stateful<Div> {
     let line = rgb(theme.border_lighter());
     let align = column.header_align.unwrap_or(column.align);
     // Theme Chalk uses weight 600 in `--el-text-color-secondary`; native font
@@ -2074,6 +2369,8 @@ impl<T: 'static> RenderOnce for Table<T> {
             stripe: striped,
             border: bordered,
             show_header,
+            columns_resizable,
+            columns_reorderable,
             height,
             max_height,
             empty,
@@ -2081,6 +2378,8 @@ impl<T: 'static> RenderOnce for Table<T> {
             row_height,
             span_method,
             onrowclick,
+            onrowdblclick,
+            onrowcontextmenu,
             row_key,
             default_sort,
             controlled_sort,
@@ -2121,39 +2420,118 @@ impl<T: 'static> RenderOnce for Table<T> {
             && !summary_on
             && row_height.is_none()
             && span_method.is_none();
-        let all_indices: Vec<usize> = (0..columns.len()).collect();
+        let resize_columns = show_header && columns_resizable && span_method.is_none();
+        let reorder_columns = show_header && columns_reorderable && span_method.is_none();
+        let controls = (resize_columns || reorder_columns).then(|| {
+            let layout = window.use_keyed_state(
+                ElementId::NamedChild(Arc::new(key.clone()), "column-layout".into()),
+                cx,
+                |window, cx: &mut gpui::Context<ColumnLayout>| {
+                    cx.observe_window_activation(window, move |state, window, cx| {
+                        if !window.is_window_active() && state.cancel() {
+                            App::notify(cx, owner);
+                            window.refresh();
+                        }
+                    })
+                    .detach();
+                    ColumnLayout::default()
+                },
+            );
+            let schema = columns
+                .iter()
+                .map(|c| ColumnSpec(c.label.clone(), c.width, c.min_width, c.fixed))
+                .collect::<Vec<_>>();
+            layout.update(cx, |state, _| {
+                if state.schema != schema {
+                    *state = ColumnLayout {
+                        order: (0..schema.len()).collect(),
+                        schema,
+                        ..Default::default()
+                    };
+                }
+                if !resize_columns {
+                    state.widths.clear();
+                }
+                if !reorder_columns {
+                    state.order.sort_unstable();
+                }
+            });
+            ColumnControls {
+                layout,
+                bounds: Rc::default(),
+                resize: resize_columns,
+                reorder: reorder_columns,
+                lock_first: tree_on,
+                locale: Locale::current(cx),
+                owner,
+            }
+        });
+        let overrides = Rc::new(
+            controls
+                .as_ref()
+                .map(|c| c.layout.read(cx).widths.clone())
+                .unwrap_or_default(),
+        );
+        let all_indices: Vec<usize> = controls
+            .as_ref()
+            .map(|c| c.layout.read(cx).order.clone())
+            .unwrap_or_else(|| (0..columns.len()).collect());
         let summary_indices = all_indices.clone();
-        let left_indices: Vec<usize> = (0..columns.len())
+        let left_indices: Vec<usize> = all_indices
+            .iter()
+            .copied()
             .filter(|index| {
                 columns.get(*index).is_some_and(|column| {
                     column.fixed == Some(TableFixed::Left) && column.width.is_some()
                 })
             })
             .collect();
-        let right_indices: Vec<usize> = (0..columns.len())
+        let right_indices: Vec<usize> = all_indices
+            .iter()
+            .copied()
             .filter(|index| {
                 columns.get(*index).is_some_and(|column| {
                     column.fixed == Some(TableFixed::Right) && column.width.is_some()
                 })
             })
             .collect();
-        let center_indices: Vec<usize> = (0..columns.len())
+        let center_indices: Vec<usize> = all_indices
+            .iter()
+            .copied()
             .filter(|index| !left_indices.contains(index) && !right_indices.contains(index))
             .collect();
         let selection_on_left = split && row_mode != TableRowSelection::None;
         let left_width = left_indices
             .iter()
-            .filter_map(|index| columns.get(*index).and_then(|column| column.width))
+            .filter_map(|index| {
+                overrides
+                    .get(index)
+                    .copied()
+                    .or_else(|| columns.get(*index).and_then(|column| column.width))
+            })
             .sum::<f32>()
             + if selection_on_left { 40. } else { 0. };
         let right_width = right_indices
             .iter()
-            .filter_map(|index| columns.get(*index).and_then(|column| column.width))
+            .filter_map(|index| {
+                overrides
+                    .get(index)
+                    .copied()
+                    .or_else(|| columns.get(*index).and_then(|column| column.width))
+            })
             .sum::<f32>();
         let center_width = center_indices
             .iter()
-            .filter_map(|index| columns.get(*index))
-            .map(|column| column.width.or(column.min_width).unwrap_or(0.))
+            .filter_map(|index| {
+                columns.get(*index).map(|c| {
+                    overrides
+                        .get(index)
+                        .copied()
+                        .or(c.width)
+                        .or(c.min_width)
+                        .unwrap_or(0.)
+                })
+            })
             .sum::<f32>();
         let split_row_height = 24. + size.vertical_padding() * 2.;
         let theme = Theme::current(cx);
@@ -2313,13 +2691,14 @@ impl<T: 'static> RenderOnce for Table<T> {
                 |_, cx| Selection::new(cx),
             )
         });
-        let row_state = (row_mode != TableRowSelection::None).then(|| {
-            window.use_keyed_state(
-                ElementId::NamedChild(Arc::new(key.clone()), "row-selection".into()),
-                cx,
-                |_, cx| RowSelectionState::new(cx),
-            )
-        });
+        let row_state =
+            (row_mode != TableRowSelection::None || onrowcontextmenu.is_some()).then(|| {
+                window.use_keyed_state(
+                    ElementId::NamedChild(Arc::new(key.clone()), "row-selection".into()),
+                    cx,
+                    |_, cx| RowSelectionState::new(cx),
+                )
+            });
         if let (Some(state), Some(controlled)) = (&row_state, &selected_rows) {
             state.update(cx, |state, _| {
                 state.set_selected(controlled.as_ref().clone());
@@ -2497,19 +2876,36 @@ impl<T: 'static> RenderOnce for Table<T> {
             }
             row.children(header_columns.iter().filter_map(|column_index| {
                 let column = columns.get(*column_index)?;
-                Some(header_cell(
-                    &key,
-                    *column_index,
-                    column,
-                    bordered,
-                    size,
-                    &theme,
-                    sorting.as_ref(),
-                ))
+                Some(
+                    header_cell(
+                        &key,
+                        *column_index,
+                        column,
+                        bordered,
+                        size,
+                        &theme,
+                        sorting.as_ref(),
+                    )
+                    .when_some(overrides.get(column_index), |el, width| {
+                        el.w(px(*width)).min_w_0().flex_none()
+                    })
+                    .when_some(controls.as_ref(), |el, controls| {
+                        el.relative().child(column_control(
+                            &key,
+                            *column_index,
+                            part,
+                            &column.label,
+                            column.min_width.unwrap_or(48.).max(48.),
+                            controls,
+                            &theme,
+                        ))
+                    }),
+                )
             }))
         };
+        let has_row_selection = row_mode != TableRowSelection::None;
         let header = (show_header && !split)
-            .then(|| build_header(&all_indices, row_state.is_some(), "full", None));
+            .then(|| build_header(&all_indices, has_row_selection, "full", None));
         let row_theme = theme.clone();
         let row_state_cell = row_state.clone();
         let selected_snapshot = Rc::new(
@@ -2521,7 +2917,6 @@ impl<T: 'static> RenderOnce for Table<T> {
         let current_snapshot = row_state
             .as_ref()
             .and_then(|state| state.read(cx).current.clone());
-        let has_row_selection = row_state.is_some();
         let split_hover = split.then(|| {
             window.use_keyed_state(
                 ElementId::NamedChild(Arc::new(key.clone()), "fixed-hover".into()),
@@ -2540,12 +2935,15 @@ impl<T: 'static> RenderOnce for Table<T> {
             let row_disabled_filter = row_disabled.clone();
             let row_key_at = key_at.clone();
             let row_columns = columns.clone();
+            let overrides = overrides.clone();
             let selected_snapshot = selected_snapshot.clone();
             let current_snapshot = current_snapshot.clone();
             let row_state_cell = row_state_cell.clone();
             let row_selection_handler = row_selection_handler.clone();
             let row_current_handler = row_current_handler.clone();
             let row_click_handler = row_click_handler.clone();
+            let row_double_click_handler = onrowdblclick.clone();
+            let row_context_handler = onrowcontextmenu.clone();
             let row_text_selection = text_selection.clone();
             let split_hover = split_hover.clone();
             let row_theme = row_theme.clone();
@@ -2797,6 +3195,9 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 &style,
                                 &cells,
                             );
+                            if let Some(width) = overrides.get(column_index) {
+                                cell = cell.w(px(*width)).min_w_0().flex_none();
+                            }
                             if merge.col_span > 1 {
                                 if let Some(width) = column.width {
                                     cell = cell.w(px(width * merge.col_span as f32)).flex_none();
@@ -2840,7 +3241,23 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .when(split_hover.is_none(), |el| {
                             el.hover(move |style| style.bg(hover))
                         });
-                    let row_el: AnyElement = if has_row_selection || row_click_handler.is_some() {
+                    let row_base =
+                        row_base.when_some(row_context_handler.clone(), |el, handler| {
+                            let rows = row_data.clone();
+                            el.on_aux_click(move |event, window, cx| {
+                                if event.is_secondary()
+                                    && !row_disabled_row
+                                    && let Some(row) = rows.get(index)
+                                {
+                                    handler(row, index, event, window, cx);
+                                    cx.stop_propagation();
+                                }
+                            })
+                        });
+                    let row_el: AnyElement = if has_row_selection
+                        || row_click_handler.is_some()
+                        || row_double_click_handler.is_some()
+                    {
                         let click_state = row_state_cell.clone();
                         let click_handler = row_selection_handler.clone();
                         let click_current = row_current_handler.clone();
@@ -2850,6 +3267,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         let click_row = index;
                         let text = row_text_selection.clone();
                         let onrow = row_click_handler.clone();
+                        let ondouble = row_double_click_handler.clone();
                         row_base
                             .when(has_row_selection, |el| el.cursor_pointer())
                             .on_click(move |event, window, cx| {
@@ -2879,10 +3297,17 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 }
                                 // Rows can change between render and click; a
                                 // vanished row has nothing left to activate.
-                                if let (Some(handler), false) = (&onrow, row_disabled_row)
-                                    && let Some(row) = click_rows.get(click_row)
-                                {
-                                    handler(row, click_row, event, window, cx);
+                                if !row_disabled_row && let Some(row) = click_rows.get(click_row) {
+                                    if let Some(handler) = &onrow {
+                                        handler(row, click_row, event, window, cx);
+                                    }
+                                    if let Some(handler) = &ondouble
+                                        && matches!(event, ClickEvent::Mouse(_))
+                                        && event.standard_click()
+                                        && event.click_count() == 2
+                                    {
+                                        handler(row, click_row, event, window, cx);
+                                    }
                                 }
                                 cx.stop_propagation();
                             })
@@ -3211,7 +3636,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             if tree_on {
                 row = row.child(div().w(px(24.)).h_full().flex_none());
             }
-            if row_state.is_some() {
+            if has_row_selection {
                 row = row.child(div().w(px(40.)).h_full().flex_none());
             }
             let rows = data.source.as_slice();
@@ -3235,6 +3660,9 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .when_some(column.min_width, |el, min| el.flex_1().min_w(px(min)))
                         .when(column.width.is_none() && column.min_width.is_none(), |el| {
                             el.flex_1()
+                        })
+                        .when_some(overrides.get(column_index), |el, width| {
+                            el.w(px(*width)).min_w_0().flex_none()
                         })
                         .when(bordered, |el| el.border_r_1().border_color(line))
                         .overflow_hidden()
@@ -3362,6 +3790,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             let kb_mode = row_mode;
             let kb_selection = on_selection_change.clone();
             let kb_row_click = row_click_handler.clone();
+            let kb_context = onrowcontextmenu;
             let kb_data = data.clone();
             let kb_current = on_current_change.clone();
             let kb_virtual = virtual_scroll.clone();
@@ -3387,6 +3816,20 @@ impl<T: 'static> RenderOnce for Table<T> {
                 let current_index = state.read(cx).current.as_ref().and_then(|current| {
                     (0..kb_rows.len()).find(|index| kb_key_at(*index).as_ref() == Some(current))
                 });
+                let context_key = matches!(key, "contextmenu" | "menu")
+                    || (key == "f10" && event.keystroke.modifiers.shift);
+                if context_key && let Some(handler) = &kb_context {
+                    if let Some(index) = current_index
+                        .filter(|index| enabled(*index))
+                        .or_else(|| (0..kb_rows.len()).find(|index| enabled(*index)))
+                        && let Some(row) = kb_data.get(index)
+                    {
+                        handler(row, index, &ClickEvent::default(), window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 match key {
                     "enter" => {
                         let target = current_index
@@ -3520,6 +3963,111 @@ impl<T: 'static> RenderOnce for Table<T> {
         let mut table = table
             .when_some(header, |el, header| el.child(header))
             .child(body);
+        if let Some(controls) = controls {
+            table = table
+                .relative()
+                .capture_key_down({
+                    let controls = controls.clone();
+                    move |event, window, cx| {
+                        if event.keystroke.key == "escape"
+                            && controls.layout.read(cx).drag.is_some()
+                        {
+                            controls.layout.update(cx, |state, _| {
+                                state.cancel();
+                            });
+                            cx.notify(owner);
+                            window.refresh();
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }
+                })
+                .child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let layout = controls.layout.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, window, cx| {
+                                    if phase != gpui::DispatchPhase::Capture {
+                                        return;
+                                    }
+                                    let Some(drag) = layout.read(cx).drag else {
+                                        return;
+                                    };
+                                    if event.pressed_button != Some(MouseButton::Left) {
+                                        layout.update(cx, |state, _| {
+                                            state.cancel();
+                                        });
+                                    } else if let ColumnDrag::Resize {
+                                        index,
+                                        x,
+                                        width,
+                                        direction,
+                                        min,
+                                        max,
+                                        ..
+                                    } = drag
+                                    {
+                                        let delta = f32::from(event.position.x - x);
+                                        if delta == 0.
+                                            && !layout.read(cx).widths.contains_key(&index)
+                                        {
+                                            return;
+                                        }
+                                        let next = (width + delta * direction).clamp(min, max);
+                                        if layout.read(cx).widths.get(&index) == Some(&next) {
+                                            return;
+                                        }
+                                        layout.update(cx, |state, _| {
+                                            state.widths.insert(index, next);
+                                        });
+                                    } else {
+                                        return;
+                                    }
+                                    cx.notify(owner);
+                                    window.refresh();
+                                },
+                            );
+                            let controls = controls.clone();
+                            window.on_mouse_event(
+                                move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                                    if phase != gpui::DispatchPhase::Capture
+                                        || event.button != MouseButton::Left
+                                        || controls.layout.read(cx).drag.is_none()
+                                    {
+                                        return;
+                                    }
+                                    controls.layout.update(cx, |state, _| {
+                                        if let Some(ColumnDrag::Reorder { index, part, x }) =
+                                            state.drag.take()
+                                            && (event.position.x - x).abs() >= px(4.)
+                                            && let Some(target) = controls
+                                                .bounds
+                                                .borrow()
+                                                .iter()
+                                                .find_map(|(target, geometry)| {
+                                                    (geometry.part == part
+                                                        && !(controls.lock_first && *target == 0)
+                                                        && geometry
+                                                            .visible
+                                                            .contains(&event.position))
+                                                    .then_some(*target)
+                                                })
+                                        {
+                                            state.move_to(index, target);
+                                        }
+                                    });
+                                    cx.notify(owner);
+                                    window.refresh();
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                );
+        }
         if let Some(copy) = copy {
             // Measures the surface and drops the hover once the pointer is
             // outside it, so the badge disappears when the pointer leaves the
@@ -4082,41 +4630,54 @@ mod tests {
         struct Harness(Rc<Vec<usize>>, Rc<RefCell<Vec<usize>>>);
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-                Table::from_shared_rows(self.0.clone())
+                let mut table = Table::from_shared_rows(self.0.clone())
                     .id("large-table")
                     .virtualized(true)
                     .height(200.)
-                    .copyable(true)
-                    .column(Column::new("Data").text({
-                        let seen = self.1.clone();
+                    .copyable(true);
+                for column in 0..10 {
+                    let seen = self.1.clone();
+                    table = table.column(Column::new(format!("Data {column}")).text(
                         move |row: &usize, _| {
-                            seen.borrow_mut().push(*row);
-                            format!("{row}").into()
-                        }
-                    }))
+                            if column == 0 {
+                                seen.borrow_mut().push(*row);
+                            }
+                            format!("项目 {row} / {column}").into()
+                        },
+                    ));
+                }
+                table
             }
         }
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        let (_, view) =
-            cx.add_window_view(|_, _| Harness(Rc::new((0..300_000).collect()), seen.clone()));
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(!seen.borrow().is_empty() && seen.borrow().len() < 100);
-        seen.borrow_mut().clear();
-        view.simulate_mouse_move(
-            gpui::point(px(20.), px(90.)),
-            None,
-            gpui::Modifiers::default(),
-        );
-        view.simulate_event(gpui::ScrollEvent {
-            position: gpui::point(px(20.), px(90.)),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4_000.))),
-            modifiers: gpui::Modifiers::default(),
-            touch_phase: gpui::TouchPhase::Moved,
-            source: gpui::ScrollSource::Pointer,
-        });
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(seen.borrow().iter().any(|row| *row >= 90));
-        assert!(seen.borrow().len() < 100);
+        for count in [10_000, 100_000, 300_000] {
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let (_, view) =
+                cx.add_window_view(|_, _| Harness(Rc::new((0..count).collect()), seen.clone()));
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                !seen.borrow().is_empty() && seen.borrow().len() < 100,
+                "initial render for {count} rows"
+            );
+            seen.borrow_mut().clear();
+            view.simulate_mouse_move(
+                gpui::point(px(20.), px(90.)),
+                None,
+                gpui::Modifiers::default(),
+            );
+            view.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(20.), px(90.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4_000.))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            });
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                seen.borrow().iter().any(|row| *row >= 90),
+                "scroll for {count} rows"
+            );
+            assert!(seen.borrow().len() < 100, "scroll window for {count} rows");
+        }
     }
 
     #[gpui::test]
@@ -4319,6 +4880,52 @@ mod tests {
     }
 
     #[gpui::test]
+    fn column_grips_resize_and_reorder_without_changing_identity(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div().w(px(500.)).child(
+                        Table::new(["row"])
+                            .id("column-test")
+                            .columns_resizable(true)
+                            .columns_reorderable(true)
+                            .column(
+                                Column::new("First")
+                                    .width(120.)
+                                    .text(|row: &&str, _| (*row).into()),
+                            )
+                            .column(Column::new("Second").width(120.)),
+                    ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let start = view.debug_bounds("table-column-true-0").unwrap().center();
+        let end = gpui::point(start.x + px(28.), start.y);
+        view.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+        view.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.debug_bounds("table-header-0").unwrap().size.width,
+            px(148.)
+        );
+        let start = view.debug_bounds("table-column-false-0").unwrap().center();
+        let end = view.debug_bounds("table-header-1").unwrap().center();
+        view.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+        view.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let first = view.debug_bounds("table-header-0").unwrap();
+        let second = view.debug_bounds("table-header-1").unwrap();
+        assert!(first.left() > second.left());
+        assert_eq!(first.size.width, px(148.));
+    }
+
+    #[gpui::test]
     fn row_clicks_report_their_index(cx: &mut gpui::TestAppContext) {
         use std::cell::Cell;
         struct Harness(Rc<Cell<usize>>);
@@ -4339,6 +4946,70 @@ mod tests {
         // Header and rows are 40 px tall: click the second row.
         view.simulate_click(gpui::point(px(10.), px(100.)), gpui::Modifiers::default());
         assert_eq!(clicks.get(), 1, "the second row reports index 1");
+    }
+
+    #[gpui::test]
+    fn row_context_and_double_click_are_independent_of_selection(cx: &mut gpui::TestAppContext) {
+        type Events = Rc<RefCell<Vec<(&'static str, usize)>>>;
+        struct Harness(Events);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let clicks = self.0.clone();
+                let doubles = self.0.clone();
+                let menus = self.0.clone();
+                Table::new(["disabled", "enabled"])
+                    .row_disabled(|row| *row == "disabled")
+                    .column(Column::new("Name").text(|row: &&str, _| (*row).into()))
+                    .onrowclick(move |_, i, _, _, _| clicks.borrow_mut().push(("click", i)))
+                    .onrowdblclick(move |_, i, _, _, _| doubles.borrow_mut().push(("double", i)))
+                    .onrowcontextmenu(move |_, i, e, _, _| {
+                        menus.borrow_mut().push((
+                            if e.mouse_position().is_some() {
+                                "pointer"
+                            } else {
+                                "keyboard"
+                            },
+                            i,
+                        ))
+                    })
+            }
+        }
+        let events: Events = Rc::default();
+        let (_, view) = cx.add_window_view(|_, _| Harness(events.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let mut click = |button, y, click_count| {
+            let position = gpui::point(px(100.), px(y));
+            view.simulate_mouse_move(position, None, gpui::Modifiers::default());
+            view.simulate_event(gpui::MouseDownEvent {
+                button,
+                position,
+                click_count,
+                ..Default::default()
+            });
+            view.simulate_event(gpui::MouseUpEvent {
+                button,
+                position,
+                click_count,
+                ..Default::default()
+            });
+        };
+        click(MouseButton::Right, 60., 1);
+        click(MouseButton::Middle, 100., 1);
+        click(MouseButton::Left, 100., 1);
+        click(MouseButton::Left, 100., 2);
+        click(MouseButton::Right, 100., 1);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_keystrokes("shift-f10");
+        assert_eq!(
+            &*events.borrow(),
+            &[
+                ("click", 1),
+                ("click", 1),
+                ("double", 1),
+                ("pointer", 1),
+                ("keyboard", 1)
+            ]
+        );
     }
 
     #[gpui::test]

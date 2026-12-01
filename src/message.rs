@@ -5,9 +5,9 @@
 //! optional close, grouping, and a 3000 ms default auto-close timer.
 //!
 //! Accessibility: each message exposes `Role::Status` with its text as the
-//! accessible name. Timed messages pause their countdown while hovered, but
-//! still disappear without user action; use a zero duration (or persistent
-//! feedback) for information that must be read in full.
+//! accessible name. Timed messages pause while a child control has focus or
+//! while hovered (unless disabled). Use a zero duration or persistent
+//! feedback for information that must be read in full.
 
 use std::{
     collections::BTreeMap,
@@ -17,8 +17,8 @@ use std::{
 };
 
 use gpui::{
-    App, ElementId, Entity, IntoElement, RenderOnce, SharedString, Window, deferred, div,
-    prelude::*, px, rgb,
+    App, ElementId, Entity, FocusHandle, IntoElement, RenderOnce, SharedString, Subscription,
+    Window, deferred, div, prelude::*, px, rgb,
 };
 
 use crate::{FeedbackType, Locale, Theme, el_button, el_icon, layers};
@@ -51,7 +51,8 @@ impl MessagePlacement {
 
 type CloseHandler = Rc<dyn Fn(&mut App)>;
 
-/// One transient message configuration.
+/// One transient message configuration. The stack shows up to four lines;
+/// use a dialog or notification when the full text must remain visible.
 #[derive(Clone)]
 pub struct MessageOptions {
     message: SharedString,
@@ -97,6 +98,11 @@ impl MessageOptions {
     pub fn show_close(mut self, show: bool) -> Self {
         self.show_close = show;
         self
+    }
+
+    /// Keeps the message visible until dismissed and adds a close button.
+    pub fn persistent(self) -> Self {
+        self.duration(Duration::ZERO).show_close(true)
     }
 
     pub fn duration(mut self, duration: Duration) -> Self {
@@ -145,6 +151,42 @@ struct MessageItem {
     remaining: Duration,
     deadline: Option<Instant>,
     hovered: bool,
+    focused: bool,
+}
+
+impl MessageItem {
+    fn paused(&self) -> bool {
+        self.focused || (self.hovered && self.options.pause_on_hover)
+    }
+}
+
+/// Keeps a feedback subtree's focus subscriptions alive only while it is rendered.
+pub(crate) fn feedback_focus(
+    id: ElementId,
+    window: &mut Window,
+    cx: &mut App,
+    changed: impl Fn(bool, &mut App) + Clone + 'static,
+) -> FocusHandle {
+    struct FeedbackFocus {
+        handle: FocusHandle,
+        _enter: Subscription,
+        _leave: Subscription,
+    }
+    window
+        .use_keyed_state(id, cx, |window, cx| {
+            let handle = cx.focus_handle();
+            let enter = changed.clone();
+            let _enter = window.on_focus_in(&handle, cx, move |_, cx| enter(true, cx));
+            let _leave = window.on_focus_out(&handle, cx, move |_, _, cx| changed(false, cx));
+            FeedbackFocus {
+                handle,
+                _enter,
+                _leave,
+            }
+        })
+        .read(cx)
+        .handle
+        .clone()
 }
 
 /// Shared message queue. Render one [`MessageStack`] at the window root.
@@ -171,6 +213,7 @@ impl MessageState {
                 })
                 .map(|item| {
                     item.close_task.take();
+                    item.deadline = None;
                     item.options = options.clone();
                     item.repeats = item.repeats.saturating_add(options.repeat_num);
                     item.remaining = options.duration;
@@ -194,6 +237,7 @@ impl MessageState {
             remaining: options.duration,
             deadline: None,
             hovered: false,
+            focused: false,
         });
         self.schedule_close(id, options.duration, cx);
         cx.notify();
@@ -201,42 +245,50 @@ impl MessageState {
     }
 
     fn schedule_close(&mut self, id: u64, duration: Duration, cx: &mut gpui::Context<Self>) {
-        if duration.is_zero() {
+        let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
+            return;
+        };
+        if item.options.duration.is_zero() || item.paused() {
             return;
         }
         let task = cx.spawn(async move |entity, cx| {
             cx.background_executor().timer(duration).await;
             let _ = entity.update(cx, |state, cx| state.close_internal(id, cx));
         });
-        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
-            item.close_task = Some(task);
-            item.remaining = duration;
-            item.deadline = Some(Instant::now() + duration);
-        }
+        item.close_task = Some(task);
+        item.remaining = duration;
+        item.deadline = Instant::now().checked_add(duration);
     }
 
-    /// Pauses the timer on hover, keeping the remaining time for the resume.
-    fn set_hovered(&mut self, id: u64, hovered: bool, cx: &mut gpui::Context<Self>) {
+    fn update_pause(
+        &mut self,
+        id: u64,
+        hover: Option<bool>,
+        focus: Option<bool>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
             return;
         };
-        if item.hovered == hovered {
-            return;
+        let was_paused = item.paused();
+        if let Some(hover) = hover {
+            item.hovered = hover;
         }
-        item.hovered = hovered;
-        let resume = if hovered {
-            item.close_task.take();
-            if let Some(deadline) = item.deadline.take() {
-                item.remaining = deadline.saturating_duration_since(Instant::now());
+        if let Some(focus) = focus {
+            item.focused = focus;
+        }
+        match (was_paused, item.paused()) {
+            (false, true) => {
+                item.close_task.take();
+                if let Some(deadline) = item.deadline.take() {
+                    item.remaining = deadline.saturating_duration_since(Instant::now());
+                }
             }
-            None
-        } else if item.options.pause_on_hover {
-            Some(item.remaining)
-        } else {
-            None
-        };
-        if let Some(remaining) = resume {
-            self.schedule_close(id, remaining, cx);
+            (true, false) => {
+                let remaining = item.remaining;
+                self.schedule_close(id, remaining, cx);
+            }
+            _ => {}
         }
     }
 
@@ -310,12 +362,17 @@ impl RenderOnce for MessageStack {
         if items.items.is_empty() {
             return div().into_any_element();
         }
+        let snapshots: Vec<_> = items
+            .items
+            .iter()
+            .map(|item| (item.id, item.options.clone(), item.repeats))
+            .collect();
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let viewport = window.viewport_size();
-        let mut groups: BTreeMap<MessagePlacement, Vec<&MessageItem>> = BTreeMap::new();
-        for item in &items.items {
-            groups.entry(item.options.placement).or_default().push(item);
+        let mut groups = BTreeMap::<MessagePlacement, Vec<_>>::new();
+        for item in &snapshots {
+            groups.entry(item.1.placement).or_default().push(item);
         }
         let mut root = div()
             .id(self.id.clone())
@@ -324,7 +381,7 @@ impl RenderOnce for MessageStack {
             .inset_0();
         for (placement, items) in groups {
             let (right, left, center) = placement.alignment();
-            let offset = items.first().map(|item| item.options.offset).unwrap_or(16.);
+            let offset = items.first().map(|item| item.1.offset).unwrap_or(16.);
             let mut stack = div()
                 .absolute()
                 .inset_0()
@@ -338,8 +395,19 @@ impl RenderOnce for MessageStack {
                 .when(!placement.is_bottom(), |el| {
                     el.justify_start().pt(px(offset))
                 });
-            for item in items {
-                let options = &item.options;
+            for &(id, ref options, repeats) in items {
+                let focus_id =
+                    ElementId::NamedChild(Arc::new(self.id.clone()), format!("focus-{id}").into());
+                let focus = feedback_focus(focus_id, window, cx, {
+                    let queue = queue.downgrade();
+                    move |focused, cx| {
+                        if let Some(queue) = queue.upgrade() {
+                            queue.update(cx, |state, cx| {
+                                state.update_pause(id, None, Some(focused), cx)
+                            });
+                        }
+                    }
+                });
                 let color = options.kind.color(&theme);
                 let background = if options.plain {
                     theme.overlay_background()
@@ -354,10 +422,12 @@ impl RenderOnce for MessageStack {
                 let mut message = div()
                     .id(ElementId::NamedChild(
                         Arc::new(self.id.clone()),
-                        format!("message-{}", item.id).into(),
+                        format!("message-{id}").into(),
                     ))
+                    .track_focus(&focus)
+                    .tab_stop(false)
                     .relative()
-                    .max_w(viewport.width - px(32.))
+                    .max_w((viewport.width - px(32.)).max(px(0.)))
                     .px(px(15.))
                     .py(px(11.))
                     .flex()
@@ -373,37 +443,49 @@ impl RenderOnce for MessageStack {
                     .aria_label(options.message.clone())
                     .on_hover({
                         let queue = queue.clone();
-                        let id = item.id;
                         move |hovered, _, cx| {
-                            queue.update(cx, |state, cx| state.set_hovered(id, *hovered, cx))
+                            queue.update(cx, |state, cx| {
+                                state.update_pause(id, Some(*hovered), None, cx)
+                            })
                         }
                     })
                     .child(el_icon(options.kind.icon()).size(16.))
                     .child(
                         div()
+                            .debug_selector(|| "message-text".into())
+                            .min_w_0()
+                            .whitespace_normal()
                             .text_size(px(14.))
                             .line_height(px(14.))
+                            .line_clamp(4)
+                            .overflow_hidden()
                             .child(options.message.clone()),
                     );
                 if options.show_close {
                     message = message.child(
-                        el_button()
-                            .id(ElementId::NamedChild(
-                                Arc::new(self.id.clone()),
-                                format!("close-{}", item.id).into(),
-                            ))
-                            .text()
-                            .small()
-                            .icon(el_icon("close").size(16.))
-                            .accessibility_label(locale.tag_close())
-                            .onclick({
-                                let state = self.state.clone();
-                                let id = item.id;
-                                move |_, _, cx| state.update(cx, |state, cx| state.close(id, cx))
-                            }),
+                        div()
+                            .debug_selector(|| "message-close".into())
+                            .flex_none()
+                            .child(
+                                el_button()
+                                    .id(ElementId::NamedChild(
+                                        Arc::new(self.id.clone()),
+                                        format!("close-{id}").into(),
+                                    ))
+                                    .text()
+                                    .small()
+                                    .icon(el_icon("close").size(16.))
+                                    .accessibility_label(locale.tag_close())
+                                    .onclick({
+                                        let state = self.state.clone();
+                                        move |_, _, cx| {
+                                            state.update(cx, |state, cx| state.close(id, cx))
+                                        }
+                                    }),
+                            ),
                     );
                 }
-                if item.repeats > 1 {
+                if repeats > 1 {
                     message = message.child(
                         div()
                             .absolute()
@@ -415,7 +497,7 @@ impl RenderOnce for MessageStack {
                             .bg(theme.colors().danger)
                             .text_color(theme.colors().on_brand)
                             .text_size(px(12.))
-                            .child(item.repeats.to_string()),
+                            .child(repeats.to_string()),
                     );
                 }
                 stack = stack.child(message);
@@ -454,6 +536,89 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(60));
         cx.run_until_parked();
         assert!(cx.update(|cx| state.read(cx).is_empty()));
+    }
+
+    #[gpui::test]
+    fn close_button_focus_pauses_grouped_messages_even_without_hover_pause(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness(Entity<MessageState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(el_message_stack(self.0.clone()))
+            }
+        }
+
+        let queue = cx.update(MessageState::new);
+        let options = MessageOptions::new("Saved")
+            .show_close(true)
+            .grouping(true)
+            .pause_on_hover(false)
+            .duration(Duration::from_millis(100));
+        queue.update(cx, |state, cx| {
+            state.push(options.clone(), cx);
+        });
+        let (_, view) = cx.add_window_view(|_, _| Harness(queue.clone()));
+        view.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        view.run_until_parked();
+        view.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        view.run_until_parked();
+        view.update(|_, cx| {
+            assert!(queue.read(cx).items[0].focused);
+            queue.update(cx, |state, cx| {
+                state.push(options, cx);
+            });
+        });
+        view.executor().advance_clock(Duration::from_millis(200));
+        view.run_until_parked();
+        view.update(|window, cx| {
+            assert_eq!(queue.read(cx).items[0].repeats, 2);
+            window.blur(cx);
+            window.draw(cx).clear(cx);
+        });
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_millis(150));
+        view.run_until_parked();
+        assert!(view.update(|_, cx| queue.read(cx).is_empty()));
+    }
+
+    #[gpui::test]
+    fn long_message_wraps_without_hiding_close_action(cx: &mut gpui::TestAppContext) {
+        struct Harness(Entity<MessageState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(el_message_stack(self.0.clone()))
+            }
+        }
+        let queue = cx.update(MessageState::new);
+        queue.update(cx, |state, cx| {
+            state.push(
+                MessageOptions::new(format!(
+                    "{} {}",
+                    "保存操作已完成。".repeat(24),
+                    "X".repeat(160)
+                ))
+                .show_close(true)
+                .duration(Duration::ZERO),
+                cx,
+            );
+        });
+        let (_, view) = cx.add_window_view(|_, _| Harness(queue.clone()));
+        view.simulate_resize(gpui::size(px(200.), px(160.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let text = view.debug_bounds("message-text").unwrap();
+        let close = view.debug_bounds("message-close").unwrap();
+        assert!(text.size.height > px(14.) && text.size.height <= px(56.));
+        assert!(text.right() <= close.left());
+        assert!(close.right() <= px(200.) && close.bottom() <= px(160.));
+        view.simulate_click(close.center(), gpui::Modifiers::default());
+        assert!(view.update(|_, cx| queue.read(cx).is_empty()));
     }
 
     #[gpui::test]

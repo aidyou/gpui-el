@@ -762,7 +762,18 @@ impl RenderOnce for Tree {
             colors.brand
         };
         let hover_bg = rgb(theme.fill(crate::theme::Fill::Light));
-        let max_height = self.height.unwrap_or(320.).max(ROW_HEIGHT);
+        let measured = f32::from(scroll.bounds().size.height);
+        let max_height = self
+            .height
+            .unwrap_or_else(|| {
+                if measured > 0. {
+                    measured
+                } else {
+                    f32::from(window.viewport_size().height)
+                }
+            })
+            .max(ROW_HEIGHT);
+        let owner = window.current_view();
         let virtualize = rows.len() > 50;
         let (first, last) = if virtualize {
             visible_window(rows.len(), -f32::from(scroll.offset().y), max_height)
@@ -776,7 +787,27 @@ impl RenderOnce for Tree {
             ))
             .flex()
             .flex_col()
-            .max_h(px(max_height))
+            .relative()
+            .min_h_0()
+            .flex_1()
+            .debug_selector(|| "tree-list".into())
+            .when_some(self.height, |el, height| el.h(px(height.max(ROW_HEIGHT))))
+            .max_h(window.viewport_size().height)
+            .when(self.height.is_none() && virtualize, |el| {
+                el.child(
+                    gpui::canvas(
+                        move |bounds, window, cx| {
+                            if (f32::from(bounds.size.height) - measured).abs() > 0.5 {
+                                cx.notify(owner);
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .on_scroll(|_, _, cx| cx.stop_propagation());
@@ -972,7 +1003,7 @@ impl RenderOnce for Tree {
                     .h(px((rows.len() - last) as f32 * ROW_HEIGHT)),
             );
         }
-        let mut body = div().flex().flex_col();
+        let mut body = div().flex().flex_col().flex_auto().min_h_0();
         if self.filterable {
             let state = state.clone();
             let query = state.read(cx).query.clone();
@@ -994,6 +1025,8 @@ impl RenderOnce for Tree {
             .id(self.id)
             .flex()
             .flex_col()
+            .flex_auto()
+            .min_h_0()
             .w_full()
             .role(gpui::Role::Tree)
             .when_some(self.accessibility_label, |el, label| el.aria_label(label))

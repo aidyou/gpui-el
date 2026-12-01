@@ -26,9 +26,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, ElementId, Entity, FocusHandle, IntoElement, Render, SharedString,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, rgb, size,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, IntoElement, Render,
+    SharedString, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, rgb,
+    size,
 };
 
 use crate::{
@@ -36,6 +37,7 @@ use crate::{
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+type Body = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// The result reported by a [`DialogWindow`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -71,6 +73,7 @@ pub struct DialogWindow {
     state: Entity<DialogWindowState>,
     title: Option<SharedString>,
     message: SharedString,
+    body: Option<Body>,
     confirm_text: Option<SharedString>,
     cancel_text: Option<SharedString>,
     show_cancel: bool,
@@ -89,6 +92,7 @@ impl DialogWindow {
             state,
             title: None,
             message: SharedString::default(),
+            body: None,
             confirm_text: None,
             cancel_text: None,
             show_cancel: true,
@@ -109,6 +113,19 @@ impl DialogWindow {
 
     pub fn message(mut self, message: impl Into<SharedString>) -> Self {
         self.message = message.into();
+        self
+    }
+
+    /// Renders custom content instead of the text message, keeping the dialog's
+    /// scrollable body and standard actions. With `.modal(true)`, macOS uses the
+    /// active window's native sheet path; other platforms use their dialog window.
+    pub fn body<E: IntoElement>(
+        mut self,
+        render: impl Fn(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.body = Some(Rc::new(move |window, cx| {
+            render(window, cx).into_any_element()
+        }));
         self
     }
 
@@ -251,6 +268,7 @@ pub struct DialogWindowView {
     state: Entity<DialogWindowState>,
     title: SharedString,
     message: SharedString,
+    body: Option<Body>,
     confirm_text: SharedString,
     cancel_text: SharedString,
     show_cancel: bool,
@@ -276,6 +294,7 @@ impl DialogWindowView {
             state: window.state,
             title,
             message: window.message,
+            body: window.body,
             confirm_text: window
                 .confirm_text
                 .unwrap_or_else(|| locale.popconfirm_confirm().into()),
@@ -335,7 +354,10 @@ impl Render for DialogWindowView {
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let title = self.title.clone();
-        let message = self.message.clone();
+        let body = self.body.as_ref().map_or_else(
+            || self.message.clone().into_any_element(),
+            |render| render(window, cx),
+        );
         let confirm_text = self.confirm_text.clone();
         let cancel_text = self.cancel_text.clone();
         let show_cancel = self.show_cancel;
@@ -438,7 +460,7 @@ impl Render for DialogWindowView {
                     .line_height(px(20.))
                     .text_color(regular_text)
                     .whitespace_normal()
-                    .child(message),
+                    .child(body),
             )
             .child(
                 div()
@@ -554,6 +576,12 @@ mod tests {
             let dialog = el_dialog_window(state_for_view)
                 .title("Native dialog")
                 .message("Shared entity state")
+                .body(|_, _| {
+                    div()
+                        .id("custom-sheet-body")
+                        .debug_selector(|| "custom-sheet-body".into())
+                        .child("Custom body")
+                })
                 .onconfirm(move |_, cx| {
                     confirms_for_view.set(confirms_for_view.get() + 1);
                     observed_for_confirm.set(Some(state_for_confirm.read(cx).result));
@@ -567,6 +595,7 @@ mod tests {
             Harness { view: dialog_view }
         });
         view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("custom-sheet-body").is_some());
         f(view, confirms, cancels, observed);
     }
 

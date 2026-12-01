@@ -309,7 +309,7 @@ pub use checkbox::{
     el_checkbox_group,
 };
 pub use collapse::{Collapse, CollapseIconPosition, CollapseItem, el_collapse, el_collapse_item};
-pub use color_picker::{ColorFormat, ColorPicker, el_color_picker};
+pub use color_picker::{ColorFormat, ColorPicker, ColorPickerSource, el_color_picker};
 pub use date_picker::{
     DatePicker, DatePickerShortcut, DatePickerShortcutValue, DatePickerType, el_date_picker,
 };
@@ -351,8 +351,8 @@ pub use message::{MessageOptions, MessagePlacement, MessageStack, MessageState, 
 pub use message_box::{MessageBox, MessageBoxKind, el_message_box};
 pub use motion::MotionSpeed;
 pub use notification::{
-    NotificationOptions, NotificationPosition, NotificationStack, NotificationState,
-    el_notification_stack,
+    NotificationOptions, NotificationPosition, NotificationRecord, NotificationStack,
+    NotificationState, el_notification_stack,
 };
 pub use pagination::{
     PagerItem, Pagination, PaginationLayout, PaginationSize, el_pagination, pager_items,

@@ -86,6 +86,7 @@ pub struct Badge {
     show_zero: bool,
     color: Option<Hsla>,
     offset: (f32, f32),
+    inset: bool,
 }
 
 impl Default for Badge {
@@ -110,6 +111,7 @@ impl Badge {
             show_zero: true,
             color: None,
             offset: (0., 0.),
+            inset: false,
         }
     }
 
@@ -185,6 +187,13 @@ impl Badge {
     /// foreground and border.
     pub fn color(mut self, color: impl Into<Hsla>) -> Self {
         self.color = Some(color.into());
+        self
+    }
+
+    /// Keeps the top and right edges of an attached badge inside its anchor.
+    /// Use for badges next to clipping boundaries; the default allows overlap.
+    pub fn inset(mut self, inset: bool) -> Self {
+        self.inset = inset;
         self
     }
 
@@ -274,7 +283,7 @@ impl RenderOnce for Badge {
         let mut content = div()
             .id((self.id.clone(), "content"))
             .debug_selector(|| "badge-content".into())
-            .role(gpui::Role::Status)
+            .role(gpui::Role::Label)
             .aria_label(accessible_name)
             .flex_none()
             .h(px(height))
@@ -292,6 +301,11 @@ impl RenderOnce for Badge {
             .justify_center()
             .whitespace_nowrap();
         if fixed {
+            let (top, right) = if self.inset {
+                (top.max(0.), right.max(0.))
+            } else {
+                (top, right)
+            };
             content = content.absolute().top(px(top)).right(px(right));
         }
         if let Some(custom) = self.content {
@@ -395,6 +409,29 @@ mod tests {
                     .child(div().size(px(40.)).bg(rgb(0xf0f2f5))),
             )
         }
+    }
+
+    #[gpui::test]
+    fn inset_keeps_marker_inside_clipping_top_right_corner(cx: &mut gpui::TestAppContext) {
+        struct Probe;
+        impl gpui::Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().flex().items_start().child(
+                    div()
+                        .id("clip")
+                        .debug_selector(|| "badge-clip".into())
+                        .size(px(40.))
+                        .overflow_hidden()
+                        .child(el_badge().dot(true).inset(true).child(div().size(px(40.)))),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Probe);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let clip = view.debug_bounds("badge-clip").unwrap();
+        let badge = view.debug_bounds("badge-content").unwrap();
+        assert_eq!(badge.top(), clip.top());
+        assert_eq!(badge.right(), clip.right());
     }
 
     #[gpui::test]

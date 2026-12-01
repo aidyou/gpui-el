@@ -662,12 +662,23 @@ impl RenderOnce for AvatarGroup {
         if hidden > 0 {
             let size = self.size.unwrap_or_default();
             let shape = self.shape.unwrap_or_default();
+            let mut label = locale.avatar_collapsed(hidden);
+            if self.collapse_tooltip {
+                let names = hidden_avatars
+                    .iter()
+                    .map(|avatar| avatar.accessible_name(locale).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if !names.is_empty() {
+                    label = format!("{label}: {names}");
+                }
+            }
             let indicator = Avatar::new()
                 .id((self.id.clone(), "collapse"))
                 .size(size)
                 .shape(shape)
                 .label(format!("+{hidden}"))
-                .accessibility_label(locale.avatar_collapsed(hidden));
+                .accessibility_label(label);
             let indicator = if self.collapse_tooltip {
                 let content = div().flex().gap(px(8.)).children(
                     hidden_avatars

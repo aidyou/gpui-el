@@ -104,6 +104,26 @@ impl PopupPlacement {
         )
     }
 
+    fn shift_cross_axis(
+        self,
+        mut origin: Point<Pixels>,
+        popup: Size<Pixels>,
+        viewport: Size<Pixels>,
+    ) -> Point<Pixels> {
+        let margin = px(4.);
+        if self.is_vertical() {
+            origin.x = origin
+                .x
+                .clamp(margin, (viewport.width - popup.width - margin).max(margin));
+        } else {
+            origin.y = origin.y.clamp(
+                margin,
+                (viewport.height - popup.height - margin).max(margin),
+            );
+        }
+        origin
+    }
+
     fn fits(self, origin: Point<Pixels>, popup_size: Size<Pixels>, viewport: Size<Pixels>) -> bool {
         let margin = px(4.);
         origin.x >= margin
@@ -167,7 +187,11 @@ pub(crate) fn resolve_placement(
             PopupPlacement::Left,
         ])
     {
-        let origin = placement.origin(target, popup_size, distance);
+        let origin = placement.shift_cross_axis(
+            placement.origin(target, popup_size, distance),
+            popup_size,
+            viewport,
+        );
         if placement.fits(origin, popup_size, viewport) {
             return ResolvedPopup {
                 placement,
@@ -341,7 +365,25 @@ mod tests {
         let popup = size(px(150.), px(60.));
         let resolved =
             resolve_placement(PopupPlacement::Top, &[], target, Some(popup), viewport, 12.);
-        assert_eq!(resolved.placement, PopupPlacement::Right);
+        assert_eq!(resolved.placement, PopupPlacement::Bottom);
+        assert_eq!(resolved.origin, point(px(4.), px(62.)));
+        assert_eq!(resolved.anchor, px(56.));
+    }
+
+    #[test]
+    fn cross_axis_adjustment_preserves_the_requested_side() {
+        let target = Bounds::new(point(px(12.), px(120.)), size(px(32.), px(24.)));
+        let resolved = resolve_placement(
+            PopupPlacement::Top,
+            &[],
+            target,
+            Some(size(px(140.), px(48.))),
+            size(px(320.), px(240.)),
+            8.,
+        );
+        assert_eq!(resolved.placement, PopupPlacement::Top);
+        assert_eq!(resolved.origin, point(px(4.), px(64.)));
+        assert_eq!(resolved.anchor, px(24.));
     }
 
     #[test]

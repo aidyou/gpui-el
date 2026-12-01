@@ -3,7 +3,8 @@
 //! Follows `input-number.md`, `components/input-number/src/input-number.vue`,
 //! and Theme Chalk `input-number.scss`: a 150/180/120 px field with optional
 //! side controls, numeric stepping, strict steps, precision, range clamping,
-//! and a configurable clear value. The text field itself reuses [`Input`], so
+//! and a configurable clear value. Arrow keys step once; PageUp/PageDown
+//! step by ten increments. The text field itself reuses [`Input`], so
 //! caret movement, selection, clipboard, and IME composition stay native.
 //!
 //! Invalid characters are rejected before they reach the field: only digits,
@@ -891,6 +892,8 @@ impl RenderOnce for InputNumber {
                     let direction = match event.keystroke.key.as_str() {
                         "up" => 1,
                         "down" => -1,
+                        "pageup" => 10,
+                        "pagedown" => -10,
                         _ => 0,
                     };
                     if direction != 0 {
@@ -1366,6 +1369,10 @@ mod tests {
         assert_eq!(*value.borrow(), Some(7.));
         press_key(view, "down");
         assert_eq!(*value.borrow(), Some(6.));
+        press_key(view, "pageup");
+        assert_eq!(*value.borrow(), Some(10.));
+        press_key(view, "pagedown");
+        assert_eq!(*value.borrow(), Some(0.));
     }
 
     fn press_key(view: &mut gpui::VisualTestContext, key: &str) {

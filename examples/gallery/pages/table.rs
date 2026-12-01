@@ -104,6 +104,8 @@ impl Gallery {
         let fixed = columns("table-fixed", ROWS).height(220.);
         let fixed_columns = el_table(ROWS.iter().copied())
             .id("table-fixed-columns")
+            .columns_resizable(true)
+            .columns_reorderable(true)
             .height(220.)
             .stripe(true)
             .border(true)
@@ -231,6 +233,7 @@ columns(rows).id("table-fixed").height(220.);"#,
 // center scrolls; row selection, when enabled, stays with the left pane.
 div().w(px(560.)).child(
     el_table(rows).id("table-fixed-columns").height(220.)
+        .columns_resizable(true).columns_reorderable(true)
         .column(Column::new("Date").width(140.).fixed_left()
             .text(|row: &Row, _| row.0.into()))
         .column(Column::new("Name").width(220.)

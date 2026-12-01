@@ -232,7 +232,7 @@ impl Gallery {
                 0.
             })
             .chrome_inset(tokens::titlebar::HEIGHT)
-            .backdrop_radius(tokens::radius::WINDOW as f32)
+            .backdrop_radius(tokens::radius::WINDOW)
             .presentation(if self.dialog.floating {
                 DialogPresentation::Floating
             } else {
