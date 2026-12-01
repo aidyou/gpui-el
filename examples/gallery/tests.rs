@@ -136,6 +136,19 @@ fn gallery_skeleton_page_renders_placeholders(cx: &mut gpui::TestAppContext) {
     view.update(|window, cx| window.draw(cx).clear(cx));
     assert!(view.debug_bounds("skeleton").is_some());
     assert!(view.debug_bounds("skeleton-item").is_some());
+    for width in [1040., 400.] {
+        view.simulate_resize(size(px(width), px(1000.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let transcript = view.debug_bounds("skeleton-chat-transcript").unwrap();
+        let first = view.debug_bounds("skeleton-chat-assistant-first").unwrap();
+        let user = view.debug_bounds("skeleton-chat-user").unwrap();
+        let last = view.debug_bounds("skeleton-chat-assistant-last").unwrap();
+        assert_eq!(first.left(), transcript.left());
+        assert_eq!(last.left(), transcript.left());
+        assert!((user.right() - transcript.right()).abs() <= px(1.));
+        assert!(user.left() > transcript.left());
+        assert!(first.bottom() < user.top() && user.bottom() < last.top());
+    }
 }
 
 #[gpui::test]

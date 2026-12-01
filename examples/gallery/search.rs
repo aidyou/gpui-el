@@ -5,6 +5,7 @@ use gpui::{
     IntoElement, KeyBinding, Pixels, Point, Render, ShapedLine, SharedString, TextRun,
     UTF16Selection, Window, actions, canvas, div, point, prelude::*, px, rgb, size,
 };
+use gpui_el::{Theme, el_icon, tokens};
 
 actions!(
     catalog_search,
@@ -250,6 +251,11 @@ impl Render for Search {
         let entity = cx.entity();
         let prepaint = entity.clone();
         let placeholder = self.placeholder.clone();
+        let colors = cx
+            .try_global::<Theme>()
+            .cloned()
+            .unwrap_or_default()
+            .colors();
         div()
             .id("search-input")
             .role(gpui::Role::TextInput)
@@ -258,13 +264,18 @@ impl Render for Search {
             .track_focus(&self.focus)
             .tab_stop(true)
             .w_full()
-            .h(px(40.))
-            .px(px(12.))
+            .h(px(tokens::control_height::DEFAULT))
+            .px(px(11.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
             .border_1()
-            .border_color(rgb(0x909399))
-            .rounded(px(4.))
+            .border_color(colors.border)
+            .rounded(px(tokens::radius::BASE))
             .overflow_hidden()
-            .focus(|s| s.border_color(rgb(0x409eff)))
+            .bg(colors.surface)
+            .text_color(colors.text_regular)
+            .focus(move |s| s.border_color(colors.focus))
             .cursor_text()
             .on_action(cx.listener(|s, _: &Left, w, cx| s.move_by(false, false, w, cx)))
             .on_action(cx.listener(|s, _: &Right, w, cx| s.move_by(true, false, w, cx)))
@@ -317,6 +328,12 @@ impl Render for Search {
             .on_mouse_up_out(
                 gpui::MouseButton::Left,
                 cx.listener(|s, _, _, _| s.dragging = false),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .debug_selector(|| "icon-catalog-search-glyph".into())
+                    .child(el_icon("search").size(14.).color(colors.text_placeholder)),
             )
             .child(
                 canvas(
@@ -393,7 +410,9 @@ impl Render for Search {
                         entity.update(cx, |s, _| s.layout = Some((line, at)));
                     },
                 )
-                .size_full(),
+                .flex_1()
+                .min_w_0()
+                .h_full(),
             )
     }
 }

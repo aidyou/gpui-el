@@ -162,9 +162,53 @@ notification_page: Notification 通知
 tooltip_page: Tooltip 文字提示
 popover_page: Popover 弹出框
 popconfirm_page: Popconfirm 确认气泡
-icon_pack_error: 无法载入 Tabler 字体，当前图标库未更改。
 named_icons: 图标目录
-icon_search: 搜索当前分组
+icon_all_categories: 全部分类
+icon_search: 按名称搜索图标
+icon_results: '%{count} 个图标'
+icon_grid_help: 用方向键浏览图标，按 Enter 或空格复制代码。
+icon_tabler_categories:
+  Animals: 动物
+  Arrows: 箭头
+  Badges: 徽章
+  Brand: 品牌
+  Buildings: 建筑
+  Charts: 图表
+  Communication: 通讯
+  Computers: 计算机
+  Currencies: 货币
+  Database: 数据库
+  Design: 设计
+  Development: 开发
+  Devices: 设备
+  Document: 文档
+  E-commerce: 电子商务
+  Electrical: 电气
+  Extensions: 扩展
+  Food: 餐饮
+  Games: 游戏
+  Gender: 性别
+  Gestures: 手势
+  Health: 健康
+  Laundry: 洗护
+  Letters: 字母
+  Logic: 逻辑
+  Map: 地图
+  Math: 数学
+  Media: 媒体
+  Mood: 表情
+  Nature: 自然
+  Numbers: 数字
+  Photography: 摄影
+  Shapes: 形状
+  Sport: 运动
+  Symbols: 符号
+  System: 系统
+  Text: 文本
+  Vehicles: 交通工具
+  Version control: 版本控制
+  Weather: 天气
+  Zodiac: 星座
 icon_empty: 未找到匹配的图标，请换个名称或分组。
 icon_copied: '已复制 %{name}'
 specific_icons: 为单个图标指定图标库或字体
@@ -195,6 +239,7 @@ statistic_custom: 前后缀、颜色与卡片组合
 skeleton_basic: 默认行数与重复模板
 skeleton_animated: 动画微光
 skeleton_custom: 自定义骨架项变体
+skeleton_chat: 聊天记录骨架屏
 skeleton_loading: 切换骨架屏与真实内容
 timeline_basic: 时间戳与语义节点
 timeline_modes: 交替与末端模式

@@ -19,6 +19,8 @@ mod catalog;
 mod copy;
 #[path = "gallery/demo.rs"]
 mod demo;
+#[path = "gallery/icon_grid.rs"]
+mod icon_grid;
 #[path = "gallery/pages/mod.rs"]
 mod pages;
 #[cfg(test)]

@@ -1,7 +1,10 @@
 // Element Plus documentation categories (MIT, Element Plus contributors).
 // Unlisted names are placed in Other, as in the upstream catalog.
 use gpui_el::IconPack;
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::OnceLock,
+};
 
 const GROUPS: &[(&str, &str, &str)] = &[
     (
@@ -83,11 +86,16 @@ pub(super) fn groups(pack: IconPack) -> &'static [Group] {
         })
     } else {
         TABLER.get_or_init(|| {
-            vec![Group {
-                en: "All icons",
-                zh: "全部图标",
-                names: pack.names().collect(),
-            }]
+            let mut by_category = BTreeMap::<_, Vec<_>>::new();
+            for name in pack.names() {
+                if let Some(category) = pack.category(name) {
+                    by_category.entry(category).or_default().push(name);
+                }
+            }
+            by_category
+                .into_iter()
+                .map(|(en, names)| Group { en, zh: en, names })
+                .collect()
         })
     }
 }
@@ -97,7 +105,7 @@ pub(super) fn snippet(pack: IconPack, name: &str) -> String {
 }
 
 pub(super) fn matches(name: &str, query: &str) -> bool {
-    name.replace('-', "").contains(query)
+    query.is_empty() || name.replace('-', "").contains(query)
 }
 
 #[test]
@@ -111,4 +119,15 @@ fn catalog_contains_every_name_exactly_once() {
         assert_eq!(actual, pack.names().collect::<Vec<_>>());
     }
     assert!(matches("arrow-down-bold", "arrowdown"));
+    let tabler = groups(IconPack::Tabler);
+    assert_eq!(tabler.len(), 41);
+    for locale in [gpui_el::Locale::English, gpui_el::Locale::SimplifiedChinese] {
+        let labels = &crate::copy::strings(locale).icon_tabler_categories;
+        assert_eq!(labels.len(), tabler.len());
+        assert!(
+            tabler
+                .iter()
+                .all(|group| labels.get(group.en).is_some_and(|s| !s.is_empty()))
+        );
+    }
 }

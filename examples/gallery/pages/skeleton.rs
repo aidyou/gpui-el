@@ -71,6 +71,63 @@ el_skeleton().rows(1).count(2);"#,
                 })),
             ))
             .child(section(
+                "skeleton-chat",
+                &s.skeleton_chat,
+                r#"el_skeleton().template(|_| {
+    let line = |width| div().w(relative(width))
+        .child(el_skeleton_item().animated(true));
+    div().flex().flex_col().gap(px(16.))
+        .child(line(0.72))
+        .child(line(0.40).self_end())
+        .child(line(0.64))
+        .into_any_element()
+});"#,
+                div().child(el_skeleton().id("skeleton-chat-demo").template(|_| {
+                    let line = |id, width, limit, variant| {
+                        div()
+                            .w(gpui::relative(width))
+                            .max_w(px(limit))
+                            .child(el_skeleton_item().id(id).variant(variant).animated(true))
+                    };
+                    let assistant = |selector: &'static str, lines: &[(&'static str, f32, f32)]| {
+                        div()
+                            .debug_selector(move || selector.into())
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .children(lines.iter().map(|&(id, width, limit)| {
+                                line(id, width, limit, SkeletonVariant::Text)
+                            }))
+                    };
+                    div()
+                        .debug_selector(|| "skeleton-chat-transcript".into())
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(20.))
+                        .child(assistant(
+                            "skeleton-chat-assistant-first",
+                            &[
+                                ("chat-ai-1a", 0.72, 480.),
+                                ("chat-ai-1b", 0.58, 384.),
+                                ("chat-ai-1c", 0.32, 224.),
+                            ],
+                        ))
+                        .child(
+                            div().flex().justify_end().child(
+                                line("chat-user-1", 0.40, 256., SkeletonVariant::H1)
+                                    .debug_selector(|| "skeleton-chat-user".into()),
+                            ),
+                        )
+                        .child(assistant(
+                            "skeleton-chat-assistant-last",
+                            &[("chat-ai-2a", 0.64, 416.), ("chat-ai-2b", 0.36, 240.)],
+                        ))
+                        .into_any_element()
+                })),
+            ))
+            .child(section(
                 "skeleton-loading",
                 &s.skeleton_loading,
                 r#"el_skeleton()

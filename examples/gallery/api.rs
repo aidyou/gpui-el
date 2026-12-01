@@ -168,9 +168,15 @@ const ICON: &[Row] = &[
     ),
     (
         "IconPack::set, current, names",
-        "Result / IconPack / Iterator",
+        "() / IconPack / Iterator",
         "Set, read or enumerate a built-in pack.",
         "设置、读取或枚举内置图库中的名称。",
+    ),
+    (
+        "IconPack::category",
+        "&str → Option<&'static str>",
+        "Read the official category for a Tabler icon name.",
+        "读取 Tabler 图标名称对应的官方分类。",
     ),
     (
         "register_icon_font",

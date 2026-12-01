@@ -419,7 +419,7 @@ pub fn init(
             )
             .map_err(Error::font)?;
     }
-    icons.set(cx)?;
+    icons.set(cx);
     locale.set(cx);
     Ok(())
 }

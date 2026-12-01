@@ -7,7 +7,10 @@ macro_rules! copy_fields {
     ($($field:ident),+ $(,)?) => {
         #[derive(Default, Deserialize)]
         #[serde(deny_unknown_fields)]
-        pub(crate) struct Copy { $(pub(crate) $field: String,)+ }
+        pub(crate) struct Copy {
+            $(pub(crate) $field: String,)+
+            pub(crate) icon_tabler_categories: std::collections::BTreeMap<String, String>,
+        }
     };
 }
 
@@ -243,9 +246,11 @@ copy_fields!(
     tooltip_page,
     popover_page,
     popconfirm_page,
-    icon_pack_error,
     named_icons,
+    icon_all_categories,
     icon_search,
+    icon_results,
+    icon_grid_help,
     icon_empty,
     icon_copied,
     specific_icons,
@@ -276,6 +281,7 @@ copy_fields!(
     skeleton_basic,
     skeleton_animated,
     skeleton_custom,
+    skeleton_chat,
     skeleton_loading,
     timeline_basic,
     timeline_modes,

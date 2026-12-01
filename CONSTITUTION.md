@@ -138,7 +138,7 @@ el_button().label("确定").round().small().font_size(13.0);
 
 ### 5.4 图标资源与选择
 
-- 默认使用 Element Plus 官方 SVG（`@element-plus/icons-svg` 2.3.2）；不把转换字体称作上游字体。可选的 Tabler 轮廓字体来自 `@tabler/icons-webfont` 3.52.0，字形名称表由同版本发行包生成。两套资源均随包保留各自 MIT 许可。
+- 默认使用 Element Plus 官方 SVG（`@element-plus/icons-svg` 2.3.2）。可选的 Tabler 使用 `@tabler/icons` 3.52.0 官方线框与实心 SVG，不依赖系统字体；实心图标名称以 `-filled` 结尾。两套资源均随包保留各自 MIT 许可。Tabler 的 SVG 与官方分类由 `src/icons/tabler/generate.py` 从 [固定版本发行包](https://registry.npmjs.org/@tabler/icons/-/icons-3.52.0.tgz) 生成，脚本校验 SHA-512。
 - 按名称使用的图标继承应用级图标库选择，缺少同名或已映射的图标时回退到 Element Plus。实例显式指定图标库、SVG 或自带字体时，不受应用级选择影响。加载动画作为独立行为实现，不依赖已选图库。
 
 ### 5.5 桌面平台基线

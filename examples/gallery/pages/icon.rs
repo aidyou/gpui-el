@@ -1,40 +1,75 @@
-use gpui::{
-    AppContext, ClipboardItem, Context, Div, Entity, IntoElement, SharedString, Window, div,
-    prelude::*, px, rgb,
-};
-use gpui_el::{Icon, IconPack, Locale, el_button};
+use std::{ops::Range, rc::Rc};
 
-use crate::{Gallery, catalog, copy::Copy, demo::row, search};
+use gpui::{
+    AppContext, ClipboardItem, Context, Div, Entity, SharedString, Window, div, prelude::*, px,
+};
+use gpui_el::{
+    IconPack, Locale, SelectOption, SelectValue, TabPane, TabValue, el_pagination, el_select,
+    el_tabs, tokens,
+};
+
+use crate::{
+    Gallery, catalog,
+    copy::Copy,
+    demo::row,
+    icon_grid::{GridMetrics, IconGrid},
+    search,
+};
 
 #[derive(Default)]
 pub(crate) struct State {
-    pack_error: bool,
-    group: usize,
+    category: SharedString,
     search: Option<Entity<search::Search>>,
     copied: Option<&'static str>,
+    results: Option<Results>,
+    page: usize,
 }
 
-fn icon_grid_metrics(viewport_width: f32) -> (usize, f32, f32) {
-    // Match the Element Plus icon directory's responsive column count and row height.
-    match viewport_width {
-        w if w <= 480. => (2, 80., 12.),
-        w if w <= 768. => (3, 80., 12.),
-        w if w <= 992. => (4, 90., 13.),
-        w if w <= 1200. => (6, 90., 13.),
-        _ => (7, 90., 13.),
+struct Results {
+    pack: IconPack,
+    category: SharedString,
+    query: String,
+    names: Rc<[&'static str]>,
+}
+
+impl State {
+    fn select_results(&mut self, pack: IconPack, query: String) -> Rc<[&'static str]> {
+        if let Some(results) = &self.results
+            && results.pack == pack
+            && results.category == self.category
+            && results.query == query
+        {
+            return Rc::clone(&results.names);
+        }
+        let names = if self.category.is_empty() {
+            pack.names()
+                .filter(|name| catalog::matches(name, &query))
+                .collect()
+        } else {
+            catalog::groups(pack)
+                .iter()
+                .find(|group| group.en == self.category.as_ref())
+                .into_iter()
+                .flat_map(|group| group.names.iter().copied())
+                .filter(|name| catalog::matches(name, &query))
+                .collect()
+        };
+        self.page = 1;
+        self.copied = None;
+        self.results = Some(Results {
+            pack,
+            category: self.category.clone(),
+            query,
+            names: Rc::clone(&names),
+        });
+        names
     }
 }
 
-fn icon_grid_cell(columns: usize, border: gpui::Rgba) -> Div {
-    div()
-        .flex_none()
-        .w(gpui::relative(1. / columns as f32))
-        .min_w_0()
-        .h_full()
-        .overflow_hidden()
-        .border_r_1()
-        .border_b_1()
-        .border_color(border)
+fn page_range(total: usize, page_size: usize, requested_page: usize) -> (usize, Range<usize>) {
+    let page = requested_page.clamp(1, total.div_ceil(page_size).max(1));
+    let start = (page - 1) * page_size;
+    (page, start..start.saturating_add(page_size).min(total))
 }
 
 impl Gallery {
@@ -63,165 +98,184 @@ impl Gallery {
         }
         let query = input.read(cx).query();
         let groups = catalog::groups(pack);
-        let selected = self.icon.group.min(groups.len().saturating_sub(1));
+        if !groups
+            .iter()
+            .any(|group| group.en == self.icon.category.as_ref())
+        {
+            self.icon.category = SharedString::default();
+        }
+        let names = self.icon.select_results(pack, query);
+        let count = names.len();
+        let width = f32::from(window.viewport_size().width);
+        let metrics = GridMetrics::for_viewport(width);
+        let page_size = metrics.page_size();
+        let (page, range) = page_range(count, page_size, self.icon.page);
+        self.icon.page = page;
+        let copied = self.icon.copied;
+        let view = cx.weak_entity();
+        let tab_view = view.clone();
         let group_name = |group: &catalog::Group| {
-            if locale == Locale::SimplifiedChinese {
+            if locale == Locale::SimplifiedChinese && pack == IconPack::Tabler {
+                s.icon_tabler_categories
+                    .get(group.en)
+                    .map_or(group.en, String::as_str)
+            } else if locale == Locale::SimplifiedChinese {
                 group.zh
             } else {
                 group.en
             }
         };
-        let group = groups.get(selected);
-        let names: Vec<_> = group
-            .into_iter()
-            .flat_map(|group| group.names.iter().copied())
-            .filter(|name| catalog::matches(name, &query))
-            .collect();
-        let count = names.len();
-        let (columns, row_height, label_size) =
-            icon_grid_metrics(f32::from(window.viewport_size().width));
-        let copied = self.icon.copied;
-        let copy_button = std::rc::Rc::new(cx.listener(move |this, name: &&'static str, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(catalog::snippet(pack, name)));
-            this.icon.copied = Some(*name);
-            cx.notify();
-        }));
-        let border = rgb(if self.dark { 0x414243 } else { 0xdcdfe6 });
-        let hover_fill = rgb(if self.dark { 0x262727 } else { 0xf2f6fc });
-        let previews = gpui::uniform_list(
-            SharedString::from(format!(
-                "icon-results-{pack:?}-{selected}-{query}-{columns}"
-            )),
-            count.div_ceil(columns),
-            move |rows, _, _| {
-                rows.map(|i| {
-                    div()
-                        .w_full()
-                        .flex()
-                        .h(px(row_height))
-                        .children((0..columns).map(|column| {
-                            let cell = icon_grid_cell(columns, border);
-                            let Some(&name) = names.get(i * columns + column) else {
-                                return cell.into_any_element();
-                            };
-                            let copy = copy_button.clone();
-                            cell.flex()
-                                .flex_col()
-                                .justify_center()
-                                .items_center()
-                                .gap(px(8.))
-                                .id(name)
-                                .role(gpui::Role::Button)
-                                .aria_label(name)
-                                .cursor_pointer()
-                                .focusable()
-                                .tab_stop(true)
-                                .hover(move |style| style.bg(hover_fill).text_color(rgb(0x409eff)))
-                                .focus_visible(|style| style.bg(gpui::rgba(0x409eff22)))
-                                .child(
-                                    div()
-                                        .size(px(24.))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(Icon::from_pack(pack, name).size(20.)),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .flex_none()
-                                        .px(px(8.))
-                                        .truncate()
-                                        .text_center()
-                                        .text_size(px(label_size))
-                                        .line_height(px(16.))
-                                        .child(name),
-                                )
-                                .on_click(move |event, w, cx| {
-                                    if event.standard_click() {
-                                        copy(&name, w, cx);
-                                    }
-                                })
-                                .into_any_element()
-                        }))
-                })
-                .collect::<Vec<_>>()
-            },
-        )
-        .h(px(count.div_ceil(columns).min(5) as f32 * row_height))
-        .w_full();
-        let pack_picker = row().children(
-            [
-                (IconPack::ElementPlus, "Element Plus"),
-                (IconPack::Tabler, "Tabler"),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(i, (option, title))| {
-                el_button()
-                    .id(("pack", i))
-                    .label(title)
-                    .when(pack == option, |button| button.primary())
-                    .onclick(cx.listener(move |this, _, _, cx| {
-                        this.icon.pack_error = option.set(cx).is_err();
-                        if !this.icon.pack_error {
-                            this.icon.group = 0;
-                            this.icon.copied = None;
-                        }
+        let category = el_select()
+            .id("icon-category")
+            .value(Some(self.icon.category.clone()))
+            .options(
+                std::iter::once(SelectOption::new("", s.icon_all_categories.as_str())).chain(
+                    groups
+                        .iter()
+                        .map(|group| SelectOption::new(group.en, group_name(group))),
+                ),
+            )
+            .onchange({
+                let view = view.clone();
+                move |value, _, cx| {
+                    if let SelectValue::Single(Some(value)) = value {
+                        let _ = view.update(cx, |this, cx| {
+                            this.icon.category = value;
+                            cx.notify();
+                        });
+                    }
+                }
+            });
+        let pager = el_pagination(count)
+            .id("icon-pagination")
+            .current(page)
+            .page_size(page_size)
+            .small()
+            .pager_count(5)
+            .compact(width < 560.)
+            .layout("prev, pager, next")
+            .onchange({
+                let view = view.clone();
+                move |page, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.icon.page = page;
+                        this.icon.copied = None;
                         cx.notify();
-                    }))
-            }),
+                    });
+                }
+            });
+        let grid = IconGrid::new(
+            "icon-results",
+            pack,
+            names,
+            range,
+            metrics,
+            move |name, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(catalog::snippet(pack, name)));
+                let _ = view.update(cx, |this, cx| {
+                    this.icon.copied = Some(name);
+                    cx.notify();
+                });
+            },
         );
+        let catalog = div()
+            .pt(px(tokens::spacing::LARGE))
+            .flex()
+            .flex_col()
+            .gap(px(tokens::spacing::DEFAULT))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(tokens::spacing::DEFAULT))
+                    .when(width < 560., |el| el.flex_col())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "icon-catalog-search".into())
+                            .child(input),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(width >= 560., |el| el.w(px(180.)))
+                            .debug_selector(|| "icon-catalog-category".into())
+                            .child(category),
+                    ),
+            )
+            .child(
+                row()
+                    .child(s.icon_results.replace("%{count}", &count.to_string()))
+                    .when_some(copied, |row, name| {
+                        row.child(s.icon_copied.replace("%{name}", name))
+                    }),
+            )
+            .when(count == 0, |el| el.child(s.icon_empty.as_str()))
+            .when(count > 0, |el| {
+                el.child(div().text_size(px(12.)).child(s.icon_grid_help.as_str()))
+                    .child(grid)
+            })
+            .when(count > page_size, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .mt(px(tokens::spacing::DEFAULT))
+                        .child(pager),
+                )
+            });
+        let (element_plus, tabler, active) = if pack == IconPack::Tabler {
+            (
+                TabPane::new("element-plus", "Element Plus"),
+                TabPane::new("tabler", "Tabler").content(catalog),
+                "tabler",
+            )
+        } else {
+            (
+                TabPane::new("element-plus", "Element Plus").content(catalog),
+                TabPane::new("tabler", "Tabler"),
+                "element-plus",
+            )
+        };
+        let pack_tabs = el_tabs()
+            .id("icon-pack-tabs")
+            .stretch(true)
+            .active(active)
+            .pane(element_plus)
+            .pane(tabler)
+            .onchange(move |value, cx| {
+                let TabValue::String(value) = value else {
+                    return;
+                };
+                let option = match value.as_ref() {
+                    "element-plus" => IconPack::ElementPlus,
+                    "tabler" => IconPack::Tabler,
+                    _ => return,
+                };
+                if IconPack::current(cx) != option {
+                    option.set(cx);
+                    let _ = tab_view.update(cx, |this, cx| {
+                        this.icon.category = SharedString::default();
+                        cx.notify();
+                    });
+                }
+            });
         self.section(
             cx,
             "icon-catalog",
             &s.named_icons,
-            || match pack {
-                IconPack::ElementPlus => catalog::snippet(pack, "Plus"),
-                _ => catalog::snippet(pack, "plus"),
-            },
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(pack_picker)
-                .when(self.icon.pack_error, |el| {
-                    el.child(s.icon_pack_error.as_str())
-                })
-                .child(row().children(groups.iter().enumerate().map(|(i, group)| {
-                    el_button()
-                        .id(("icon-group", i))
-                        .label(group_name(group))
-                        .small()
-                        .when(i == selected, |btn| btn.primary())
-                        .onclick(cx.listener(move |this, _, _, cx| {
-                            this.icon.group = i;
-                            this.icon.copied = None;
-                            cx.notify();
-                        }))
-                })))
-                .child(input)
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .gap(px(8.))
-                        .children(group.map(|group| format!("{} ({count})", group_name(group))))
-                        .children(copied.map(|name| s.icon_copied.replace("%{name}", name))),
+            || {
+                catalog::snippet(
+                    pack,
+                    if pack == IconPack::ElementPlus {
+                        "Plus"
+                    } else {
+                        "plus"
+                    },
                 )
-                .when(count == 0, |el| el.child(s.icon_empty.as_str()))
-                .when(count > 0, |el| {
-                    el.child(
-                        div()
-                            .overflow_hidden()
-                            .border_t_1()
-                            .border_l_1()
-                            .border_color(border)
-                            .child(previews),
-                    )
-                }),
+            },
+            pack_tabs,
         )
         .child(self.section(
             cx,
@@ -246,81 +300,188 @@ use explicit::explicit_icons;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Bounds, Render};
-    use std::{cell::RefCell, rc::Rc};
 
     #[gpui::test]
-    fn icon_grid_columns_stay_equal_with_long_names_and_empty_cells(cx: &mut gpui::TestAppContext) {
-        type Rects = Rc<RefCell<Vec<(usize, usize, Bounds<gpui::Pixels>)>>>;
-        struct Probe {
-            viewport: f32,
-            width: f32,
-            rects: Rects,
-        }
-        impl Render for Probe {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let (columns, height, _) = icon_grid_metrics(self.viewport);
-                div()
-                    .w(px(self.width))
-                    .flex()
-                    .flex_col()
-                    .children((0..2).map(|row| {
-                        div()
-                            .flex()
-                            .w_full()
-                            .h(px(height))
-                            .children((0..columns).map(|column| {
-                                let probe = self.rects.clone();
-                                icon_grid_cell(columns, rgb(0))
-                                    .relative()
-                                    .when(row == 0 || column == 0, |cell| {
-                                        cell.child(div().whitespace_nowrap().child(
-                                            "very-long-icon-name-that-must-not-stretch-the-cell",
-                                        ))
-                                    })
-                                    .child(
-                                        gpui::canvas(
-                                            move |bounds, _, _| {
-                                                probe.borrow_mut().push((row, column, bounds))
-                                            },
-                                            |_, _, _, _| {},
-                                        )
-                                        .absolute()
-                                        .inset_0(),
-                                    )
-                            }))
-                    }))
+    fn gallery_tabler_paginates_searches_and_uses_the_page_scroll(cx: &mut gpui::TestAppContext) {
+        let (gallery, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Locale::English.set(cx);
+            IconPack::Tabler.set(cx);
+            Gallery {
+                page: crate::Page::Icon,
+                ..Gallery::default()
             }
-        }
-        for (viewport, width, columns, height) in [
-            (400., 317., 2, 80.),
-            (768., 509., 3, 80.),
-            (992., 661., 4, 90.),
-            (1200., 777., 6, 90.),
-            (1201., 777., 7, 90.),
+        });
+        view.simulate_resize(gpui::size(px(1040.), px(1000.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let first = view.debug_bounds("icon-grid-cell-a-b").unwrap();
+        let tabs = view.debug_bounds("tabs-nav").unwrap();
+        let left_tab = view.debug_bounds("tab-0").unwrap();
+        let right_tab = view.debug_bounds("tab-1").unwrap();
+        assert_eq!(
+            (left_tab.left(), right_tab.right()),
+            (tabs.left(), tabs.right())
+        );
+        assert!((left_tab.size.width - right_tab.size.width).abs() <= px(1.));
+        assert!(view.debug_bounds("tabs-active-bar").is_some());
+        let search = view.debug_bounds("icon-catalog-search").unwrap();
+        let category = view.debug_bounds("icon-catalog-category").unwrap();
+        let glyph = view.debug_bounds("icon-catalog-search-glyph").unwrap();
+        assert_eq!(
+            (search.top(), search.size.height),
+            (category.top(), category.size.height)
+        );
+        assert!(search.contains(&glyph.center()));
+        let footer = view.debug_bounds("pagination").unwrap();
+        let grid_bottom = first.top() + first.size.height * 5.;
+        assert!(footer.top() >= grid_bottom + px(2. * tokens::spacing::DEFAULT));
+        assert!(view.debug_bounds("icon-grid-cell-message-spark").is_none());
+        view.simulate_event(gpui::ScrollEvent {
+            position: first.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-60.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.debug_bounds("icon-grid-cell-a-b").unwrap().top(),
+            first.top() - px(60.)
+        );
+        let next = view.debug_bounds("pagination-next").unwrap();
+        view.simulate_click(next.center(), Default::default());
+        view.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(gallery.read(cx).icon.page, 2);
+        });
+        assert!(view.debug_bounds("icon-grid-cell-a-b").is_none());
+        let search = view.debug_bounds("icon-catalog-search").unwrap();
+        view.simulate_click(search.center(), Default::default());
+        view.simulate_input("message-spark");
+        view.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(gallery.read(cx).icon.page, 1);
+        });
+        assert!(view.debug_bounds("pagination-next").is_none());
+        let spark = view.debug_bounds("icon-grid-cell-message-spark").unwrap();
+        view.simulate_click(spark.center(), Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.update(|_, cx| gallery.read(cx).icon.copied),
+            Some("message-spark")
+        );
+        view.simulate_keystrokes("right");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke });
+        assert_eq!(
+            view.update(|_, cx| gallery.read(cx).icon.copied),
+            Some("message-sparkle")
+        );
+    }
+
+    #[gpui::test]
+    fn tabler_category_survives_fast_scroll_and_reopens_on_the_translated_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (gallery, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Locale::English.set(cx);
+            IconPack::Tabler.set(cx);
+            Gallery {
+                page: crate::Page::Icon,
+                ..Gallery::default()
+            }
+        });
+        view.simulate_resize(gpui::size(px(1040.), px(840.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let category = view.debug_bounds("icon-catalog-category").unwrap().center();
+        view.simulate_click(category, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("select-popup").unwrap();
+        for (delta, expected) in [
+            (-20_000., "select-option-41"),
+            (20_000., "select-option-0"),
+            (-20_000., "select-option-41"),
         ] {
-            assert_eq!(icon_grid_metrics(viewport).0, columns);
-            let rects: Rects = Default::default();
-            let (_, view) = cx.add_window_view({
-                let rects = rects.clone();
-                move |_, _| Probe {
-                    viewport,
-                    width,
-                    rects,
-                }
+            view.update(|window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position: popup.center(),
+                        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
+                        modifiers: Default::default(),
+                        touch_phase: gpui::TouchPhase::Moved,
+                        source: gpui::ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
             });
-            // The window lays out and paints on creation; clearing here would
-            // discard the bounds recorded by that first retained frame.
-            view.update(|window, cx| window.draw(cx).clear(cx));
-            let measured = rects.borrow();
-            assert_eq!(measured.len(), 2 * columns);
-            for &(row, column, bounds) in measured.iter() {
-                let cell_width = width / columns as f32;
-                assert!((f32::from(bounds.size.width) + 1. - cell_width).abs() <= 1.);
-                assert_eq!(bounds.size.height, px(height - 1.));
-                assert!((f32::from(bounds.origin.x) - cell_width * column as f32).abs() <= 1.);
-                assert_eq!(bounds.origin.y, px(row as f32 * height));
-            }
+            let row = view.debug_bounds(expected).unwrap();
+            assert!(
+                popup.contains(&row.center()),
+                "{expected} not visible after wheel"
+            );
         }
+        let last = view.debug_bounds("select-option-41").unwrap();
+        view.simulate_click(last.center(), Default::default());
+        view.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(gallery.read(cx).icon.category.as_ref(), "Zodiac");
+            Locale::SimplifiedChinese.set(cx);
+            window.draw(cx).clear(cx);
+        });
+        let category = view.debug_bounds("icon-catalog-category").unwrap().center();
+        view.simulate_click(category, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("select-popup").unwrap();
+        let last = view.debug_bounds("select-option-41").unwrap();
+        assert!(popup.contains(&last.center()));
+    }
+
+    #[test]
+    fn pagination_never_drops_or_pads_results() {
+        for width in [400., 768., 992., 1200., 1201.] {
+            let size = GridMetrics::for_viewport(width).page_size();
+            let total = IconPack::Tabler.names().count();
+            let all: Vec<_> = (1..=total.div_ceil(size))
+                .flat_map(|page| page_range(total, size, page).1)
+                .collect();
+            assert_eq!(all, (0..total).collect::<Vec<_>>());
+            let (last, range) = page_range(size + 1, size, usize::MAX);
+            assert_eq!((last, range), (2, size..size + 1));
+            assert_eq!(page_range(0, size, 9), (1, 0..0));
+        }
+    }
+
+    #[test]
+    fn results_include_all_categories_and_reset_page_on_filter_changes() {
+        let mut state = State::default();
+        let pack = IconPack::Tabler;
+        assert_eq!(state.select_results(pack, String::new()).len(), 6545);
+        state.page = 11;
+        let first = state.select_results(pack, String::new());
+        assert_eq!(state.page, 11);
+        assert!(Rc::ptr_eq(
+            &first,
+            &state.select_results(pack, String::new())
+        ));
+        state.category = "Communication".into();
+        let filtered = state.select_results(pack, "messagespark".into());
+        assert_eq!(&*filtered, &["message-spark", "message-sparkle"]);
+        assert_eq!(state.page, 1);
+        assert!(state.select_results(pack, "nonexistent".into()).is_empty());
+        state.category = SharedString::default();
+        assert_eq!(
+            state
+                .select_results(IconPack::ElementPlus, String::new())
+                .len(),
+            293
+        );
     }
 }

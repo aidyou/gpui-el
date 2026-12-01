@@ -153,13 +153,13 @@ struct SelectState {
     hovered: bool,
     composing: bool,
     bounds: Option<Bounds<Pixels>>,
-    popup_bounds: Option<Bounds<Pixels>>,
+    #[cfg(test)]
     option_bounds: BTreeMap<SharedString, Bounds<Pixels>>,
     props: SelectProps,
     handlers: SelectHandlers,
     last_value: SelectValue,
     scroll: gpui::ScrollHandle,
-    last_active: Option<usize>,
+    reveal: Option<usize>,
     filter_task: Option<gpui::Task<()>>,
     typeahead: String,
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
@@ -178,8 +178,29 @@ impl SelectState {
             return;
         }
         self.open = open;
+        self.reveal = None;
         if open {
-            self.last_active = None;
+            let filtered = filtered_indices(&self.props, &self.query);
+            let selected = filtered.iter().position(|index| {
+                self.props
+                    .options
+                    .get(*index)
+                    .is_some_and(|option| match &self.props.value {
+                        SelectValue::Single(value) => value.as_ref() == Some(&option.value),
+                        SelectValue::Multiple(values) => {
+                            !option.disabled && values.contains(&option.value)
+                        }
+                    })
+            });
+            self.active = selected
+                .filter(|position| {
+                    filtered
+                        .get(*position)
+                        .and_then(|index| self.props.options.get(*index))
+                        .is_some_and(|option| !option.disabled)
+                })
+                .or_else(|| first_enabled_or_create(&self.props, &filtered, &self.query));
+            self.reveal = selected.or(self.active);
         }
         if let Some(handler) = self.handlers.onvisiblechange.clone() {
             handler(open, window, cx);
@@ -210,6 +231,8 @@ impl SelectState {
         } else {
             None
         };
+        self.reveal = self.active;
+        self.scroll.set_offset(point(px(0.), px(0.)));
         if let Some(handler) = self.props.filter_method.clone() {
             if self.props.debounce.is_zero() {
                 handler(&self.query, window, cx);
@@ -427,9 +450,9 @@ impl SelectState {
             "down" | "up" => {
                 if !self.open {
                     self.set_open(true, window, cx);
-                    self.focus_edge(false);
                 } else {
                     self.navigate(if key == "down" { 1 } else { -1 });
+                    self.reveal = self.active;
                 }
                 true
             }
@@ -438,7 +461,6 @@ impl SelectState {
                     self.select_active(window, cx);
                 } else {
                     self.set_open(true, window, cx);
-                    self.focus_edge(false);
                 }
                 true
             }
@@ -451,15 +473,18 @@ impl SelectState {
                         &filtered_indices(&self.props, &self.query),
                         &self.props.options,
                     );
+                    self.reveal = self.active;
                 }
                 true
             }
             "home" if self.open => {
                 self.focus_edge(false);
+                self.reveal = self.active;
                 true
             }
             "end" if self.open => {
                 self.focus_edge(true);
+                self.reveal = self.active;
                 true
             }
             "backspace" if !self.open && self.props.clearable && self.props.value.has_value() => {
@@ -970,8 +995,12 @@ impl RenderOnce for Select {
         state.update(cx, |state, _| state.sync_value(value.clone()));
         let query = state.read(cx).query.clone();
         let filtered = filtered_indices(&props, &query);
+        let create = created_option(&props, &query);
         state.update(cx, |state, _| {
             if state.active.is_none_or(|active| {
+                if active == filtered.len() && create.is_some() {
+                    return false;
+                }
                 filtered
                     .get(active)
                     .and_then(|index| options.get(*index))
@@ -979,9 +1008,8 @@ impl RenderOnce for Select {
             }) {
                 state.active = first_enabled(&filtered, &options);
             }
-            state
-                .option_bounds
-                .retain(|value, _| options.iter().any(|option| option.value == *value));
+            #[cfg(test)]
+            state.option_bounds.clear();
         });
         let open = state.read(cx).open && !disabled;
         let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
@@ -1272,15 +1300,16 @@ impl RenderOnce for Select {
             .on_mouse_down_out({
                 let state = state.clone();
                 move |event, window, cx| {
-                    let inside_popup = state
-                        .read(cx)
-                        .popup_bounds
-                        .is_some_and(|bounds| bounds.contains(&event.position))
-                        || state
-                            .read(cx)
+                    let select = state.read(cx);
+                    if !select.open {
+                        return;
+                    }
+                    // The viewport stays fixed even when popup content scrolls.
+                    let inside = select.scroll.bounds().contains(&event.position)
+                        || select
                             .bounds
-                            .is_some_and(|target| target.contains(&event.position));
-                    if !inside_popup {
+                            .is_some_and(|bounds| bounds.contains(&event.position));
+                    if !inside {
                         state.update(cx, |state, cx| state.set_open(false, window, cx));
                         window.refresh();
                     }
@@ -1290,6 +1319,16 @@ impl RenderOnce for Select {
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
             let max_h = px(274.).min((viewport.height - px(8.)).max(px(64.)));
+            let popup_padding = 6.;
+            let popup_border = 1.;
+            let row_height = 34.;
+            let scroll = state.read(cx).scroll.clone();
+            let reveal = if loading {
+                None
+            } else {
+                state.update(cx, |state, _| state.reveal.take())
+            };
+            let mut child_index = usize::from(header.is_some());
             let popup_id = ElementId::NamedChild(Arc::new(id.clone()), "popup".into());
             let mut popup = div()
                 .id(popup_id)
@@ -1297,7 +1336,7 @@ impl RenderOnce for Select {
                 .role(gpui::Role::ListBox)
                 .flex()
                 .flex_col()
-                .py(px(6.))
+                .py(px(popup_padding))
                 .min_w(px(160.))
                 .max_w(px(360.))
                 .max_h(max_h)
@@ -1307,22 +1346,19 @@ impl RenderOnce for Select {
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .overflow_y_scroll()
-                .track_scroll(&state.read(cx).scroll)
+                .track_scroll(&scroll)
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation());
-            // Flat, ungrouped lists render only the rows in the scroll
-            // window; grouped, create, header/footer and empty states keep
-            // the simple path.
+            // Small and structurally variable lists use GPUI's ordinary scroll layout.
             let virtualize = header.is_none()
                 && footer.is_none()
                 && !loading
                 && group_labels.is_empty()
-                && !filtered.is_empty();
+                && create.is_none()
+                && filtered.len() > 64;
             if let Some(header) = header {
                 popup = popup.child(div().px(px(10.)).py(px(8.)).child(header));
             }
-            let create = created_option(&props, &query);
-            let virtualize = virtualize && create.is_none();
             if loading {
                 popup = popup.child(
                     div()
@@ -1357,29 +1393,31 @@ impl RenderOnce for Select {
                         .child(text),
                 );
             } else {
-                let row_height = 34.;
                 let (first, last) = if virtualize {
-                    let viewport = f32::from(max_h);
-                    if state.read(cx).last_active != state.read(cx).active
-                        && let Some(active) = state.read(cx).active
-                    {
-                        state.update(cx, |state, _| state.last_active = Some(active));
-                        let scroll = state.read(cx).scroll.clone();
-                        let top = active as f32 * row_height;
-                        let offset = scroll.offset().y;
-                        let top_px = -f32::from(offset);
-                        if top < top_px {
-                            scroll.set_offset(point(px(0.), px(-top)));
-                        } else if top + row_height > top_px + viewport {
-                            scroll.set_offset(point(px(0.), px(-(top + row_height - viewport))));
+                    // Compute the window from a legal offset before GPUI prepaints
+                    // and clamps the raw wheel delta. Keep both spacers bounded by
+                    // the real row count, even when the wheel overshoots an edge.
+                    let height = f32::from(max_h);
+                    let content = filtered.len() as f32 * row_height;
+                    let max_offset = (content + 2. * popup_padding - height).max(0.);
+                    let mut top = (-f32::from(scroll.offset().y)).clamp(0., max_offset);
+                    if let Some(index) = reveal.filter(|index| *index < filtered.len()) {
+                        let start = index as f32 * row_height + popup_padding + popup_border;
+                        if start < top {
+                            top = start;
+                        } else if start + row_height > top + height {
+                            top = start + row_height - height;
                         }
+                        top = top.clamp(0., max_offset);
                     }
-                    let scroll = state.read(cx).scroll.clone();
-                    let offset = -f32::from(scroll.offset().y);
-                    let visible = (viewport / row_height).ceil() as usize + 2;
-                    let first = (offset / row_height).floor().max(0.) as usize;
+                    let offset = point(px(0.), px(-top));
+                    if offset != scroll.offset() {
+                        scroll.set_offset(offset);
+                    }
+                    let first = (top / row_height).floor() as usize;
                     let first = first.saturating_sub(2);
-                    let last = (first + visible + 2).min(filtered.len());
+                    let last =
+                        (((top + height) / row_height).ceil() as usize + 2).min(filtered.len());
                     (first, last)
                 } else {
                     (0, filtered.len())
@@ -1409,8 +1447,13 @@ impl RenderOnce for Select {
                                 .text_color(rgb(theme.secondary_text()))
                                 .child(group.clone().unwrap_or_default()),
                         );
+                        child_index += 1;
                     }
                     last_group = group;
+                    if !virtualize && reveal == Some(active_index) {
+                        scroll.scroll_to_item(child_index);
+                    }
+                    child_index += 1;
                     let selected = match &value {
                         SelectValue::Single(selected) => selected.as_ref() == Some(&option.value),
                         SelectValue::Multiple(selected) => selected.contains(&option.value),
@@ -1422,10 +1465,11 @@ impl RenderOnce for Select {
                     );
                     let mut row = div()
                         .id(option_id)
+                        .debug_selector(move || format!("select-option-{option_index}"))
                         .relative()
                         .role(gpui::Role::ListBoxOption)
                         .flex_none()
-                        .h(px(34.))
+                        .h(px(row_height))
                         .flex()
                         .items_center()
                         .px(px(20.))
@@ -1491,29 +1535,33 @@ impl RenderOnce for Select {
                                 }
                             });
                     }
-                    let measure = state.clone();
-                    let value_key = option.value.clone();
-                    row = row.child(
-                        gpui::canvas(
-                            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                                if measure.read(cx).option_bounds.get(&value_key) != Some(&bounds) {
+                    #[cfg(test)]
+                    {
+                        let measure = state.clone();
+                        let value_key = option.value.clone();
+                        row = row.child(
+                            gpui::canvas(
+                                move |bounds: Bounds<Pixels>, _, cx: &mut App| {
                                     measure.update(cx, |state, _| {
                                         state.option_bounds.insert(value_key.clone(), bounds);
                                     });
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    );
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        );
+                    }
                     popup = popup.child(row);
                 }
                 if let Some(option) = create {
                     let active_index = filtered.len();
+                    if reveal == Some(active_index) {
+                        scroll.scroll_to_item(child_index);
+                    }
                     let active = state.read(cx).active == Some(active_index);
                     let label = locale.select_create(option.label.as_ref());
-                    let mut row = div()
+                    let row = div()
                         .id(ElementId::NamedChild(
                             Arc::new(id.clone()),
                             "create-option".into(),
@@ -1550,22 +1598,6 @@ impl RenderOnce for Select {
                                 window.refresh();
                             }
                         });
-                    let measure = state.clone();
-                    let value_key = option.value.clone();
-                    row = row.child(
-                        gpui::canvas(
-                            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                                if measure.read(cx).option_bounds.get(&value_key) != Some(&bounds) {
-                                    measure.update(cx, |state, _| {
-                                        state.option_bounds.insert(value_key.clone(), bounds);
-                                    });
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    );
                     popup = popup.child(row);
                 }
                 if virtualize && last < filtered.len() {
@@ -1579,19 +1611,6 @@ impl RenderOnce for Select {
             if let Some(footer) = footer {
                 popup = popup.child(div().px(px(10.)).py(px(8.)).child(footer));
             }
-            let measure = state.clone();
-            popup = popup.child(
-                gpui::canvas(
-                    move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                        if measure.read(cx).popup_bounds != Some(bounds) {
-                            measure.update(cx, |state, _| state.popup_bounds = Some(bounds));
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            );
             root = root.child(
                 deferred(
                     anchored()
@@ -1604,7 +1623,6 @@ impl RenderOnce for Select {
             );
         } else {
             state.update(cx, |state, _| {
-                state.popup_bounds = None;
                 state.scroll.set_offset(point(px(0.), px(0.)));
             });
         }
@@ -1863,7 +1881,7 @@ mod tests {
         press_key(view, "down");
         press_key(view, "enter");
         assert_eq!(selected.borrow().as_deref(), Some("interval"));
-        press_key(view, "down");
+        // Reopening with the keyboard starts on the selected value, not row zero.
         press_key(view, "down");
         press_key(view, "enter");
         assert_eq!(selected.borrow().as_deref(), Some("interval"));
@@ -1887,7 +1905,7 @@ mod tests {
             panic!(
                 "daily option bounds were not measured: root={:?}, popup={:?}, options={:?}",
                 view.update(|_, cx| cx.read_entity(&harness_state, |state, _| state.bounds)),
-                view.update(|_, cx| cx.read_entity(&harness_state, |state, _| state.popup_bounds)),
+                view.debug_bounds("select-popup"),
                 view.update(
                     |_, cx| cx.read_entity(&harness_state, |state, _| state.option_bounds.len())
                 ),
@@ -2005,9 +2023,7 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         view.run_until_parked();
         view.update(|window, cx| window.draw(cx).clear(cx));
-        let popup = view
-            .update(|_, cx| cx.read_entity(&state, |state, _| state.popup_bounds))
-            .expect("popup bounds");
+        let popup = view.debug_bounds("select-popup").expect("popup bounds");
         assert!(
             popup.bottom() <= target.top() + px(1.),
             "popup {popup:?} should flip above target {target:?}"
@@ -2064,6 +2080,7 @@ mod tests {
     fn large_option_sets_build_only_the_visible_window(cx: &mut gpui::TestAppContext) {
         struct Harness {
             state: gpui::Entity<SelectState>,
+            selected: Rc<std::cell::RefCell<Option<SelectValue>>>,
         }
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -2079,12 +2096,18 @@ mod tests {
                     el_select()
                         .id("virtual-select")
                         .state(self.state.clone())
-                        .options(options),
+                        .options(options)
+                        .onchange({
+                            let selected = self.selected.clone();
+                            move |value, _, _| *selected.borrow_mut() = Some(value)
+                        }),
                 )
             }
         }
+        let selected = Rc::new(std::cell::RefCell::new(None));
         let (harness, view) = cx.add_window_view(|_, cx| Harness {
             state: cx.new(|_| SelectState::default()),
+            selected: selected.clone(),
         });
         view.simulate_resize(gpui::size(px(800.), px(600.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
@@ -2101,30 +2124,48 @@ mod tests {
             "only a window of 10,000 options should be built, got {rendered}"
         );
 
-        // Wheel the popup down; a far-away row is built while the first is not.
-        view.simulate_mouse_move(
-            gpui::point(px(100.), px(220.)),
-            None,
-            gpui::Modifiers::default(),
-        );
-        view.simulate_event(gpui::ScrollEvent {
-            position: gpui::point(px(100.), px(220.)),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-340_000.))),
-            modifiers: gpui::Modifiers::default(),
-            touch_phase: gpui::TouchPhase::Moved,
-            source: gpui::ScrollSource::Pointer,
+        // Inspect the first frame after the wheel overshoots the far edge.
+        let popup = view.debug_bounds("select-popup").expect("open popup");
+        view.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                    position: popup.center(),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1_000_000.))),
+                    modifiers: Default::default(),
+                    touch_phase: gpui::TouchPhase::Moved,
+                    source: gpui::ScrollSource::Pointer,
+                }),
+                cx,
+            );
+            window.draw(cx).clear(cx);
         });
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        view.run_until_parked();
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        let has_far = view.update(|_, cx| {
+        let rendered = view.update(|_, cx| {
             cx.read_entity(&state, |state, _| {
-                state
-                    .option_bounds
-                    .keys()
-                    .any(|label| label.starts_with("v9"))
+                assert!(!state.option_bounds.contains_key("v0"));
+                state.option_bounds.len()
             })
         });
-        assert!(has_far, "scrolling must build the far end of the list");
+        assert!((1..100).contains(&rendered));
+
+        let popup = view
+            .debug_bounds("select-popup")
+            .expect("popup after scrolling");
+        let last = view
+            .update(|_, cx| {
+                cx.read_entity(&state, |state, _| state.option_bounds.get("v9999").copied())
+            })
+            .expect("last option");
+        assert!(
+            popup.contains(&last.center()),
+            "last option must be visible"
+        );
+        view.simulate_mouse_move(last.center(), None, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(last.center(), Default::default());
+        assert_eq!(
+            *selected.borrow(),
+            Some(SelectValue::Single(Some("v9999".into()))),
+            "clicking a scrolled option must select it"
+        );
     }
 }

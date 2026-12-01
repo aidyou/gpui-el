@@ -14,7 +14,7 @@ use ttf_parser::OutlineBuilder;
 
 include!(concat!(env!("OUT_DIR"), "/element_plus_icons.rs"));
 
-const TABLER_FAMILY: &str = "tabler-icons";
+type SvgCatalog = BTreeMap<&'static str, (&'static str, &'static [u8])>;
 
 static REGISTERED_FONTS: OnceLock<Mutex<BTreeMap<String, &'static [u8]>>> = OnceLock::new();
 type GlyphSvgCache = BTreeMap<(String, char), Arc<[u8]>>;
@@ -28,17 +28,15 @@ fn element_plus(name: &str) -> Option<&'static [u8]> {
         .map(|(_, bytes)| *bytes)
 }
 
-fn tabler_glyphs() -> &'static BTreeMap<&'static str, char> {
-    static GLYPHS: OnceLock<BTreeMap<&str, char>> = OnceLock::new();
-    // A malformed line in the embedded table is skipped rather than aborting
-    // the application; the tests pin that the shipped table parses cleanly.
-    GLYPHS.get_or_init(|| {
-        include_str!("icons/tabler/codepoints.tsv")
+fn tabler_icons() -> &'static SvgCatalog {
+    static ICONS: OnceLock<SvgCatalog> = OnceLock::new();
+    ICONS.get_or_init(|| {
+        include_str!("icons/tabler/icons.tsv")
             .lines()
             .filter_map(|line| {
-                let (name, code) = line.split_once('\t')?;
-                let glyph = char::from_u32(u32::from_str_radix(code.trim(), 16).ok()?)?;
-                Some((name, glyph))
+                let (name, rest) = line.split_once('\t')?;
+                let (category, svg) = rest.split_once('\t')?;
+                Some((name, (category, svg.as_bytes())))
             })
             .collect()
     })
@@ -84,41 +82,38 @@ pub enum IconPack {
 
 impl Global for IconPack {}
 
-struct TablerRegistered;
-impl Global for TablerRegistered {}
-
 impl IconPack {
     /// Sets the application-wide preference and refreshes existing windows.
-    /// Tabler is registered once per application. On error the preference is unchanged.
-    pub fn set(self, cx: &mut App) -> crate::Result<()> {
-        if self == Self::Tabler {
-            register_tabler(cx)?;
-        }
+    /// Both packs use bundled SVGs and require no font registration.
+    pub fn set(self, cx: &mut App) {
         cx.set_global(self);
         cx.refresh_windows();
-        Ok(())
     }
 
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
 
-    /// All upstream names for this pack, sorted alphabetically.
+    /// All names in this pack, sorted alphabetically. Tabler's filled variants
+    /// use the `-filled` suffix, e.g. `heart-filled`.
     pub fn names(self) -> impl Iterator<Item = &'static str> {
-        let svg = (self == Self::ElementPlus).then(|| ELEMENT_PLUS.iter().map(|(name, _)| *name));
-        let glyphs = (self == Self::Tabler).then(|| tabler_glyphs().keys().copied());
-        svg.into_iter()
+        let element_plus =
+            (self == Self::ElementPlus).then(|| ELEMENT_PLUS.iter().map(|(name, _)| *name));
+        let tabler = (self == Self::Tabler).then(|| tabler_icons().keys().copied());
+        element_plus
+            .into_iter()
             .flatten()
-            .chain(glyphs.into_iter().flatten())
+            .chain(tabler.into_iter().flatten())
     }
-}
 
-fn register_tabler(cx: &mut App) -> crate::Result<()> {
-    if cx.try_global::<TablerRegistered>().is_none() {
-        register_icon_font(cx, include_bytes!("icons/tabler/tabler-icons.ttf"))?;
-        cx.set_global(TablerRegistered);
+    /// Official category for a canonical Tabler name, including filled variants.
+    /// Returns `None` for unknown names and packs without embedded categories.
+    pub fn category(self, name: &str) -> Option<&'static str> {
+        match self {
+            Self::Tabler => tabler_icons().get(name).map(|(category, _)| *category),
+            Self::ElementPlus => None,
+        }
     }
-    Ok(())
 }
 
 // Shared names follow Element Plus; keep equivalents explicit rather than swapping raw codepoints.
@@ -294,7 +289,7 @@ impl Icon {
     }
 }
 
-fn resolve_named(name: &str, explicit: Option<IconPack>, cx: &mut App) -> Option<Source> {
+fn resolve_named(name: &str, explicit: Option<IconPack>, cx: &App) -> Option<Source> {
     let pack = explicit.unwrap_or_else(|| IconPack::current(cx));
     if pack == IconPack::Tabler {
         let key = if explicit.is_some() {
@@ -302,11 +297,8 @@ fn resolve_named(name: &str, explicit: Option<IconPack>, cx: &mut App) -> Option
         } else {
             tabler_equivalent(name)
         };
-        if let Some(&glyph) = tabler_glyphs()
-            .get(key)
-            .filter(|_| register_tabler(cx).is_ok())
-        {
-            return Some(Source::Glyph(glyph, Some(TABLER_FAMILY.into())));
+        if let Some(&(_, svg)) = tabler_icons().get(key) {
+            return Some(Source::Svg(svg));
         }
         if explicit.is_some() {
             return None;
@@ -537,38 +529,77 @@ mod tests {
     #[gpui::test]
     fn app_preference_updates_named_icons_but_not_explicit_packs(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
+            let is_svg = |actual, expected| {
+                matches!(actual, Some(Source::Svg(bytes)) if Some(bytes) == expected)
+            };
+            let tabler = |name| tabler_icons().get(name).map(|(_, bytes)| *bytes);
             assert_eq!(IconPack::current(cx), IconPack::ElementPlus);
-            assert!(matches!(
-                resolve_named("plus", None, cx),
-                Some(Source::Svg(_))
-            ));
-            IconPack::Tabler.set(cx).unwrap();
-            assert!(matches!(
-                resolve_named("close", None, cx),
-                Some(Source::Glyph('\u{eb55}', _))
-            ));
-            assert!(matches!(
+            assert!(is_svg(resolve_named("plus", None, cx), element_plus("plus")));
+            IconPack::Tabler.set(cx);
+            assert!(is_svg(resolve_named("close", None, cx), tabler("x")));
+            assert!(is_svg(resolve_named("circle-close", None, cx), element_plus("circle-close")));
+            assert!(is_svg(
                 resolve_named("plus", Some(IconPack::ElementPlus), cx),
-                Some(Source::Svg(_))
+                element_plus("plus")
             ));
-            assert!(matches!(
-                resolve_named("melon", Some(IconPack::Tabler), cx),
-                Some(Source::Glyph(..))
-            ));
+            // Cover names that previously required supplementary-plane font codepoints,
+            // plus the newly supported filled variant.
+            for name in ["acorn", "message-spark", "play-card-star", "heart-filled"] {
+                assert!(is_svg(
+                    resolve_named(name, Some(IconPack::Tabler), cx),
+                    tabler(name)
+                ));
+            }
+            assert!(resolve_named("circle-close", Some(IconPack::Tabler), cx).is_none());
             assert!(resolve_named("not-an-icon", None, cx).is_none());
         });
     }
 
     #[test]
-    fn embedded_tabler_table_maps_every_line() {
-        // The runtime parser skips malformed rows so a bad table can never
-        // abort a host application; this pins that the shipped table is whole.
-        let lines = include_str!("icons/tabler/codepoints.tsv")
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .count();
-        assert!(lines > 5000, "unexpected table size: {lines}");
-        assert_eq!(tabler_glyphs().len(), lines);
+    fn embedded_tabler_catalog_has_every_vector_and_category() {
+        let icons = tabler_icons();
+        assert_eq!(icons.len(), 6545);
+        let mut filled = 0;
+        let mut categories = std::collections::BTreeSet::new();
+        let renderer = gpui::SvgRenderer::new(Arc::new(()));
+        for (&name, &(category, bytes)) in icons {
+            let image = renderer
+                .render_single_frame(bytes, 1.)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(
+                image
+                    .as_bytes(0)
+                    .unwrap()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0),
+                "{name} rasterized to an empty image"
+            );
+            let svg = std::str::from_utf8(bytes).unwrap();
+            assert!(
+                svg.starts_with("<svg ") && svg.ends_with("</svg>"),
+                "{name}"
+            );
+            assert!(svg.contains("viewBox=\"0 0 24 24\""), "{name}");
+            assert!(
+                !svg.contains("<text") && svg.contains("currentColor"),
+                "{name}"
+            );
+            assert!(!category.is_empty(), "{name}");
+            categories.insert(category);
+            if let Some(outline) = name.strip_suffix("-filled") {
+                filled += 1;
+                assert_eq!(IconPack::Tabler.category(outline), Some(category));
+            }
+        }
+        assert_eq!(categories.len(), 41);
+        assert_eq!(filled, 1054);
+        assert_eq!(
+            IconPack::Tabler.category("message-spark"),
+            Some("Communication")
+        );
+        assert_eq!(IconPack::Tabler.category("not-an-icon"), None);
     }
 
     #[test]
@@ -580,7 +611,7 @@ mod tests {
                 "SVG index cannot resolve {name}"
             );
         }
-        assert_eq!(IconPack::Tabler.names().count(), 5555);
+        assert_eq!(IconPack::Tabler.names().count(), 6545);
         for name in [
             "plus",
             "close",
@@ -591,7 +622,7 @@ mod tests {
             "arrow-down",
         ] {
             assert!(element_plus(name).is_some());
-            assert!(tabler_glyphs().contains_key(tabler_equivalent(name)));
+            assert!(tabler_icons().contains_key(tabler_equivalent(name)));
         }
     }
 
@@ -618,15 +649,5 @@ mod tests {
         let svg = String::from_utf8(glyph_text_svg('<', "A\"&<")).unwrap();
         assert!(svg.contains("font-family=\"A&quot;&amp;&lt;\""));
         assert!(svg.contains(">&lt;</text>"));
-    }
-
-    #[test]
-    fn registered_tabler_glyphs_have_svg_outlines() {
-        let svg = glyph_path_svg(include_bytes!("icons/tabler/tabler-icons.ttf"), '\u{ec35}')
-            .expect("Tabler yin-yang glyph should have an outline");
-        let svg = String::from_utf8(svg).unwrap();
-        assert!(svg.contains("<path d=\"M "));
-        assert!(svg.contains("transform=\"translate("));
-        assert!(svg.contains("scale("));
     }
 }

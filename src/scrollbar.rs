@@ -110,12 +110,13 @@ struct Thumb {
 
 /// Thumb geometry is pure layout math, so the tests can pin it directly.
 fn thumb(viewport: f32, max: f32, offset: f32, min_size: f32) -> Option<Thumb> {
-    if viewport <= 0. || max <= 0. {
+    let track = viewport - 2. * INSET;
+    if track <= 0. || max <= 0. {
         return None;
     }
-    let track = (viewport - 2. * INSET).max(0.);
-    let length = ((viewport * viewport) / (viewport + max)).clamp(min_size, track);
-    let position = INSET + (offset / max) * (track - length);
+    let length = ((viewport * viewport) / (viewport + max)).clamp(min_size.min(track), track);
+    // The wheel may write an overshooting offset before GPUI clamps the viewport.
+    let position = INSET + (offset / max).clamp(0., 1.) * (track - length);
     Some(Thumb { length, position })
 }
 
@@ -551,6 +552,14 @@ impl RenderOnce for Scrollbar {
                 let start_offset = position;
                 div()
                     .id((id.clone(), if axis == Axis::Vertical { "v" } else { "h" }))
+                    .debug_selector(move || {
+                        if axis == Axis::Vertical {
+                            "scrollbar-thumb-v"
+                        } else {
+                            "scrollbar-thumb-h"
+                        }
+                        .into()
+                    })
                     .absolute()
                     .bg(thumb_idle)
                     .rounded(px(RADIUS))
@@ -741,6 +750,77 @@ mod tests {
         // A thumb longer than the track shrinks to it.
         let geometry = thumb(200., 2., 0., DEFAULT_MIN_SIZE).unwrap();
         assert_eq!(geometry.length, 200. - 2. * INSET);
+    }
+
+    #[gpui::test]
+    fn fast_scroll_keeps_both_thumbs_inside_the_viewport(cx: &mut gpui::TestAppContext) {
+        struct Harness(ScrollHandle);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).w(px(280.)).child(
+                    el_scrollbar()
+                        .id("fast-scroller")
+                        .height(160.)
+                        .always(true)
+                        .handle(self.0.clone())
+                        .child(div().w(px(1800.)).h(px(2400.))),
+                )
+            }
+        }
+        let handle = ScrollHandle::new();
+        let (_, view) = cx.add_window_view(|_, _| Harness(handle.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = handle.bounds();
+        let max = handle.max_offset();
+        assert!(max.x > px(0.) && max.y > px(0.));
+        for (vertical, limit, selector) in [
+            (true, max.y, "scrollbar-thumb-v"),
+            (false, max.x, "scrollbar-thumb-h"),
+        ] {
+            for direction in [-1., 1., -1.] {
+                view.update(|window, cx| {
+                    for speed in [0.4, 2.] {
+                        let delta = limit * (direction * speed);
+                        window.dispatch_event(
+                            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                                position: bounds.center(),
+                                delta: gpui::ScrollDelta::Pixels(if vertical {
+                                    gpui::point(px(0.), delta)
+                                } else {
+                                    gpui::point(delta, px(0.))
+                                }),
+                                modifiers: Default::default(),
+                                touch_phase: gpui::TouchPhase::Moved,
+                                source: gpui::ScrollSource::Pointer,
+                            }),
+                            cx,
+                        );
+                    }
+                    window.draw(cx).clear(cx);
+                });
+                let thumb = view
+                    .debug_bounds(selector)
+                    .expect("visible scrollbar thumb");
+                assert!(
+                    bounds.contains(&thumb.origin) && bounds.contains(&thumb.bottom_right()),
+                    "{selector} escaped {bounds:?} after scroll {direction}: {thumb:?}"
+                );
+                let (start, end, near, far) = if vertical {
+                    (thumb.top(), thumb.bottom(), bounds.top(), bounds.bottom())
+                } else {
+                    (thumb.left(), thumb.right(), bounds.left(), bounds.right())
+                };
+                let error = if direction > 0. {
+                    start - near - px(INSET)
+                } else {
+                    far - end - px(INSET)
+                };
+                assert!(
+                    error.abs() <= px(1.),
+                    "{selector} missed its end: {thumb:?}"
+                );
+            }
+        }
     }
 
     #[test]
