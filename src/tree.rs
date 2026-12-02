@@ -915,6 +915,7 @@ impl RenderOnce for Tree {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| TreeState::new(cx));
         state.update(cx, |state, _| {
+            crate::sync_tab_stop(&mut state.focus, !self.disabled);
             state.props = TreeProps {
                 nodes: self.nodes.clone(),
                 multiple: self.multiple,
@@ -1661,6 +1662,38 @@ mod tests {
                 ("src".into(), true)
             ],
         );
+    }
+
+    #[gpui::test]
+    fn hidden_expand_icon_is_reachable_in_tab_order(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_tree()
+                    .id("tree-directory-keyboard")
+                    .nodes(nodes())
+                    .show_expand_icon(false)
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            assert!(window.focused(cx).is_some());
+        });
+        assert!(view.debug_bounds("tree-row-main").is_none());
+        let enter = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("tree-row-main").is_some());
     }
 
     #[gpui::test]
