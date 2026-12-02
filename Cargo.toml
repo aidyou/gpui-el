@@ -2,12 +2,25 @@
 name = "gpui-el"
 version = "0.1.0"
 edition = "2024"
-description = "Element Plus style components for native Rust GPUI applications"
+description = "Native Rust GPUI components inspired by Element Plus and adapted for desktop use"
 documentation = "https://docs.rs/gpui-el"
 license = "MIT"
 keywords = ["gpui", "element-plus", "gui", "components"]
 categories = ["gui"]
-include = ["/src/**", "/examples/**", "/i18n/**", "/README.md", "/CONSTITUTION.md", "/COMPONENT_EXCLUSIONS.md", "/LICENSE", "/Cargo.toml", "/build.rs"]
+include = [
+    "/src/**",
+    "/examples/**",
+    "/i18n/**",
+    "/api/**",
+    "/README.md",
+    "/README.en.md",
+    "/CONSTITUTION.md",
+    "/COMPONENT_EXCLUSIONS.md",
+    "/ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md",
+    "/LICENSE",
+    "/Cargo.toml",
+    "/build.rs",
+]
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -1,0 +1,87 @@
+# Input
+
+## When to use
+
+Use `el_input` for single-line text, passwords, and multi-line textareas. The
+application owns the text: pass it through `.value()` and store the
+`SharedString` reported by `.oninput()`.
+
+```rust
+use gpui_el::el_input;
+
+// `self.name` is a `String` field on the view.
+let field = el_input()
+    .id("project-name")
+    .value(self.name.clone())
+    .placeholder("Project name")
+    .clearable(true)
+    .oninput({
+        let view = cx.entity();
+        move |value, _, cx| {
+            view.update(cx, |this, cx| {
+                this.name = value.to_string();
+                cx.notify();
+            });
+        }
+    });
+```
+
+`onchange` is a commit event, not a per-key event: it runs on every blur, even
+when the text did not change, and on the clear button. It does **not** run on
+Enter.
+
+## Builders
+
+| Builder | Type / default | Behavior |
+| --- | --- | --- |
+| `el_input()`, `Input::new()` | — | Empty single-line field. Set an ID (or attach a handler) before rendering. |
+| `id` | `ElementId` | Stable key for caret, selection, focus, and textarea scroll state. Required unless a handler assigns a call-site ID; a field with neither renders nothing. |
+| `value` | `SharedString` · `""` | Controlled text. |
+| `placeholder` | `SharedString` · `""` | Hint shown while empty. |
+| `size`, `large`, `small` | `InputSize::Default` | Outer heights 40/32/24 px and font sizes 14/14/12 px. |
+| `radius`, `radius_off`, `radius_small`, `radius_large`, `round` | `InputRadius::Default` | Native profiles: 0/4/8/12 px or a capsule. The default is 8 px, not upstream's 4 px. |
+| `textarea` | `bool` · `false` | Switch to a multi-line field. |
+| `rows` | `usize` · `2` | Visible rows for a textarea. |
+| `autosize`, `autosize_rows(min, max)` | off | Grow/shrink with content; `max == 0` means unbounded. |
+| `disabled` | `bool` · `false` | Removes the field from focus and Tab order. |
+| `readonly` | `bool` · `false` | Keeps caret, selection, and copying; blocks edits. |
+| `clearable` | `bool` · `false` | Adds the clear control. |
+| `password`, `show_password` | `bool` · `false` | Mask text and optionally add a reveal toggle. |
+| `maxlength`, `show_word_limit` | `usize` / `bool` | Cap input and show `length / maxlength`. |
+| `autofocus` | `bool` · `false` | Focus on first render. |
+| `prefix`, `suffix` | `IntoElement` | Leading/trailing content inside the field. |
+| `active_color` | `Hsla` · theme brand | Focused border color. |
+| `outline` | `bool` · `false` | Add a 2 px focus ring. |
+| `borderless` | `bool` · `false` | Remove the field surface for composing range fields. |
+| `text_color` | `Rgba` · theme text | Set text and caret color. |
+| `accessibility_label` | `SharedString` | Name a field whose label is drawn by the host. |
+| `text_suggestions` | `Fn(&str, Locale) -> Vec<SharedString>` | Native spelling/replacement suggestions; runs synchronously. |
+
+## Events
+
+| Event | Payload | When |
+| --- | --- | --- |
+| `oninput` | `SharedString, &mut Window, &mut App` | Every edit and committed IME step. |
+| `onchange` | `SharedString, &mut Window, &mut App` | Every blur (changed or not) and the clear button, with the field's current text. |
+| `onclear` | `SharedString, &mut Window, &mut App` | Clear control; payload is the emptied text. |
+| `onfocus`, `onblur` | `&mut Window, &mut App` | Inner field focus changes. |
+| `oncompositionstart` | `&mut Window, &mut App` | IME composition begins. |
+| `oncompositionupdate`, `oncompositionend` | `SharedString, &mut Window, &mut App` | Preedit updates and the final composition text. `oninput` stays silent until commit. |
+
+## State and native behavior
+
+- The value is fully controlled. Do not rely on the widget to retain edits.
+- Always render with `.id(...)` unless a handler is attached: handlers assign a
+  call-site ID, but an ID-less field with no handlers draws nothing. Textarea
+  scrolling and caret state live in that key, so repeated fields at one call
+  site need distinct IDs.
+- Editing keys follow the platform (Command on macOS, Control elsewhere).
+- The caret does not blink. With `clearable`, the clear control is drawn
+  whenever the field has text; only the password reveal toggle fades while the
+  field is empty and unfocused.
+- A field joins the Tab order only while enabled; disabled fields leave it.
+  Read-only fields stay focusable and selectable.
+- There is no `formatter`/`parser` here; use `el_input_number` for numeric
+  formatting.
+
+[Source: src/input.rs](../../src/input.rs) · [Gallery page](../../examples/gallery/pages/input.rs)
