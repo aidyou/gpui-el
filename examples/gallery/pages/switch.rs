@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{SwitchSize, el_button, el_icon, el_switch};
+use gpui::{Context, prelude::*, rgb};
+use gpui_el::{Space, SwitchSize, el_button, el_icon, el_switch};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: bool,
@@ -32,7 +36,7 @@ impl Default for State {
 }
 
 impl Gallery {
-    pub(crate) fn switches(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn switches(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let basic = row().child({
             let view = cx.entity();
             el_switch()
@@ -197,10 +201,7 @@ impl Gallery {
             .child(s.switch_guard_help.as_str());
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "switch-basic",
                 &s.switch_basic,

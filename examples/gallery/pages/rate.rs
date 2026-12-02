@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{Icon, RateSize, el_button, el_icon, el_rate};
+use gpui::{Context, prelude::*, rgb};
+use gpui_el::{Icon, RateSize, Space, el_button, el_icon, el_rate};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: f32,
@@ -28,7 +32,7 @@ impl Default for State {
 }
 
 impl Gallery {
-    pub(crate) fn rates(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn rates(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         // One slot per demo, so a single helper wires every rate back to its
         // own state. The sizes demo passes an indexed ID per star row.
@@ -124,10 +128,7 @@ impl Gallery {
         );
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "rate-basic",
                 &s.rate_basic,
@@ -194,7 +195,7 @@ el_rate().value(2.5).allow_half(true).disabled(true);"#,
                 clearable.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("rate-reset")
                         .small()

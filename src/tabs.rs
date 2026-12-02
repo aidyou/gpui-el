@@ -479,6 +479,9 @@ struct TabsState {
     previous_active: Option<TabValue>,
     /// In-flight horizontal strip scroll.
     scroll_anim: Option<ScrollAnimation>,
+    /// Pane order from the previous render, used to re-anchor an uncontrolled
+    /// active tab to its neighbor after the host removes that pane.
+    pane_order: Vec<TabValue>,
 }
 
 #[derive(Clone, Copy)]
@@ -551,9 +554,50 @@ fn step_scroll_animation(
     }
 }
 
+/// Picks the next enabled pane in the previous strip order, then the previous
+/// one, when an uncontrolled active pane disappears. Newly inserted panes not
+/// present in the previous order still count as a fallback.
+fn nearest_available_pane(
+    previous_order: &[TabValue],
+    panes: &[TabPane],
+    removed: &TabValue,
+) -> Option<TabValue> {
+    let is_available = |name: &TabValue| {
+        panes
+            .iter()
+            .find(|pane| &pane.name == name)
+            .is_some_and(|pane| !pane.disabled)
+    };
+    if let Some(index) = previous_order.iter().position(|name| name == removed) {
+        let after = previous_order.get(index + 1..).unwrap_or_default();
+        let before = previous_order.get(..index).unwrap_or_default();
+        if let Some(next) = after
+            .iter()
+            .chain(before.iter().rev())
+            .find(|name| is_available(name))
+        {
+            return Some((*next).clone());
+        }
+    }
+    panes
+        .iter()
+        .find(|pane| !pane.disabled)
+        .map(|pane| pane.name.clone())
+}
+
 impl RenderOnce for Tabs {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| TabsState::default());
+        let pane_order: Vec<TabValue> = self.panes.iter().map(|pane| pane.name.clone()).collect();
+        let live: HashSet<TabValue> = pane_order.iter().cloned().collect();
+        state.update(cx, |state, cx| {
+            for pane in &self.panes {
+                state
+                    .focus
+                    .entry(pane.name.clone())
+                    .or_insert_with(|| cx.focus_handle());
+            }
+        });
         if state.read(cx).active.is_none() {
             let initial = self
                 .active
@@ -566,11 +610,67 @@ impl RenderOnce for Tabs {
         if let Some(active) = self.active.clone()
             && state.read(cx).active.as_ref() != Some(&active)
         {
+            let removed = state
+                .read(cx)
+                .active
+                .clone()
+                .filter(|name| !live.contains(name));
+            let removed_had_focus = removed.as_ref().is_some_and(|removed| {
+                state
+                    .read(cx)
+                    .focus
+                    .get(removed)
+                    .is_some_and(|focus| focus.is_focused(window))
+            });
+            let focus = state
+                .read(cx)
+                .focus
+                .get(&active)
+                .filter(|_| live.contains(&active))
+                .cloned();
             state.update(cx, |state, _| {
                 state.previous_active = state.active.clone();
                 state.active = Some(active);
             });
+            if removed_had_focus && let Some(focus) = focus {
+                // The host still owns the controlled value; focus only follows
+                // its choice when the keyboard close removed the old tab.
+                focus.focus(window, cx);
+            }
         }
+        if self.active.is_none()
+            && let Some(removed) = state
+                .read(cx)
+                .active
+                .clone()
+                .filter(|name| !live.contains(name))
+        {
+            // An uncontrolled selection owns its own active tab, so keep it
+            // valid when the host removes the active pane. A controlled value
+            // remains the host's decision even if it no longer exists.
+            let previous_order = state.read(cx).pane_order.clone();
+            if let Some(active) = nearest_available_pane(&previous_order, &self.panes, &removed) {
+                let removed_had_focus = state
+                    .read(cx)
+                    .focus
+                    .get(&removed)
+                    .is_some_and(|focus| focus.is_focused(window));
+                let focus = state.read(cx).focus.get(&active).cloned();
+                state.update(cx, |state, _| {
+                    state.previous_active = None;
+                    state.active = Some(active.clone());
+                    state.visited.insert(active);
+                    state.scrolled_active = None;
+                });
+                if removed_had_focus && let Some(focus) = focus {
+                    // The keyboard close originated on the removed tab; move
+                    // the single tab stop to the replacement so arrows and
+                    // Delete keep working without a pointer.
+                    focus.focus(window, cx);
+                }
+            }
+        }
+        state.update(cx, |state, _| state.pane_order = pane_order);
         let current = state
             .read(cx)
             .active
@@ -580,7 +680,6 @@ impl RenderOnce for Tabs {
         state.update(cx, |state, _| {
             state.visited.insert(current.clone());
         });
-        let live: HashSet<TabValue> = self.panes.iter().map(|pane| pane.name.clone()).collect();
         state.update(cx, |state, _| {
             state.bounds.retain(|name, _| live.contains(name));
         });
@@ -643,14 +742,6 @@ impl RenderOnce for Tabs {
             }
             _ => None,
         };
-        state.update(cx, |state, cx| {
-            for pane in &self.panes {
-                state
-                    .focus
-                    .entry(pane.name.clone())
-                    .or_insert_with(|| cx.focus_handle());
-            }
-        });
         let before_leave = self.before_leave.clone();
         let onchange = self.onchange.clone();
         let activate_state = state.clone();
@@ -1878,6 +1969,214 @@ mod tests {
         view.simulate_click(add.center(), gpui::Modifiers::default());
         assert_eq!(removed.get(), 1);
         assert_eq!(added.get(), 1);
+    }
+
+    #[gpui::test]
+    fn keyboard_close_reanchors_an_uncontrolled_tab_to_an_available_neighbor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness {
+            panes: Vec<&'static str>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                let panes = self.panes.clone();
+                let owner = cx.entity();
+                let mut tabs = el_tabs().id("close-reanchor-tabs").editable(true).onremove(
+                    move |value, _, cx| {
+                        let TabValue::String(name) = value else {
+                            return;
+                        };
+                        let name = name.to_string();
+                        owner.update(cx, |this, cx| {
+                            this.panes.retain(|pane| *pane != name);
+                            cx.notify();
+                        });
+                    },
+                );
+                for name in panes {
+                    let pane = TabPane::new(name, name).content(name);
+                    tabs = tabs.pane(if name == "disabled" {
+                        pane.disabled(true)
+                    } else {
+                        pane
+                    });
+                }
+                div().p(px(20.)).child(tabs)
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness {
+            panes: vec!["first", "second", "disabled", "third"],
+        });
+        view.simulate_resize(gpui::size(px(720.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+
+        let second = view.debug_bounds("tab-1").expect("second tab");
+        view.simulate_click(second.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("pane-active-1").is_some());
+
+        // The focused active tab handles Delete; the host removes the pane and
+        // leaves selection to this uncontrolled tabs instance.
+        view.simulate_keystrokes("delete");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(
+            view.debug_bounds("pane-active-2").is_some(),
+            "the next enabled pane should become visible"
+        );
+        assert!(view.debug_bounds("pane-active-0").is_none());
+        assert!(
+            view.debug_bounds("pane-active-1").is_none(),
+            "a disabled pane must not become active"
+        );
+
+        // Focus moves with the re-anchored selection, so the strip remains
+        // operable from the keyboard.
+        view.simulate_keystrokes("right");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("pane-active-0").is_some());
+    }
+
+    #[gpui::test]
+    fn keyboard_close_follows_the_controlled_host_choice_and_focus(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            panes: Vec<&'static str>,
+            active: &'static str,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                let panes = self.panes.clone();
+                let active = self.active;
+                let owner = cx.entity();
+                let changed = cx.entity();
+                let mut tabs = el_tabs()
+                    .id("close-controlled-tabs")
+                    .editable(true)
+                    .active(active);
+                for name in panes {
+                    let pane = TabPane::new(name, name).content(name);
+                    tabs = tabs.pane(if name == "disabled" {
+                        pane.disabled(true)
+                    } else {
+                        pane
+                    });
+                }
+                tabs.onremove(move |value, _, cx| {
+                    let TabValue::String(name) = value else {
+                        return;
+                    };
+                    let name = name.to_string();
+                    owner.update(cx, |this, cx| {
+                        let Some(index) = this.panes.iter().position(|pane| *pane == name) else {
+                            return;
+                        };
+                        this.panes.remove(index);
+                        if this.active == name.as_str() {
+                            // The host owns the controlled value and picks the
+                            // previous neighbor, the opposite of the internal
+                            // uncontrolled preference.
+                            this.active = this
+                                .panes
+                                .get(index.saturating_sub(1))
+                                .or_else(|| this.panes.first())
+                                .copied()
+                                .unwrap_or("first");
+                        }
+                        cx.notify();
+                    });
+                })
+                .onchange(move |value, cx| {
+                    let TabValue::String(name) = value else {
+                        return;
+                    };
+                    changed.update(cx, |this, cx| {
+                        this.active = this
+                            .panes
+                            .iter()
+                            .copied()
+                            .find(|pane| *pane == name.as_str())
+                            .unwrap_or(this.active);
+                        cx.notify();
+                    });
+                })
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness {
+            panes: vec!["first", "second", "third"],
+            active: "second",
+        });
+        view.simulate_resize(gpui::size(px(720.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+
+        let second = view.debug_bounds("tab-1").expect("second tab");
+        view.simulate_click(second.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("pane-active-1").is_some());
+
+        view.simulate_keystrokes("delete");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(
+            view.debug_bounds("pane-active-0").is_some(),
+            "the controlled host chose the previous pane"
+        );
+        assert!(view.debug_bounds("pane-active-1").is_none());
+
+        view.simulate_keystrokes("right");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("pane-active-1").is_some(),
+            "focus follows the host-chosen pane after a keyboard close"
+        );
+    }
+
+    #[gpui::test]
+    fn refused_keyboard_close_keeps_the_active_tab_operable(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            removals: Rc<Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let removals = self.removals.clone();
+                div().p(px(20.)).child(
+                    el_tabs()
+                        .id("refused-close-tabs")
+                        .editable(true)
+                        .pane(TabPane::new("first", "First").content("First pane"))
+                        .pane(TabPane::new("second", "Second").content("Second pane"))
+                        .pane(TabPane::new("third", "Third").content("Third pane"))
+                        .onremove(move |_, _, _| removals.set(removals.get() + 1)),
+                )
+            }
+        }
+        let removals = Rc::new(Cell::new(0));
+        let (_, view) = cx.add_window_view({
+            let removals = removals.clone();
+            move |_, _| Harness { removals }
+        });
+        view.simulate_resize(gpui::size(px(720.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+
+        let second = view.debug_bounds("tab-1").expect("second tab");
+        view.simulate_click(second.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("pane-active-1").is_some());
+
+        view.simulate_keystrokes("delete");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(removals.get(), 1);
+        assert!(
+            view.debug_bounds("pane-active-1").is_some(),
+            "a host that refuses removal keeps the same active pane"
+        );
+
+        view.simulate_keystrokes("right");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("pane-active-2").is_some(),
+            "the refused close leaves the tab focused and operational"
+        );
     }
 
     #[gpui::test]

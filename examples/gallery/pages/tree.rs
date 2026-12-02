@@ -1,7 +1,11 @@
-use gpui::{Context, Div, SharedString, div, prelude::*, px};
-use gpui_el::{CascaderOption, el_icon, el_tree};
+use gpui::{Context, SharedString, div, prelude::*, px};
+use gpui_el::{CascaderOption, Space, Theme, el_checkbox, el_icon, el_text, el_tree};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -9,6 +13,7 @@ pub(crate) struct State {
     multiple: Vec<SharedString>,
     checked: Vec<SharedString>,
     last_move: Option<(SharedString, SharedString)>,
+    hide_lines: bool,
 }
 
 fn nodes() -> Vec<CascaderOption> {
@@ -41,7 +46,7 @@ fn large_nodes() -> Vec<CascaderOption> {
 }
 
 impl Gallery {
-    pub(crate) fn trees(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn trees(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let basic = row().child(
             div().w(px(360.)).child(
@@ -157,28 +162,67 @@ impl Gallery {
                         .unwrap_or_else(|| s.tree_drag_idle.as_str().into()),
                 ),
         );
-        let custom = row().child(
-            div().w(px(360.)).child(
-                el_tree()
-                    .id("tree-custom")
-                    .nodes(nodes())
-                    .default_expanded(["src", "theme"])
-                    .node_render(|node| {
-                        let icon = if node.child_options().is_empty() {
-                            "document"
-                        } else {
-                            "folder"
-                        };
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(el_icon(icon).size(13.))
-                            .child(node.label().clone())
-                            .into_any_element()
-                    }),
-            ),
-        );
+        let colors = cx
+            .try_global::<Theme>()
+            .cloned()
+            .unwrap_or_default()
+            .colors();
+        let custom = stack(8.)
+            .child(
+                div().debug_selector(|| "tree-show-lines".into()).child(
+                    el_checkbox()
+                        .id("tree-show-lines")
+                        .label(s.tree_show_lines.as_str())
+                        .checked(!self.tree.hide_lines)
+                        .onchange({
+                            let view = view.clone();
+                            move |checked, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.tree.hide_lines = !checked;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                ),
+            )
+            .child(
+                div()
+                    .max_w(px(360.))
+                    .child(el_text().small().info().label(s.tree_custom_hint.as_str())),
+            )
+            .child(
+                div().w_full().max_w(px(360.)).child(
+                    el_tree()
+                        .id("tree-custom")
+                        .nodes(nodes())
+                        .show_lines(!self.tree.hide_lines)
+                        .show_expand_icon(false)
+                        .default_expanded(["src", "theme"])
+                        .node_render_with_expansion(move |node, expanded| {
+                            let folder = !node.child_options().is_empty();
+                            let icon = if folder {
+                                if expanded { "folder-opened" } else { "folder" }
+                            } else {
+                                "document"
+                            };
+                            div()
+                                .debug_selector({
+                                    let key = node.value().clone();
+                                    move || format!("tree-file-row-{key}")
+                                })
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(el_icon(icon).size(14.).color(if folder {
+                                    colors.brand
+                                } else {
+                                    colors.text_regular
+                                }))
+                                .child(node.label().clone())
+                                .into_any_element()
+                        }),
+                ),
+            );
         let large = row().child(
             div().w(px(360.)).child(
                 el_tree()
@@ -188,10 +232,7 @@ impl Gallery {
                     .default_expanded((0..10).map(|index| format!("folder-{index}"))),
             ),
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "tree-basic",
@@ -241,7 +282,10 @@ impl Gallery {
                 cx,
                 "tree-custom",
                 &s.tree_custom,
-                || "el_tree().node_render(|node| icon(node).into_any_element());".into(),
+                || {
+                    "// No triangle: clicking a folder row (or Enter/Space) toggles it.\nel_tree().nodes(nodes())\n    .show_expand_icon(false)\n    .show_lines(true)\n    .default_expanded([\"src\", \"theme\"])\n    .node_render_with_expansion(|node, expanded| {\n        let icon = if node.child_options().is_empty() {\n            \"document\"\n        } else if expanded {\n            \"folder-opened\"\n        } else {\n            \"folder\"\n        };\n        icon_and_label(icon, node).into_any_element()\n    });"
+                        .into()
+                },
                 custom.into_any_element(),
             ))
             .child(self.section(

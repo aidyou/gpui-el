@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{InputRadius, el_button, el_icon, el_input};
+use gpui::{Context, div, prelude::*, px, rgb};
+use gpui_el::{InputRadius, Space, el_button, el_icon, el_input};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: String,
@@ -53,9 +57,9 @@ impl Default for State {
 }
 
 impl Gallery {
-    pub(crate) fn inputs(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn inputs(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
-        let width = || div().w(px(300.));
+        let width = || div().w(px(300.)).max_w_full();
         let field = |slot: usize, id: gpui::ElementId, value: &str| {
             let view = view.clone();
             el_input()
@@ -128,7 +132,7 @@ impl Gallery {
             ),
         );
         let radius = row().child(
-            div().flex().flex_col().gap(px(12.)).children([
+            stack(12.).children([
                 width()
                     .child(field(8, "input-radius-off".into(), &self.input.radius[0]).radius_off()),
                 width().child(
@@ -164,10 +168,7 @@ impl Gallery {
             ),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "input-basic",
@@ -246,7 +247,7 @@ impl Gallery {
                 disabled.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("input-reset")
                         .small()

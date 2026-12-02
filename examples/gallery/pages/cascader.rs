@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{CascaderOption, CascaderSelection, el_button, el_cascader, el_icon};
+use gpui::{Context, div, prelude::*, px};
+use gpui_el::{CascaderOption, CascaderSelection, Space, el_button, el_cascader, el_icon};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: CascaderSelection,
@@ -51,7 +55,7 @@ fn options() -> Vec<CascaderOption> {
 }
 
 impl Gallery {
-    pub(crate) fn cascaders(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn cascaders(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field = |slot: usize, id: gpui::ElementId, selection: CascaderSelection| {
             let view = view.clone();
@@ -84,7 +88,7 @@ impl Gallery {
                 )),
         );
         let multiple = row().child(
-            div().w(px(360.)).child(
+            div().w(px(360.)).max_w_full().child(
                 field(
                     1,
                     "cascader-multiple".into(),
@@ -95,7 +99,7 @@ impl Gallery {
             ),
         );
         let filterable = row().child(
-            div().w(px(320.)).child(
+            div().w(px(320.)).max_w_full().child(
                 field(
                     2,
                     "cascader-filterable".into(),
@@ -106,17 +110,17 @@ impl Gallery {
             ),
         );
         let last_level = row().child(
-            div().w(px(320.)).child(
+            div().w(px(320.)).max_w_full().child(
                 field(0, "cascader-last-level".into(), self.cascader.basic.clone())
                     .show_all_levels(false)
                     .separator(" > "),
             ),
         );
-        let strict = row().child(div().w(px(320.)).child(
+        let strict = row().child(div().w(px(320.)).max_w_full().child(
             field(3, "cascader-strict".into(), self.cascader.strict.clone()).check_strictly(true),
         ));
         let disabled = row().child(
-            div().w(px(320.)).child(
+            div().w(px(320.)).max_w_full().child(
                 field(
                     4,
                     "cascader-disabled".into(),
@@ -126,10 +130,7 @@ impl Gallery {
             ),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "cascader-basic",
@@ -173,7 +174,7 @@ impl Gallery {
                 disabled.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("cascader-reset")
                         .small()

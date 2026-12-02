@@ -1,7 +1,13 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{InputNumberAlign, InputNumberValueOnClear, el_button, el_icon, el_input_number};
+use gpui::{Context, div, prelude::*};
+use gpui_el::{
+    InputNumberAlign, InputNumberValueOnClear, Space, el_button, el_icon, el_input_number,
+};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: Option<f64>,
@@ -59,7 +65,7 @@ impl Default for State {
 }
 
 impl Gallery {
-    pub(crate) fn input_numbers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn input_numbers(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field = |slot: usize, id: gpui::ElementId, value: Option<f64>| {
             let view = view.clone();
@@ -79,10 +85,7 @@ impl Gallery {
             self.input_number.basic,
         ));
         let steps = row().child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
+            stack(12.)
                 .child(field(1, "input-number-step".into(), self.input_number.step).step(2.))
                 .child(
                     field(2, "input-number-strict".into(), self.input_number.strict)
@@ -161,10 +164,7 @@ impl Gallery {
                 .align(InputNumberAlign::Right),
         ]);
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "input-number-basic",
@@ -198,10 +198,7 @@ impl Gallery {
                 "input-number-controls",
                 &s.input_number_controls,
                 || "el_input_number().controls_right(true);\nel_input_number().controls(false);".into(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
+                stack(12.)
                     .child(right)
                     .child(plain)
                     .into_any_element(),
@@ -211,10 +208,7 @@ impl Gallery {
                 "input-number-states",
                 &s.input_number_states,
                 || "el_input_number().readonly(true);\nel_input_number().disabled(true);".into(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
+                stack(12.)
                     .child(readonly)
                     .child(disabled)
                     .into_any_element(),
@@ -248,7 +242,7 @@ impl Gallery {
                 align.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("input-number-reset")
                         .small()

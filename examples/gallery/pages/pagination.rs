@@ -1,7 +1,7 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::el_pagination;
+use gpui::{Context, prelude::*};
+use gpui_el::{Space, el_pagination};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 pub(crate) struct State {
     current: usize,
@@ -24,12 +24,9 @@ impl Default for State {
 }
 
 impl Gallery {
-    pub(crate) fn paginations(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn paginations(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(
                 self.section(
                     cx,

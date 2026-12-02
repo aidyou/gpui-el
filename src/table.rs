@@ -8,6 +8,9 @@
 //! and copies plain text, and the scrolling body never forwards wheel deltas to
 //! an outer scroll container. `copyable` adds a top-right Markdown copy or file export control.
 //! It only serializes rows after activation and never copies a partial table.
+//! The control sits outside the table's horizontal scroll area, and Enter or
+//! Space invokes it when it holds focus. Narrow hosts scroll the shared header
+//! and body horizontally instead of pushing the control off screen.
 //! Headers use the bold face and the body text color instead of Theme Chalk's
 //! weight 600 on secondary text, which native font stacks render as plain,
 //! faded labels. Like the other components, the table renders in the theme's
@@ -1215,7 +1218,9 @@ impl<T: 'static> Column<T> {
 /// A flat parent-key tree, lazy children, independent detail rows, and a
 /// summary footer are available. `copyable` has
 /// no upstream counterpart: it adds a top-right control that copies the table
-/// as Markdown. `show-overflow-tooltip` is unnecessary because text cells clip
+/// as Markdown; the control is pointer- and keyboard-operable and stays fixed
+/// while the header and body scroll horizontally at narrow widths.
+/// `show-overflow-tooltip` is unnecessary because text cells clip
 /// with an ellipsis by default.
 #[derive(IntoElement)]
 pub struct Table<T: 'static> {
@@ -1337,7 +1342,9 @@ impl<T: 'static> Table<T> {
     }
 
     /// Adds a top-right Markdown action (off by default). Hover the table or
-    /// Tab to the action, then activate to copy or save. See [`Self::copy_limit`].
+    /// Tab to the action, then activate with a click, Enter, or Space to copy
+    /// or save. The action stays outside the horizontal scroll area at narrow
+    /// widths. See [`Self::copy_limit`].
     pub fn copyable(mut self, copyable: bool) -> Self {
         self.copyable = copyable;
         self
@@ -1473,6 +1480,8 @@ impl<T: 'static> Table<T> {
 
     /// Enables reordering via a header grip or its Left/Right keys. Fixed
     /// columns stay in their pane; tree tables keep the first column in place.
+    /// While dragging, a dashed outline follows the grabbed column, and only a
+    /// release on another column in the same pane commits the move.
     /// Visual order does not change callback indices, selection, or export.
     pub fn columns_reorderable(mut self, enabled: bool) -> Self {
         self.columns_reorderable = enabled;
@@ -1871,7 +1880,12 @@ enum ColumnDrag {
     Reorder {
         index: usize,
         part: &'static str,
-        x: Pixels,
+        /// Pointer x where the drag began, used for the movement threshold.
+        start: Pixels,
+        /// Pointer x of the latest captured move, used by the drag preview.
+        current: Pixels,
+        /// Width of the dragged column, so the preview matches that column.
+        width: f32,
     },
 }
 
@@ -1921,6 +1935,75 @@ struct ColumnControls {
     lock_first: bool,
     locale: Locale,
     owner: gpui::EntityId,
+    /// One stable focus handle per column so a pointer press can focus the
+    /// grip and keep Escape and the arrow keys on it.
+    focuses: Rc<Vec<FocusHandle>>,
+}
+
+/// Space reserved in a header cell on the side that owns the resize/reorder
+/// grips, so the grip never draws over the column label.
+#[derive(Clone, Copy, Default)]
+struct HeaderControlSpace {
+    left: f32,
+    right: f32,
+}
+
+/// Paints the dashed outline that follows a column while it is reordered.
+/// It spans the header and the visible body, stays inside this table and the
+/// window, and is drawn from the table's paint layer, so it never takes hits
+/// away from headers, rows, or the drag grips.
+fn paint_reorder_preview(
+    bounds: Bounds<Pixels>,
+    layout: &Entity<ColumnLayout>,
+    columns: &ColumnBounds,
+    color: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(ColumnDrag::Reorder {
+        index,
+        start,
+        current,
+        width,
+        ..
+    }) = layout.read(cx).drag
+    else {
+        return;
+    };
+    let delta = f32::from(current - start);
+    if delta.abs() < 4. {
+        return;
+    }
+    let (column_left, column_top) = {
+        let columns = columns.borrow();
+        let Some(geometry) = columns.get(&index) else {
+            return;
+        };
+        (
+            f32::from(geometry.visible.left()),
+            f32::from(geometry.visible.top()),
+        )
+    };
+    let table_left = f32::from(bounds.left());
+    let table_top = f32::from(bounds.top());
+    let table_width = f32::from(bounds.size.width);
+    let table_height = f32::from(bounds.size.height);
+    let width = width.min(table_width).max(0.);
+    if width <= 0. || table_height <= 0. {
+        return;
+    }
+    let left = (column_left - table_left + delta).clamp(0., (table_width - width).max(0.));
+    let top = (column_top - table_top).clamp(0., table_height);
+    let frame = Bounds::new(
+        gpui::point(px(table_left + left), px(table_top + top)),
+        gpui::size(px(width), px((table_height - top).max(0.))),
+    );
+    let visible = frame
+        .intersect(&bounds)
+        .intersect(&window.content_mask().bounds);
+    if visible.size.width > px(0.) && visible.size.height > px(0.) {
+        window.paint_quad(gpui::outline(visible, color, gpui::BorderStyle::Dashed));
+    }
 }
 
 fn column_control(
@@ -1974,6 +2057,7 @@ fn column_control(
         );
         let controls = controls.clone();
         let mouse = controls.clone();
+        let grip_focus = controls.focuses.get(index).cloned();
         let grip = div()
             .id(id)
             .debug_selector(move || format!("table-column-{resize}-{index}"))
@@ -1997,7 +2081,7 @@ fn column_control(
             })
             .aria_label(format!("{name}: {label}"))
             .aria_keyshortcuts("ArrowLeft ArrowRight")
-            .focusable()
+            .when_some(grip_focus, |el, focus| el.track_focus(&focus))
             .tab_stop(true)
             .when(resize, |el| el.cursor(gpui::CursorStyle::ResizeLeftRight))
             .when(!resize, |el| {
@@ -2041,10 +2125,15 @@ fn column_control(
                         ColumnDrag::Reorder {
                             index,
                             part,
-                            x: event.position.x,
+                            start: event.position.x,
+                            current: event.position.x,
+                            width,
                         }
                     });
                 });
+                if let Some(focus) = mouse.focuses.get(index) {
+                    window.focus(focus, cx);
+                }
                 cx.stop_propagation();
             })
             .on_key_down(move |event, window, cx| {
@@ -2098,15 +2187,27 @@ fn column_control(
     root
 }
 
+#[derive(Clone, Copy)]
+struct HeaderCellStyle<'a> {
+    border: bool,
+    size: TableSize,
+    theme: &'a Theme,
+    control_space: HeaderControlSpace,
+}
+
 fn header_cell<T: 'static>(
     table: &ElementId,
     column_index: usize,
     column: &Column<T>,
-    border: bool,
-    size: TableSize,
-    theme: &Theme,
+    style: HeaderCellStyle<'_>,
     sorting: Option<&SortHeader<T>>,
 ) -> gpui::Stateful<Div> {
+    let HeaderCellStyle {
+        border,
+        size,
+        theme,
+        control_space,
+    } = style;
     let line = rgb(theme.border_lighter());
     let align = column.header_align.unwrap_or(column.align);
     // Theme Chalk uses weight 600 in `--el-text-color-secondary`; native font
@@ -2117,6 +2218,12 @@ fn header_cell<T: 'static>(
         .flex_1()
         .min_w_0()
         .px(px(tokens::spacing::DEFAULT))
+        .when(control_space.left > 0., |el| {
+            el.pl(px(tokens::spacing::DEFAULT + control_space.left))
+        })
+        .when(control_space.right > 0., |el| {
+            el.pr(px(tokens::spacing::DEFAULT + control_space.right))
+        })
         .line_height(px(23.))
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(theme.regular_text()));
@@ -2149,7 +2256,25 @@ fn header_cell<T: 'static>(
                 align,
             ))
             .into_any_element(),
-        (None, None) => aligned(align, inner.child(column.label.clone())).into_any_element(),
+        (None, None) => {
+            let label = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(table.clone()),
+                    format!("header-label-{column_index}").into(),
+                ))
+                .debug_selector(move || format!("table-header-label-{column_index}"))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(column.label.clone());
+            inner
+                .child(match align {
+                    TableAlign::Left => label,
+                    TableAlign::Center => label.text_center(),
+                    TableAlign::Right => label.text_right(),
+                })
+                .into_any_element()
+        }
     };
     div()
         .id(ElementId::NamedChild(
@@ -2458,6 +2583,23 @@ impl<T: 'static> RenderOnce for Table<T> {
                     state.order.sort_unstable();
                 }
             });
+            let focuses = Rc::new(
+                (0..columns.len())
+                    .map(|index| {
+                        window
+                            .use_keyed_state(
+                                ElementId::NamedChild(
+                                    Arc::new(key.clone()),
+                                    format!("column-focus-{index}").into(),
+                                ),
+                                cx,
+                                |_, cx: &mut gpui::Context<FocusHandle>| cx.focus_handle(),
+                            )
+                            .read(cx)
+                            .clone()
+                    })
+                    .collect::<Vec<_>>(),
+            );
             ColumnControls {
                 layout,
                 bounds: Rc::default(),
@@ -2466,6 +2608,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                 lock_first: tree_on,
                 locale: Locale::current(cx),
                 owner,
+                focuses,
             }
         });
         let overrides = Rc::new(
@@ -2878,14 +3021,38 @@ impl<T: 'static> RenderOnce for Table<T> {
             }
             row.children(header_columns.iter().filter_map(|column_index| {
                 let column = columns.get(*column_index)?;
+                let grip_space = controls.as_ref().map_or(0., |controls| {
+                    if controls.reorder && !(controls.lock_first && *column_index == 0) {
+                        // Resize (8) and reorder (16) grips share the edge.
+                        24.
+                    } else if controls.resize {
+                        8.
+                    } else {
+                        0.
+                    }
+                });
+                let control_space = if part == "right" {
+                    HeaderControlSpace {
+                        left: grip_space,
+                        right: 0.,
+                    }
+                } else {
+                    HeaderControlSpace {
+                        left: 0.,
+                        right: grip_space,
+                    }
+                };
                 Some(
                     header_cell(
                         &key,
                         *column_index,
                         column,
-                        bordered,
-                        size,
-                        &theme,
+                        HeaderCellStyle {
+                            border: bordered,
+                            size,
+                            theme: &theme,
+                            control_space,
+                        },
                         sorting.as_ref(),
                     )
                     .when_some(overrides.get(column_index), |el, width| {
@@ -2906,6 +3073,25 @@ impl<T: 'static> RenderOnce for Table<T> {
             }))
         };
         let has_row_selection = row_mode != TableRowSelection::None;
+        // Narrow hosts must be able to reach every column without scrolling
+        // the page (which would carry the copy control out of view). The
+        // shared header and body scroll horizontally inside this minimum.
+        let full_min_width = all_indices
+            .iter()
+            .filter_map(|index| {
+                columns.get(*index).map(|column| {
+                    overrides
+                        .get(index)
+                        .copied()
+                        .or(column.width)
+                        .or(column.min_width)
+                        .unwrap_or(0.)
+                })
+            })
+            .sum::<f32>()
+            + if detail_on { 40. } else { 0. }
+            + if tree_on { 24. } else { 0. }
+            + if has_row_selection { 40. } else { 0. };
         let header = (show_header && !split)
             .then(|| build_header(&all_indices, has_row_selection, "full", None));
         let row_theme = theme.clone();
@@ -4011,10 +4197,60 @@ impl<T: 'static> RenderOnce for Table<T> {
                     }
                 });
         }
-        let mut table = table
-            .when_some(header, |el, header| el.child(header))
-            .child(body);
+        let mut table = table;
+        // Split panes own their horizontal scrolling. A summary footer spans
+        // the table outside the column panes, so keep it on the same full-width
+        // layout as the header and body instead of the inner scroller.
+        if split || summary_on {
+            table = table
+                .when_some(header, |el, header| el.child(header))
+                .child(body);
+        } else {
+            // Keep the copy control outside this scroller. A page-level
+            // horizontal scroll would otherwise move the control off screen
+            // as the reader reaches the right-hand columns.
+            let horizontal = window
+                .use_keyed_state(
+                    ElementId::NamedChild(Arc::new(key.clone()), "horizontal-scroll".into()),
+                    cx,
+                    |_, _| ScrollHandle::new(),
+                )
+                .read(cx)
+                .clone();
+            let content = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(key.clone()),
+                    "horizontal-content".into(),
+                ))
+                .flex()
+                .flex_col()
+                .w_full()
+                .when(full_min_width > 0., |el| el.min_w(px(full_min_width)))
+                .when(height.is_some(), |el| el.h_full())
+                .when_some(header, |el, header| el.child(header))
+                .child(body);
+            table = table.child(
+                div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(key.clone()),
+                        "horizontal-viewport".into(),
+                    ))
+                    .debug_selector(|| "table-horizontal".into())
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .when(height.is_some(), |el| el.flex_1().min_h_0())
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&horizontal)
+                    .child(content),
+            );
+        }
         if let Some(controls) = controls {
+            let preview_layout = controls.layout.clone();
+            let preview_bounds = controls.bounds.clone();
+            let preview_color = theme.colors().focus;
             table = table
                 .relative()
                 .capture_key_down({
@@ -4050,31 +4286,48 @@ impl<T: 'static> RenderOnce for Table<T> {
                                         layout.update(cx, |state, _| {
                                             state.cancel();
                                         });
-                                    } else if let ColumnDrag::Resize {
-                                        index,
-                                        x,
-                                        width,
-                                        direction,
-                                        min,
-                                        max,
-                                        ..
-                                    } = drag
-                                    {
-                                        let delta = f32::from(event.position.x - x);
-                                        if delta == 0.
-                                            && !layout.read(cx).widths.contains_key(&index)
-                                        {
-                                            return;
-                                        }
-                                        let next = (width + delta * direction).clamp(min, max);
-                                        if layout.read(cx).widths.get(&index) == Some(&next) {
-                                            return;
-                                        }
-                                        layout.update(cx, |state, _| {
-                                            state.widths.insert(index, next);
-                                        });
                                     } else {
-                                        return;
+                                        match drag {
+                                            ColumnDrag::Resize {
+                                                index,
+                                                x,
+                                                width,
+                                                direction,
+                                                min,
+                                                max,
+                                                ..
+                                            } => {
+                                                let delta = f32::from(event.position.x - x);
+                                                if delta == 0.
+                                                    && !layout.read(cx).widths.contains_key(&index)
+                                                {
+                                                    return;
+                                                }
+                                                let next =
+                                                    (width + delta * direction).clamp(min, max);
+                                                if layout.read(cx).widths.get(&index) == Some(&next)
+                                                {
+                                                    return;
+                                                }
+                                                layout.update(cx, |state, _| {
+                                                    state.widths.insert(index, next);
+                                                });
+                                            }
+                                            ColumnDrag::Reorder { current, .. } => {
+                                                if current == event.position.x {
+                                                    return;
+                                                }
+                                                layout.update(cx, |state, _| {
+                                                    if let Some(ColumnDrag::Reorder {
+                                                        current,
+                                                        ..
+                                                    }) = &mut state.drag
+                                                    {
+                                                        *current = event.position.x;
+                                                    }
+                                                });
+                                            }
+                                        }
                                     }
                                     cx.notify(owner);
                                     window.refresh();
@@ -4090,9 +4343,10 @@ impl<T: 'static> RenderOnce for Table<T> {
                                         return;
                                     }
                                     controls.layout.update(cx, |state, _| {
-                                        if let Some(ColumnDrag::Reorder { index, part, x }) =
-                                            state.drag.take()
-                                            && (event.position.x - x).abs() >= px(4.)
+                                        if let Some(ColumnDrag::Reorder {
+                                            index, part, start, ..
+                                        }) = state.drag.take()
+                                            && (event.position.x - start).abs() >= px(4.)
                                             && let Some(target) = controls
                                                 .bounds
                                                 .borrow()
@@ -4117,6 +4371,23 @@ impl<T: 'static> RenderOnce for Table<T> {
                     )
                     .absolute()
                     .size_0(),
+                )
+                .child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, cx| {
+                            paint_reorder_preview(
+                                bounds,
+                                &preview_layout,
+                                &preview_bounds,
+                                preview_color,
+                                window,
+                                cx,
+                            );
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
                 );
         }
         if let Some(copy) = copy {
@@ -4170,10 +4441,42 @@ impl<T: 'static> RenderOnce for Table<T> {
                 None => None,
             };
             {
+                let activate = {
+                    let state = copy.clone();
+                    Rc::new(move |window: &mut Window, cx: &mut App| {
+                        let status = state.read(cx);
+                        if status.exporting {
+                            state.update(cx, |state, cx| {
+                                state.export.take();
+                                state.exporting = false;
+                                cx.notify();
+                            });
+                        } else if export {
+                            start_export(&state, columns.clone(), rows.clone(), window, cx);
+                        } else {
+                            match markdown(&columns, rows.iter(), copy_limit) {
+                                Ok(text) => {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                                    copy_feedback(&state, CopyFeedback::Copied, window, cx);
+                                }
+                                Err(_) => {
+                                    state.update(cx, |state, _| state.export_only = true);
+                                    copy_feedback(&state, CopyFeedback::TooLarge, window, cx);
+                                }
+                            }
+                        }
+                    })
+                };
                 let clicking = copy.clone();
+                let clicked = activate.clone();
+                let keyed = activate;
                 let brand = theme.colors().brand;
                 let icon = div()
                     .id(ElementId::NamedChild(Arc::new(key.clone()), "copy".into()))
+                    .debug_selector({
+                        let selector = format!("table-copy-{key}");
+                        move || selector.clone()
+                    })
                     .track_focus(&status.focus)
                     .tab_stop(true)
                     .role(gpui::Role::Button)
@@ -4207,25 +4510,15 @@ impl<T: 'static> RenderOnce for Table<T> {
                         {
                             return;
                         }
-                        if status.exporting {
-                            clicking.update(cx, |state, cx| {
-                                state.export.take();
-                                state.exporting = false;
-                                cx.notify();
-                            });
-                        } else if export {
-                            start_export(&clicking, columns.clone(), rows.clone(), window, cx);
-                        } else {
-                            match markdown(&columns, rows.iter(), copy_limit) {
-                                Ok(text) => {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                                    copy_feedback(&clicking, CopyFeedback::Copied, window, cx);
-                                }
-                                Err(_) => {
-                                    clicking.update(cx, |state, _| state.export_only = true);
-                                    copy_feedback(&clicking, CopyFeedback::TooLarge, window, cx);
-                                }
-                            }
+                        clicked(window, cx);
+                    })
+                    // The control is a tab stop, so Enter and Space must invoke
+                    // the same copy/export action as the pointer path.
+                    .on_key_down(move |event, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            keyed(window, cx);
                         }
                     });
                 let badge = div()
@@ -4666,8 +4959,8 @@ mod tests {
                 .as_deref(),
             Some("keep")
         );
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        enter(view);
+        // Enter starts the export prompt without overwriting the clipboard.
+        view.run_until_parked();
         view.simulate_new_path_selection(|_| Some(path.clone()));
         view.run_until_parked();
         assert_eq!(
@@ -4907,6 +5200,99 @@ mod tests {
     }
 
     #[gpui::test]
+    fn narrow_copyable_table_scrolls_and_copies_from_keyboard(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(400.)).child(
+                    Table::new(["A", "B"])
+                        .id("narrow-copy")
+                        .copyable(true)
+                        .column(
+                            Column::new("First")
+                                .min_width(180.)
+                                .text(|row: &&str, _| (*row).into()),
+                        )
+                        .column(
+                            Column::new("Second")
+                                .min_width(170.)
+                                .text(|row: &&str, _| (*row).into()),
+                        )
+                        .column(
+                            Column::new("Third")
+                                .min_width(200.)
+                                .text(|row: &&str, _| (*row).into()),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(view);
+        let copy = view
+            .debug_bounds("table-copy-narrow-copy")
+            .expect("copy action");
+        let third = view.debug_bounds("table-header-2").expect("third header");
+        assert!(
+            copy.left() >= px(180.),
+            "the action sits after the visible first column"
+        );
+        view.simulate_mouse_move(
+            gpui::point(px(100.), px(60.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        draw(view);
+        assert_eq!(
+            view.debug_bounds("table-copy-narrow-copy"),
+            Some(copy),
+            "hovering does not move the action"
+        );
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(100.), px(60.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(-120.), px(0.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(view);
+        let moved = view
+            .debug_bounds("table-header-2")
+            .expect("scrolled header");
+        assert!(
+            moved.left() < third.left(),
+            "the shared header scrolls inside the narrow table"
+        );
+        assert_eq!(
+            view.debug_bounds("table-copy-narrow-copy"),
+            Some(copy),
+            "the action stays outside the horizontal scroll area"
+        );
+
+        let mut copied = None;
+        for _ in 0..6 {
+            view.update(|window, cx| window.focus_next(cx));
+            draw(view);
+            press(view, "enter");
+            draw(view);
+            if let Some(text) =
+                view.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                && text.starts_with("| First | Second | Third |")
+            {
+                copied = Some(text);
+                break;
+            }
+        }
+        let copied = copied.expect("Tab and Enter copy the narrow table");
+        assert!(
+            copied.contains("| A | A | A |"),
+            "row data is copied: {copied}"
+        );
+    }
+
+    #[gpui::test]
     fn renders_header_and_rows_with_stripe_and_border(cx: &mut gpui::TestAppContext) {
         struct Harness;
         impl gpui::Render for Harness {
@@ -4974,6 +5360,229 @@ mod tests {
         let second = view.debug_bounds("table-header-1").unwrap();
         assert!(first.left() > second.left());
         assert_eq!(first.size.width, px(148.));
+    }
+
+    #[gpui::test]
+    fn fixed_right_grips_reserve_header_text_space_and_do_not_resize(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(360.)).child(
+                    Table::new([0usize])
+                        .id("fixed-right-grips")
+                        .columns_resizable(true)
+                        .columns_reorderable(true)
+                        .height(120.)
+                        .column(
+                            Column::new("Left")
+                                .width(80.)
+                                .fixed_left()
+                                .text(|row: &usize, _| format!("L{row}").into()),
+                        )
+                        .column(
+                            Column::new("Name")
+                                .width(140.)
+                                .text(|row: &usize, _| format!("N{row}").into()),
+                        )
+                        .column(
+                            Column::new("Date")
+                                .width(140.)
+                                .fixed_right()
+                                .text(|row: &usize, _| format!("D{row}").into()),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let header = view.debug_bounds("table-header-2").unwrap();
+        let resize = view.debug_bounds("table-column-true-2").unwrap();
+        let reorder = view.debug_bounds("table-column-false-2").unwrap();
+        let label = view.debug_bounds("table-header-label-2").unwrap();
+        assert_eq!(header.size.width, px(140.));
+        // The fixed-right pane owns its grips on the leading edge, stacked
+        // without sharing a hit column.
+        assert_eq!(resize.left(), header.left());
+        assert_eq!(resize.size.width, px(8.));
+        assert_eq!(reorder.left(), header.left() + px(8.));
+        assert_eq!(reorder.size.width, px(16.));
+        // The label starts after the grips and ends before the cell border.
+        assert!(
+            label.left() >= reorder.right(),
+            "label {label:?} must not sit under the reorder grip {reorder:?}"
+        );
+        assert_eq!(label.right(), header.right() - px(12.));
+        assert!(label.size.width > px(0.));
+
+        // Dragging the reorder grip to another pane must not resize the column.
+        let start = reorder.center();
+        let end = gpui::point(start.x - px(40.), start.y);
+        view.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+        view.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.debug_bounds("table-header-2").unwrap().size.width,
+            px(140.),
+            "the reorder grip must not begin a resize"
+        );
+
+        // The resize grip still adjusts the pinned width independently.
+        let start = view.debug_bounds("table-column-true-2").unwrap().center();
+        let end = gpui::point(start.x - px(20.), start.y);
+        view.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+        view.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            view.debug_bounds("table-header-2").unwrap().size.width,
+            px(160.),
+            "the resize grip keeps its direction-aware width adjustment"
+        );
+    }
+
+    fn dashed_preview(window: &Window) -> Option<(f32, f32, f32, f32)> {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| quad.border_style == gpui::BorderStyle::Dashed)
+            .map(|quad| {
+                (
+                    quad.bounds.left().as_f32() / scale,
+                    quad.bounds.top().as_f32() / scale,
+                    quad.bounds.size.width.as_f32() / scale,
+                    quad.bounds.size.height.as_f32() / scale,
+                )
+            })
+    }
+
+    #[gpui::test]
+    fn reorder_preview_follows_pointer_and_only_valid_drops_commit(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(400.)).child(
+                    Table::new([0usize])
+                        .id("reorder-preview")
+                        .columns_reorderable(true)
+                        .height(200.)
+                        .column(
+                            Column::new("First")
+                                .width(120.)
+                                .text(|row: &usize, _| format!("A{row}").into()),
+                        )
+                        .column(
+                            Column::new("Second")
+                                .width(120.)
+                                .text(|row: &usize, _| format!("B{row}").into()),
+                        )
+                        .column(
+                            Column::new("Third")
+                                .width(120.)
+                                .text(|row: &usize, _| format!("C{row}").into()),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let table = view.debug_bounds("table").unwrap();
+        let first = view.debug_bounds("table-header-0").unwrap();
+        let second = view.debug_bounds("table-header-1").unwrap();
+        assert!(first.left() < second.left());
+        let grip = view.debug_bounds("table-column-false-0").unwrap().center();
+
+        // The preview appears only after the 4 px threshold and tracks the
+        // pointer while spanning the header and the visible body.
+        view.simulate_mouse_move(grip, None, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_mouse_down(grip, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(
+            gpui::point(grip.x + px(3.), grip.y),
+            Some(MouseButton::Left),
+            Default::default(),
+        );
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.update(|window, _| dashed_preview(window)).is_none(),
+            "a 3 px nudge stays below the drag threshold"
+        );
+        let moved = gpui::point(grip.x + px(60.), grip.y);
+        view.simulate_mouse_move(moved, Some(MouseButton::Left), Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let (left, top, width, height) = view
+            .update(|window, _| dashed_preview(window))
+            .expect("the reorder drag paints a dashed column outline");
+        assert!(
+            (width - 120.).abs() < 1.,
+            "preview matches the column width"
+        );
+        assert!(
+            (left - (f32::from(first.left()) + 60.)).abs() < 2.,
+            "preview follows the pointer from the grabbed column: {left}"
+        );
+        assert!((top - f32::from(first.top())).abs() < 1.);
+        assert!(
+            (top + height - f32::from(table.bottom())).abs() < 1.,
+            "preview spans the visible body"
+        );
+
+        view.simulate_mouse_move(
+            gpui::point(grip.x + px(90.), grip.y),
+            Some(MouseButton::Left),
+            Default::default(),
+        );
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let (followed, _, _, _) = view.update(|window, _| dashed_preview(window)).unwrap();
+        assert!(
+            (followed - (f32::from(first.left()) + 90.)).abs() < 2.,
+            "preview keeps tracking horizontal movement"
+        );
+
+        // Escape cancels without reordering or leaving a preview behind.
+        view.simulate_keystrokes("escape");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.update(|window, _| dashed_preview(window)).is_none());
+        assert!(view.debug_bounds("table-header-0").unwrap().left() < second.left());
+
+        // A release outside the header is not a valid drop target.
+        view.simulate_mouse_move(grip, None, Default::default());
+        view.simulate_mouse_down(grip, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(
+            gpui::point(grip.x + px(60.), table.top() + px(120.)),
+            Some(MouseButton::Left),
+            Default::default(),
+        );
+        view.simulate_mouse_up(
+            gpui::point(grip.x + px(60.), table.top() + px(120.)),
+            MouseButton::Left,
+            Default::default(),
+        );
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.update(|window, _| dashed_preview(window)).is_none());
+        assert!(
+            view.debug_bounds("table-header-0").unwrap().left() < second.left(),
+            "an invalid drop leaves the order unchanged"
+        );
+
+        // Dropping on another header of the same pane commits the move.
+        let first_grip = view.debug_bounds("table-column-false-0").unwrap().center();
+        let target = view.debug_bounds("table-header-1").unwrap().center();
+        view.simulate_mouse_move(first_grip, None, Default::default());
+        view.simulate_mouse_down(first_grip, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(target, Some(MouseButton::Left), Default::default());
+        view.simulate_mouse_up(target, MouseButton::Left, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.update(|window, _| dashed_preview(window)).is_none());
+        let first_after = view.debug_bounds("table-header-0").unwrap();
+        let second_after = view.debug_bounds("table-header-1").unwrap();
+        assert!(
+            first_after.left() > second_after.left(),
+            "a valid drop moves the dragged column"
+        );
     }
 
     #[gpui::test]

@@ -28,7 +28,7 @@ const INDENT: f32 = 16.;
 
 type SelectionHandler = Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>;
 type ExpandHandler = Rc<dyn Fn(&SharedString, bool, &mut Window, &mut App)>;
-type NodeRender = Rc<dyn Fn(&TreeNode) -> AnyElement>;
+type NodeRender = Rc<dyn Fn(&TreeNode, bool) -> AnyElement>;
 type LoadHandler = Rc<dyn Fn(&TreeNode, &mut Window, &mut App) -> Vec<TreeNode>>;
 type MoveHandler = Rc<dyn Fn(&SharedString, &SharedString, &mut Window, &mut App)>;
 type FilterMethod = Rc<dyn Fn(&TreeNode, &str) -> bool>;
@@ -222,7 +222,18 @@ impl TreeState {
         }
     }
 
-    fn key(&mut self, event: &KeyDownEvent) -> (bool, Option<(SharedString, bool)>) {
+    fn toggle_branch(&mut self, key: &SharedString) -> (SharedString, bool) {
+        let open = !self.expanded.contains(key);
+        self.expand(key, open);
+        self.active = Some(key.clone());
+        (key.clone(), open)
+    }
+
+    fn key(
+        &mut self,
+        event: &KeyDownEvent,
+        expand_on_activate: bool,
+    ) -> (bool, Option<(SharedString, bool)>) {
         if self.props.disabled {
             return (false, None);
         }
@@ -270,14 +281,28 @@ impl TreeState {
                 return (true, expanded);
             }
             "enter" | "space" => {
-                let Some(row) = current.and_then(|index| rows.get(index)).cloned() else {
+                if expand_on_activate && event.is_held {
+                    return (true, None);
+                }
+                let row = current.and_then(|index| rows.get(index)).or_else(|| {
+                    if expand_on_activate {
+                        rows.iter().find(|row| !row.node.is_disabled())
+                    } else {
+                        None
+                    }
+                });
+                let Some(row) = row else {
                     return (false, None);
                 };
                 if row.node.is_disabled() {
                     return (false, None);
                 }
-                self.select(row.node.value().clone());
-                return (true, None);
+                let key = row.node.value().clone();
+                let activate_branch = expand_on_activate && row.has_children;
+                self.active = Some(key.clone());
+                self.select(key.clone());
+                let expansion = activate_branch.then(|| self.toggle_branch(&key));
+                return (true, expansion);
             }
             _ => {
                 let Some(ch) = event.keystroke.key_char.as_deref().filter(|ch| {
@@ -349,8 +374,13 @@ fn flatten_visible(nodes: &[TreeNode], expanded: &BTreeSet<SharedString>) -> Vec
 /// are plain divs so they never join the text, hit testing, or clipboard.
 fn connector_lines(row: &VisibleRow, color: Hsla) -> Div {
     let mut lines = div()
-        .relative()
-        .flex_none()
+        .debug_selector({
+            let key = row.node.value().clone();
+            move || format!("tree-connector-{key}")
+        })
+        .absolute()
+        .left(px(8.))
+        .top_0()
         .h(px(ROW_HEIGHT))
         .w(px(row.depth as f32 * INDENT));
     let half = ROW_HEIGHT / 2.;
@@ -632,10 +662,22 @@ fn ensure_children(
             state.loading.remove(key);
         });
     }
-    state.update(cx, |state, _| {
-        state.expanded.insert(key.clone());
-        state.active = Some(key.clone());
-    });
+}
+
+fn dispatch_expansion(
+    state: &Entity<TreeState>,
+    key: &SharedString,
+    open: bool,
+    handler: Option<&ExpandHandler>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if open {
+        ensure_children(state, key, window, cx);
+    }
+    if let Some(handler) = handler {
+        handler(key, open, window, cx);
+    }
 }
 
 struct DragPreview {
@@ -671,6 +713,7 @@ pub struct Tree {
     multiple: bool,
     disabled: bool,
     show_checkbox: bool,
+    show_expand_icon: bool,
     /// Draws dashed connector lines for the visible hierarchy; off by default.
     show_lines: bool,
     filterable: bool,
@@ -698,6 +741,7 @@ impl Default for Tree {
             multiple: false,
             disabled: false,
             show_checkbox: false,
+            show_expand_icon: true,
             show_lines: false,
             filterable: false,
             filter: None,
@@ -763,6 +807,17 @@ impl Tree {
         self
     }
 
+    /// Shows a separate triangle for expanding or collapsing branches (default).
+    ///
+    /// When hidden, the icon column takes no space and activating a branch row
+    /// by clicking it or pressing Enter/Space also toggles its expansion. Row
+    /// selection, checkbox clicks, and Left/Right navigation still work.
+    /// An active filter continues to reveal the ancestors of matching nodes.
+    pub fn show_expand_icon(mut self, show: bool) -> Self {
+        self.show_expand_icon = show;
+        self
+    }
+
     pub fn show_checkbox(mut self, show: bool) -> Self {
         self.show_checkbox = show;
         self
@@ -824,7 +879,17 @@ impl Tree {
         self
     }
 
-    pub fn node_render(mut self, render: impl Fn(&TreeNode) -> AnyElement + 'static) -> Self {
+    pub fn node_render(self, render: impl Fn(&TreeNode) -> AnyElement + 'static) -> Self {
+        self.node_render_with_expansion(move |node, _| render(node))
+    }
+
+    /// Replaces the label with content that can reflect whether the branch is
+    /// open, including branches revealed by the active filter. Leaf nodes
+    /// receive `false`. The last call to either node renderer wins.
+    pub fn node_render_with_expansion(
+        mut self,
+        render: impl Fn(&TreeNode, bool) -> AnyElement + 'static,
+    ) -> Self {
         self.node_render = Some(Rc::new(render));
         self
     }
@@ -954,16 +1019,29 @@ impl RenderOnce for Tree {
         if virtualize && first > 0 {
             list = list.child(div().flex_none().h(px(first as f32 * ROW_HEIGHT)));
         }
-        for row in rows.iter().skip(first).take(last.saturating_sub(first)) {
+        let expand_on_activate = !self.show_expand_icon;
+        for (index, row) in rows
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(last.saturating_sub(first))
+        {
             let key = row.node.value().clone();
             let is_selected = selected.contains(&key);
-            let is_open = expanded.contains(&key);
-            let is_active = active.as_ref() == Some(&key);
             let has_children = row.has_children;
+            let is_open = has_children && expanded.contains(&key);
+            let displays_children = rows
+                .get(index + 1)
+                .is_some_and(|next| next.depth > row.depth);
+            let row_disabled = row.node.is_disabled();
+            let is_active = active.as_ref() == Some(&key);
+            let activate_branch = expand_on_activate && has_children;
+            let row_focus = focus.clone();
             let row_key = key.clone();
             let row_state = state.clone();
             let toggle_state = state.clone();
             let selection = self.onselectionchange.clone();
+            let row_expand_handler = self.onexpand.clone();
             let expand_handler = self.onexpand.clone();
             let node_render = self.node_render.clone();
             let mut item = div()
@@ -976,15 +1054,12 @@ impl RenderOnce for Tree {
                     move || format!("tree-row-{key}")
                 })
                 .flex_none()
+                .relative()
                 .h(px(ROW_HEIGHT))
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .pl(px(if self.show_lines {
-                    8.
-                } else {
-                    8. + row.depth as f32 * INDENT
-                }))
+                .pl(px(8. + row.depth as f32 * INDENT))
                 .pr(px(8.))
                 .text_size(px(14.))
                 .whitespace_nowrap()
@@ -993,7 +1068,9 @@ impl RenderOnce for Tree {
                 .aria_label(row.node.label().clone())
                 .aria_level(row.depth + 1)
                 .aria_selected(is_selected)
-                .when(has_children, |el| el.aria_expanded(is_open))
+                .when(has_children, |el| {
+                    el.aria_expanded(is_open || displays_children)
+                })
                 .tooltip({
                     let label = row.node.label().clone();
                     move |_, cx| cx.new(|_| TreeHint(label.clone())).into()
@@ -1012,16 +1089,30 @@ impl RenderOnce for Tree {
                 })
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    let enabled = row_state.read(cx).props.disabled;
-                    if enabled {
+                    let (changed, expansion) = row_state.update(cx, |state, _| {
+                        if state.props.disabled || (expand_on_activate && row_disabled) {
+                            return (false, None);
+                        }
+                        state.active = Some(row_key.clone());
+                        let changed = state.select(row_key.clone());
+                        let expansion = activate_branch.then(|| state.toggle_branch(&row_key));
+                        (changed, expansion)
+                    });
+                    if !changed {
                         return;
                     }
-                    let mut changed = false;
-                    row_state.update(cx, |state, _| {
-                        state.active = Some(row_key.clone());
-                        changed = state.select(row_key.clone());
-                    });
-                    if changed && let Some(handler) = &selection {
+                    row_focus.focus(window, cx);
+                    if let Some((key, open)) = expansion {
+                        dispatch_expansion(
+                            &row_state,
+                            &key,
+                            open,
+                            row_expand_handler.as_ref(),
+                            window,
+                            cx,
+                        );
+                    }
+                    if let Some(handler) = &selection {
                         let keys = row_state
                             .read(cx)
                             .selected
@@ -1093,7 +1184,7 @@ impl RenderOnce for Tree {
                     }
                 });
             }
-            if has_children {
+            if self.show_expand_icon && has_children {
                 let toggle_key = key.clone();
                 item = item.child(
                     div()
@@ -1119,26 +1210,27 @@ impl RenderOnce for Tree {
                         }))
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
-                            let open = !toggle_state.read(cx).expanded.contains(&toggle_key);
-                            if open {
-                                ensure_children(&toggle_state, &toggle_key, window, cx);
-                            } else {
-                                toggle_state.update(cx, |state, _| {
-                                    state.expand(&toggle_key, false);
-                                    state.active = Some(toggle_key.clone());
-                                });
+                            let expansion = toggle_state.update(cx, |state, _| {
+                                (!state.props.disabled).then(|| state.toggle_branch(&toggle_key))
+                            });
+                            if let Some((key, open)) = expansion {
+                                dispatch_expansion(
+                                    &toggle_state,
+                                    &key,
+                                    open,
+                                    expand_handler.as_ref(),
+                                    window,
+                                    cx,
+                                );
+                                window.refresh();
                             }
-                            if let Some(handler) = &expand_handler {
-                                handler(&toggle_key, open, window, cx);
-                            }
-                            window.refresh();
                         }),
                 );
-            } else {
+            } else if self.show_expand_icon {
                 item = item.child(div().w(px(16.)).flex_none());
             }
             item = item.child(match node_render.as_ref() {
-                Some(render) => render(&row.node),
+                Some(render) => render(&row.node, is_open || displays_children),
                 None => row.node.label().clone().into_any_element(),
             });
             list = list.child(item);
@@ -1182,6 +1274,17 @@ impl RenderOnce for Tree {
             .focusable()
             .rounded(px(tokens::radius::BASE))
             .when(self.disabled, |el| el.opacity(0.55))
+            .when(expand_on_activate && !self.disabled, |el| {
+                el.focus_visible(move |style| {
+                    style.shadow(vec![gpui::BoxShadow {
+                        color: colors.focus,
+                        offset: gpui::point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(1.),
+                        inset: true,
+                    }])
+                })
+            })
             .child(body)
             .on_key_down({
                 let state = state.clone();
@@ -1190,8 +1293,12 @@ impl RenderOnce for Tree {
                 let scroll = scroll.clone();
                 let viewport = max_height;
                 move |event: &KeyDownEvent, window, cx| {
+                    if !focus.is_focused(window) {
+                        return;
+                    }
                     let before = state.read(cx).selected.clone();
-                    let (handled, expanded) = state.update(cx, |state, _| state.key(event));
+                    let (handled, expanded) =
+                        state.update(cx, |state, _| state.key(event, expand_on_activate));
                     if !handled {
                         return;
                     }
@@ -1203,12 +1310,7 @@ impl RenderOnce for Tree {
                         }
                     }
                     if let Some((key, open)) = expanded {
-                        if open {
-                            ensure_children(&state, &key, window, cx);
-                        }
-                        if let Some(handler) = &expand_handler {
-                            handler(&key, open, window, cx);
-                        }
+                        dispatch_expansion(&state, &key, open, expand_handler.as_ref(), window, cx);
                     }
                     let selected = state.read(cx).selected.clone();
                     if selected != before
@@ -1452,6 +1554,163 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("tree-row-main").is_some());
         assert!(view.debug_bounds("tree-row-lib").is_some());
+    }
+
+    #[gpui::test]
+    fn hidden_expand_icon_uses_row_activation_and_reports_open_state(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        type Expansions = Rc<std::cell::RefCell<Vec<(SharedString, bool)>>>;
+        struct Harness {
+            expansions: Expansions,
+            selected: Rc<std::cell::RefCell<Vec<SharedString>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let expansions = self.expansions.clone();
+                let selected = self.selected.clone();
+                let mut nodes = nodes();
+                nodes.push(
+                    CascaderOption::new("disabled", "Disabled")
+                        .disabled(true)
+                        .children([CascaderOption::new("unreachable", "Unreachable")]),
+                );
+                el_tree()
+                    .id("tree-directory")
+                    .nodes(nodes)
+                    .show_expand_icon(false)
+                    .node_render_with_expansion(|node, open| {
+                        let key = node.value().clone();
+                        div()
+                            .debug_selector(move || format!("directory-{key}-{open}"))
+                            .child(node.label().clone())
+                            .into_any_element()
+                    })
+                    .onexpand(move |key, open, _, _| {
+                        expansions.borrow_mut().push((key.clone(), open));
+                    })
+                    .onselectionchange(move |keys, _, _| {
+                        *selected.borrow_mut() = keys.to_vec();
+                    })
+            }
+        }
+        let expansions = Expansions::default();
+        let selected = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view(|_, _| Harness {
+            expansions: expansions.clone(),
+            selected: selected.clone(),
+        });
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let press = |view: &mut gpui::VisualTestContext, key: &str, is_held| {
+            let keystroke = view.update(|_, cx| {
+                gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap()
+            });
+            view.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held,
+                prefer_character_input: false,
+            });
+            view.simulate_event(gpui::KeyUpEvent { keystroke });
+            draw(view);
+        };
+        draw(view);
+        let src = view.debug_bounds("tree-row-src").expect("root row");
+        let label = view
+            .debug_bounds("directory-src-false")
+            .expect("closed label");
+        assert_eq!(label.left(), src.left() + px(8.));
+        assert!(view.debug_bounds("tree-toggle-src").is_none());
+        assert!(view.debug_bounds("tree-row-main").is_none());
+
+        view.simulate_click(src.center(), gpui::Modifiers::default());
+        draw(view);
+        assert!(view.debug_bounds("directory-src-true").is_some());
+        assert!(view.debug_bounds("tree-row-main").is_some());
+        assert_eq!(selected.borrow().as_slice(), &[SharedString::from("src")]);
+
+        press(view, "enter", false);
+        assert!(view.debug_bounds("tree-row-main").is_none());
+        press(view, "space", false);
+        assert!(view.debug_bounds("tree-row-main").is_some());
+        press(view, "space", true);
+        assert!(view.debug_bounds("tree-row-main").is_some());
+        press(view, "left", false);
+        assert!(view.debug_bounds("tree-row-main").is_none());
+        press(view, "right", false);
+        assert!(view.debug_bounds("tree-row-main").is_some());
+
+        for selector in ["tree-row-readme", "tree-row-disabled"] {
+            let bounds = view.debug_bounds(selector).expect("row");
+            view.simulate_click(bounds.center(), gpui::Modifiers::default());
+            draw(view);
+        }
+        assert!(view.debug_bounds("tree-row-unreachable").is_none());
+        assert_eq!(
+            selected.borrow().as_slice(),
+            &[SharedString::from("readme")]
+        );
+        assert_eq!(
+            expansions.borrow().as_slice(),
+            &[
+                ("src".into(), true),
+                ("src".into(), false),
+                ("src".into(), true),
+                ("src".into(), false),
+                ("src".into(), true)
+            ],
+        );
+    }
+
+    #[gpui::test]
+    fn connector_toggle_preserves_node_positions_and_expansion(cx: &mut gpui::TestAppContext) {
+        struct Harness(bool);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_tree()
+                    .id("tree-connectors")
+                    .nodes([CascaderOption::new("src", "src").children([
+                        CascaderOption::new("theme", "theme")
+                            .children([CascaderOption::new("tokens", "tokens.rs")]),
+                        CascaderOption::new("lib", "lib.rs"),
+                    ])])
+                    .default_expanded(["src", "theme"])
+                    .show_lines(self.0)
+            }
+        }
+        let (entity, view) = cx.add_window_view(|_, _| Harness(false));
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(view);
+        let toggle = view
+            .debug_bounds("tree-toggle-theme")
+            .expect("folder toggle");
+        let nested = view.debug_bounds("tree-row-tokens").expect("nested file");
+        assert!(view.debug_bounds("tree-connector-tokens").is_none());
+
+        view.update(|_, cx| {
+            entity.update(cx, |state, cx| {
+                state.0 = true;
+                cx.notify();
+            })
+        });
+        draw(view);
+        assert_eq!(view.debug_bounds("tree-toggle-theme"), Some(toggle));
+        assert_eq!(view.debug_bounds("tree-row-tokens"), Some(nested));
+        assert!(view.debug_bounds("tree-connector-src").is_none());
+        let lines = view
+            .debug_bounds("tree-connector-tokens")
+            .expect("nested connectors");
+        assert_eq!(lines.size.width, px(2. * INDENT));
+        assert_eq!(lines.top(), nested.top());
+        assert_eq!(lines.left(), nested.left() + px(8.));
+
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        draw(view);
+        assert!(view.debug_bounds("tree-row-tokens").is_none());
+        assert!(view.debug_bounds("tree-connector-tokens").is_none());
     }
 
     #[gpui::test]

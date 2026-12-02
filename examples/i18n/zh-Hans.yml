@@ -8,6 +8,8 @@ icon_intro: 沿用应用默认的图标库，也可以为单个图标指定来�
 init_title: 初始化
 init_intro: 在打开窗口前，配置应用语言和默认图标库。
 init_fonts: 可用 fonts 列表注册嵌入的字体文件。调用 Icon::from_font 时使用字体内部的字族名。
+font_weight_title: 字重对照
+font_weight_note: 用同一段中英文比较各档请求字重。实际字形取决于当前字体及系统回退。
 container_intro: 嵌套容器来组织顶栏、侧栏、主内容和底栏。
 layout_intro: 用响应式的 24 列栅格组织内容。
 link_intro: 用不同语义颜色的文字链接触发操作或打开 URL。
@@ -15,6 +17,24 @@ space_intro: 为相邻元素设置间距和对齐方式。
 avatar_intro: 用图像、图标或字符头像表示人物或对象，并支持重叠分组。
 badge_intro: 用数字、文本或圆点徽标标记按钮、图标或任意内容。
 card_intro: 用可选标题、可滚动正文、页脚与阴影模式组织相关信息。
+settings_list_intro: 用 macOS 风格的设置行组织标题、说明和右侧控件，可按需启用排序与展开。
+settings_list_page: 设置列表
+settings_general: 通用设置
+settings_notifications: 通知
+settings_notifications_desc: 后台任务完成时发出通知。
+settings_display_name: 显示名称
+settings_display_name_desc: 在工作区中显示的名称。
+settings_appearance: 外观偏好
+settings_appearance_desc: 选择此工作区的首选外观。
+settings_system: 跟随系统
+settings_light: 浅色
+settings_dark: 深色
+settings_models: 可排序模型
+settings_models_desc: 拖动手柄调整顺序，也可聚焦手柄后按上下方向键。
+settings_model_toggle: 启用模型
+settings_details: 可展开的工具列表
+settings_detail_desc: 查看此工作区可用的工具。
+settings_details_item: 工作区工具
 carousel_intro: 用横向或纵向幻灯片展示内容，支持循环、自动播放、悬停暂停、箭头、指示器与切换事件。
 statistic_intro: 用标题、前后缀、分组、精度与自定义格式化突出显示数值。
 skeleton_intro: 用可配置行数、变体、动画与真实内容替换显示稳定的加载占位。
@@ -464,6 +484,10 @@ empty_intro: 可组合的空状态，支持可选图片、描述与操作。
 empty_page: 空状态
 empty_default: 默认
 empty_custom: 自定义描述与操作
+empty_projects: 暂无项目
+empty_retry: 刷新
+empty_full: 整页空态（160 逻辑像素插画）
+empty_retry_result: 刷新完成，未找到项目。
 progress_intro: 展示可确定的线性或环形进度，并支持状态色。
 progress_page: 进度条
 progress_line: 线形
@@ -610,7 +634,7 @@ cascader_strict: 直接选择父节点
 cascader_last_level: 仅显示最后一级
 cascader_disabled: 禁用
 tree_select_intro: 从可展开的树中选择单个或多个节点值，支持父节点严格选择、过滤与清空显示。
-tree_intro: 在可展开的文件/设置树中浏览和选择节点，支持键盘导航与仅构建可见行。
+tree_intro: 在可展开的文件/设置树中浏览和选择节点，支持键盘导航与仅构建可见行。文件目录示例没有三角按钮：点击文件夹行即可展开或收起。
 message_box_intro: 用基于 Dialog 的消息框确认或取消当前操作。
 scenario_form_intro: 嵌套模态与带校验、焦点恢复的表单工作流。
 scenario_table_intro: 筛选、选择和复制虚拟表格中的内容，可切换数据规模进行桌面压测。
@@ -633,7 +657,9 @@ tree_filter: 筛选节点并保留祖先路径
 tree_lazy: 首次展开时加载子节点
 tree_drag: 原生拖拽移动事件
 tree_drag_idle: 将一个节点拖到另一个节点上以报告移动。
-tree_custom: 自定义节点内容
+tree_custom: 文件目录：点击文件夹行展开或收起
+tree_custom_hint: 没有三角按钮：点击文件夹行，或在其获得焦点时按 Enter/Space 即可展开/收起。行选择与连线开关均不受影响。
+tree_show_lines: 显示目录层级连线
 tree_large: 大节点集
 message_box_basic: 基础确认
 message_box_warning: 警告

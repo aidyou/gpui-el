@@ -1,13 +1,17 @@
 use gpui::{
-    Context, Div, FontWeight, HighlightStyle, SharedString, StyledText, UnderlineStyle, div,
-    prelude::*, px, rgb,
+    Context, FontWeight, HighlightStyle, SharedString, StyledText, UnderlineStyle, div, prelude::*,
+    px, rgb,
 };
-use gpui_el::{TextSize, TextType, el_text, tokens};
+use gpui_el::{Space, TextSize, TextType, el_text, tokens};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 impl Gallery {
-    pub(crate) fn texts(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn texts(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
         let types = [
@@ -98,10 +102,7 @@ impl Gallery {
             &mut highlights,
         );
         let mixed = StyledText::new(SharedString::from(mixed_text)).with_highlights(highlights);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "text-basic",
                 &s.text_basic,

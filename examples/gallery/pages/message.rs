@@ -1,12 +1,14 @@
-use gpui::{AnyElement, Context, Div, div, prelude::*, px};
-use gpui_el::{FeedbackType, MessageOptions, MessagePlacement, el_button, el_message_stack};
+use gpui::{AnyElement, Context, div, prelude::*};
+use gpui_el::{
+    FeedbackType, MessageOptions, MessagePlacement, Space, el_button, el_message_stack, el_space,
+};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn messages(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn messages(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let Some(state) = self.message.as_ref().cloned() else {
-            return div();
+            return stack(16.);
         };
         let push = |id: &'static str, label: &str, options: MessageOptions| {
             let state = state.clone();
@@ -14,20 +16,16 @@ impl Gallery {
                 state.update(cx, |state, cx| state.push(options.clone(), cx));
             })
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(
                 self.section(
                     cx,
                     "message-basic",
                     &s.message_basic,
                     || "let id = state.push(MessageOptions::new(\"Saved\"), cx);".into(),
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
+                    el_space()
+                        .small()
+                        .wrap(true)
                         .child(push(
                             "message-info",
                             s.info.as_str(),
@@ -53,10 +51,9 @@ impl Gallery {
                     "message-options",
                     &s.message_options,
                     || "MessageOptions::new(\"Persistent\").persistent();".into(),
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
+                    el_space()
+                        .small()
+                        .wrap(true)
                         .child(push(
                             "message-persistent",
                             s.message_persistent.as_str(),

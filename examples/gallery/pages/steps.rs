@@ -1,14 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{StepItem, StepStatus, StepsDirection, el_steps};
+use gpui::{Context, prelude::*};
+use gpui_el::{Space, StepItem, StepStatus, StepsDirection, el_steps};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn steps(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+    pub(crate) fn steps(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
+        stack(16.)
             .child(self.section(
                 cx,
                 "steps-basic",

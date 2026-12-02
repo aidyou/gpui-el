@@ -1,12 +1,13 @@
 use std::ops::Range;
 
 use gpui::{
-    App, ClipboardItem, Context, Div, FocusHandle, IntoElement, KeyBinding, MouseButton, Pixels,
-    Point, RenderOnce, SharedString, StyledText, TextLayout, Window, actions, div, prelude::*, px,
-    rgb, rgba,
+    App, ClipboardItem, Context, FocusHandle, IntoElement, KeyBinding, MouseButton, Pixels, Point,
+    RenderOnce, SharedString, StyledText, TextLayout, Window, actions, div, prelude::*, px, rgb,
+    rgba,
 };
 use gpui_el::{
-    Locale, TextSize, TransitionEffect, el_button, el_icon, el_text, el_transition, tokens,
+    Locale, Space, SpaceAlignment, TransitionEffect, el_button, el_card, el_icon, el_space,
+    el_text, el_transition, tokens,
 };
 
 pub(crate) use crate::row::row;
@@ -212,6 +213,44 @@ impl RenderOnce for CodeBlock {
     }
 }
 
+pub(crate) fn stack(gap: f32) -> Space {
+    el_space()
+        .vertical()
+        .alignment(SpaceAlignment::Stretch)
+        .gap(0., gap)
+}
+
+pub(crate) fn font_weight_sample(s: &crate::Copy) -> gpui_el::Card {
+    use gpui::FontWeight;
+    el_card()
+        .never_shadow()
+        .header_label(s.font_weight_title.as_str())
+        .body(
+            stack(8.)
+                .child(el_text().label(s.font_weight_note.as_str()))
+                .children(
+                    [
+                        ("400", FontWeight::NORMAL),
+                        ("500", FontWeight::MEDIUM),
+                        ("600", FontWeight::SEMIBOLD),
+                        ("700", FontWeight::BOLD),
+                    ]
+                    .map(|(weight, font)| {
+                        row()
+                            .child(el_text().label(weight))
+                            // Text only exposes normal/bold; this typography fixture must
+                            // request the two intermediate weights directly from GPUI.
+                            .child(
+                                div()
+                                    .text_size(px(18.))
+                                    .font_weight(font)
+                                    .child("Project status · 项目状态"),
+                            )
+                    }),
+                ),
+        )
+}
+
 impl Gallery {
     pub(crate) fn section(
         &self,
@@ -220,109 +259,73 @@ impl Gallery {
         title: &str,
         example: impl FnOnce() -> String,
         controls: impl IntoElement,
-    ) -> Div {
+    ) -> Space {
         let s = strings(Locale::current(cx));
         let expanded = self.expanded.contains(id);
-        // The snippet stays available while collapsed so the height transition
-        // can animate it out instead of unmounting it immediately.
+        // Keep the source mounted through the closing transition; the copy
+        // button retains a separate reference to the original source.
         let snippet: SharedString = example().into();
-        // The code block takes ownership, so the copy button keeps its own.
         let copy_snippet = snippet.clone();
-        let border = rgb(if self.dark { 0x414243 } else { 0xe4e7ed });
-        let fill = rgb(if self.dark { 0x262727 } else { 0xf5f7fa });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(tokens::spacing::DEFAULT))
-            // Section headings and code labels come from the Text component so
-            // the gallery exercises the same weight/size roles as components.
+        stack(tokens::spacing::DEFAULT)
+            .child(el_text().large().bold(true).label(title.to_owned()))
             .child(
-                el_text()
-                    .size(TextSize::Large)
-                    .bold(true)
-                    .label(title.to_owned()),
-            )
-            .child(
-                div()
-                    .border_1()
-                    .border_color(border)
-                    .rounded(px(tokens::radius::BASE))
-                    .child(div().p(px(24.)).child(controls))
-                    .child(
-                        el_transition((id, 3_u32), expanded, TransitionEffect::Collapse)
-                            .fast()
-                            .child(
-                                div()
-                                    .bg(fill)
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .h(px(32.))
-                                            .px(px(12.))
-                                            .border_t_1()
-                                            .border_b_1()
-                                            .border_color(border)
-                                            .child(
-                                                el_text()
-                                                    .size(TextSize::Small)
-                                                    .bold(true)
-                                                    .info()
-                                                    .label("RUST"),
-                                            ),
-                                    )
-                                    .child(CodeBlock {
-                                        id,
-                                        text: snippet,
-                                        dark: self.dark,
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div().border_t_1().border_color(border).p(px(6.)).child(
-                            row()
+                el_card()
+                    .id((id, 4_u32))
+                    .never_shadow()
+                    .body(
+                        stack(12.).child(controls).child(
+                            el_transition((id, 3_u32), expanded, TransitionEffect::Collapse)
+                                .fast()
                                 .child(
+                                    stack(4.)
+                                        .child(el_text().small().bold(true).info().label("RUST"))
+                                        .child(CodeBlock {
+                                            id,
+                                            text: snippet,
+                                            dark: self.dark,
+                                        }),
+                                ),
+                        ),
+                    )
+                    .footer(
+                        row()
+                            .child(
+                                el_button()
+                                    .id((id, 0_u32))
+                                    .small()
+                                    .text()
+                                    .label(if expanded {
+                                        s.hide_code.as_str()
+                                    } else {
+                                        s.show_code.as_str()
+                                    })
+                                    .icon(el_icon(if expanded { "arrow-up" } else { "arrow-down" }))
+                                    .onclick(cx.listener(move |this, _, _, cx| {
+                                        if !this.expanded.insert(id) {
+                                            this.expanded.remove(id);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            // Copying only makes sense while the source is
+                            // visible, so the button joins the toggle then.
+                            .when(expanded, |row| {
+                                let snippet = copy_snippet.clone();
+                                row.child(
                                     el_button()
-                                        .id((id, 0_u32))
+                                        .id((id, 1_u32))
                                         .small()
                                         .text()
-                                        .label(if expanded {
-                                            s.hide_code.as_str()
-                                        } else {
-                                            s.show_code.as_str()
-                                        })
-                                        .icon(el_icon(if expanded {
-                                            "arrow-up"
-                                        } else {
-                                            "arrow-down"
-                                        }))
-                                        .onclick(cx.listener(move |this, _, _, cx| {
-                                            if !this.expanded.insert(id) {
-                                                this.expanded.remove(id);
-                                            }
-                                            cx.notify();
-                                        })),
+                                        .font_size(12.0)
+                                        .label(s.copy.as_str())
+                                        .icon(el_icon("document-copy"))
+                                        .onclick(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                snippet.to_string(),
+                                            ))
+                                        }),
                                 )
-                                // Copying only makes sense while the source is
-                                // visible, so the button joins the toggle then.
-                                .when(expanded, |row| {
-                                    let snippet = copy_snippet.clone();
-                                    row.child(
-                                        el_button()
-                                            .id((id, 1_u32))
-                                            .small()
-                                            .text()
-                                            .font_size(12.0)
-                                            .label(s.copy.as_str())
-                                            .icon(el_icon("document-copy"))
-                                            .onclick(move |_, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    snippet.to_string(),
-                                                ))
-                                            }),
-                                    )
-                                }),
-                        ),
+                            }),
                     ),
             )
     }

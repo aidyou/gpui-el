@@ -2,8 +2,8 @@
 //!
 //! A flexible surface with optional header and footer, a scrolling body, and
 //! always/hover/never shadow modes. Geometry and colors follow Theme Chalk and
-//! the shared semantic theme roles; the body consumes wheel events before an
-//! outer scroll container.
+//! the shared semantic theme roles. When the body is height-limited, it owns
+//! vertical scrolling; an ordinary card leaves scrolling to its container.
 
 use gpui::{
     AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
@@ -216,9 +216,11 @@ impl RenderOnce for Card {
             .debug_selector(|| "card-body".into())
             .flex_1()
             .p(px(padding))
-            .overflow_y_scroll()
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .when_some(self.body_max_height, |el, height| el.max_h(px(height)));
+            .when_some(self.body_max_height, |el, height| {
+                el.max_h(px(height))
+                    .overflow_y_scroll()
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
+            });
         if let Some(content) = self.body {
             body = body.child(content);
         }
@@ -365,6 +367,54 @@ mod tests {
                     .footer_label("Actions")
                     .body_max_height(120.),
             )
+        }
+    }
+
+    #[gpui::test]
+    fn only_a_height_limited_body_owns_wheel_scrolling(cx: &mut gpui::TestAppContext) {
+        struct ScrollHarness(bool);
+        impl gpui::Render for ScrollHarness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .id("outer-scroll")
+                    .h(px(240.))
+                    .overflow_y_scroll()
+                    .child(
+                        el_card()
+                            .when(self.0, |card| card.body_max_height(100.))
+                            .body(
+                                div().h(px(500.)).child(
+                                    div()
+                                        .h(px(24.))
+                                        .debug_selector(|| "card-content-start".into()),
+                                ),
+                            ),
+                    )
+                    .child(div().h(px(500.)).debug_selector(|| "after-card".into()))
+            }
+        }
+        for limited in [false, true] {
+            let (_, view) = cx.add_window_view(move |_, _| ScrollHarness(limited));
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            let start = view.debug_bounds("card-content-start").unwrap();
+            let after = view.debug_bounds("after-card").unwrap();
+            for _ in 0..2 {
+                view.simulate_event(gpui::ScrollEvent {
+                    position: start.center(),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-600.))),
+                    modifiers: Default::default(),
+                    touch_phase: gpui::TouchPhase::Moved,
+                    source: gpui::ScrollSource::Pointer,
+                });
+                view.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            assert!(view.debug_bounds("card-content-start").unwrap().top() < start.top());
+            let after_scroll = view.debug_bounds("after-card").unwrap();
+            if limited {
+                assert_eq!(after_scroll.top(), after.top());
+            } else {
+                assert!(after_scroll.top() < after.top());
+            }
         }
     }
 

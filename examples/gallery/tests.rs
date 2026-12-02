@@ -348,6 +348,62 @@ fn gallery_tree_page_supports_checkbox_and_filter(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn gallery_file_tree_can_toggle_directory_lines(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::SimplifiedChinese.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Tree,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(480.), px(2600.)));
+    let draw = |view: &mut gpui::VisualTestContext| {
+        view.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    draw(view);
+    let toggle = view
+        .debug_bounds("tree-show-lines")
+        .expect("connector option");
+    let nested = view
+        .debug_bounds("tree-connector-tokens.rs")
+        .expect("enabled in the directory demo");
+    assert!(view.debug_bounds("tree-file-row-tokens.rs").is_some());
+    // The directory demo hides the triangle, so the folder row itself toggles.
+    let theme_row = view
+        .debug_bounds("tree-file-row-theme")
+        .expect("folder row content");
+    view.simulate_click(theme_row.center(), gpui::Modifiers::default());
+    draw(view);
+    assert!(view.debug_bounds("tree-file-row-tokens.rs").is_none());
+    assert!(view.debug_bounds("tree-connector-tokens.rs").is_none());
+    let theme_row = view
+        .debug_bounds("tree-file-row-theme")
+        .expect("collapsed folder row");
+    view.simulate_click(theme_row.center(), gpui::Modifiers::default());
+    draw(view);
+    assert!(view.debug_bounds("tree-file-row-tokens.rs").is_some());
+    assert_eq!(view.debug_bounds("tree-connector-tokens.rs"), Some(nested));
+    let label_point = gpui::point(toggle.left() + px(12.), toggle.center().y);
+    view.simulate_click(label_point, gpui::Modifiers::default());
+    draw(view);
+    assert!(view.debug_bounds("tree-connector-tokens.rs").is_none());
+    assert!(view.debug_bounds("tree-file-row-tokens.rs").is_some());
+    let enter = view
+        .update(|_, cx| gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap());
+    view.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    view.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    draw(view);
+    assert_eq!(view.debug_bounds("tree-connector-tokens.rs"), Some(nested));
+}
+
+#[gpui::test]
 fn gallery_progress_page_renders_static_motion_modes(cx: &mut gpui::TestAppContext) {
     let (_, view) = cx.add_window_view(|_, cx| {
         Locale::English.set(cx);
@@ -398,6 +454,78 @@ fn gallery_table_page_renders_merged_and_virtual_demos(cx: &mut gpui::TestAppCon
     view.simulate_resize(size(px(1100.), px(900.)));
     view.update(|window, cx| window.draw(cx).clear(cx));
     assert!(view.debug_bounds("table").is_some());
+}
+
+#[gpui::test]
+fn gallery_fixed_table_can_reorder_the_right_date_column(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Table,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(480.), px(1000.)));
+    let draw = |view: &mut gpui::VisualTestContext| {
+        view.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    draw(view);
+    let grip = "table-column-false-3";
+    let target_header = "table-header-4";
+    // Scroll from the page gutter, outside tables that own vertical wheel events.
+    let gutter = gpui::point(px(30.), px(190.));
+    view.simulate_mouse_move(gutter, None, Default::default());
+    for _ in 0..8 {
+        let target = view.debug_bounds(target_header).expect("right-pane header");
+        if target.bottom() < px(800.) {
+            break;
+        }
+        view.simulate_event(gpui::ScrollEvent {
+            position: gutter,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-280.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(view);
+    }
+    let date = view.debug_bounds(grip).expect("Date move grip");
+    let target = view
+        .debug_bounds(target_header)
+        .expect("right-pane drop target");
+    let viewport = view.update(|window, _| window.viewport_size());
+    assert!(
+        date.right() < target.left(),
+        "date={date:?}, target={target:?}"
+    );
+    assert!(
+        target.center().x < viewport.width
+            && target.top() > px(110.)
+            && target.bottom() < viewport.height,
+        "target={target:?}, viewport={viewport:?}"
+    );
+    view.simulate_mouse_move(date.center(), None, Default::default());
+    draw(view);
+    view.simulate_mouse_down(date.center(), gpui::MouseButton::Left, Default::default());
+    view.simulate_mouse_move(
+        target.center(),
+        Some(gpui::MouseButton::Left),
+        Default::default(),
+    );
+    draw(view);
+    assert_eq!(view.debug_bounds("table-column-false-3"), Some(date));
+    view.simulate_mouse_up(target.center(), gpui::MouseButton::Left, Default::default());
+    draw(view);
+    let date = view
+        .debug_bounds("table-column-false-3")
+        .expect("moved Date grip");
+    let target = view
+        .debug_bounds("table-column-false-4")
+        .expect("new first right grip");
+    assert!(date.left() > target.right());
 }
 
 #[gpui::test]
@@ -576,9 +704,21 @@ fn gallery_time_picker_range_selects_both_sides(cx: &mut gpui::TestAppContext) {
     });
     view.simulate_resize(size(px(1040.), px(660.)));
     view.update(|window, cx| window.draw(cx).clear(cx));
+    let end_input = view
+        .debug_bounds("time-picker-range-end")
+        .expect("gallery end time input");
+    view.simulate_click(end_input.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        view.debug_bounds("time-picker-panel").is_some(),
+        "clicking the end input opens the panel"
+    );
+    view.simulate_keystrokes("escape");
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("time-picker-panel").is_none());
     let target = view
-        .debug_bounds("time-picker-range")
-        .expect("gallery time range bounds");
+        .debug_bounds("time-picker-range-start")
+        .expect("gallery start time input");
     view.simulate_click(target.center(), gpui::Modifiers::default());
     view.update(|window, cx| window.draw(cx).clear(cx));
     let panel = view
@@ -1166,9 +1306,21 @@ fn gallery_date_picker_switches_views_and_range_selects(cx: &mut gpui::TestAppCo
         "shortcut should close the date panel"
     );
 
+    let end_input = view
+        .debug_bounds("date-picker-range-end")
+        .expect("gallery end date input");
+    view.simulate_click(end_input.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        view.debug_bounds("date-picker-panel").is_some(),
+        "clicking the end input opens the panel"
+    );
+    view.simulate_keystrokes("escape");
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("date-picker-panel").is_none());
     let range = view
-        .debug_bounds("date-picker-range")
-        .expect("gallery date range bounds");
+        .debug_bounds("date-picker-range-start")
+        .expect("gallery start date input");
     view.simulate_click(range.center(), gpui::Modifiers::default());
     view.update(|window, cx| window.draw(cx).clear(cx));
     let range_panel = view
@@ -1201,12 +1353,10 @@ fn gallery_date_picker_switches_views_and_range_selects(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-fn all_pages_draw_at_wide_and_narrow_sizes_in_both_languages_and_themes(
-    cx: &mut gpui::TestAppContext,
-) {
+fn all_pages_draw_at_audit_widths_in_both_languages_and_themes(cx: &mut gpui::TestAppContext) {
     for high_contrast in [false, true] {
         for locale in [Locale::English, Locale::SimplifiedChinese] {
-            for (dark, width) in [(false, 1040.), (true, 400.)] {
+            for (dark, width) in [(true, 480.), (false, 800.), (true, 1200.)] {
                 for page in Page::ALL {
                     let window = cx.add_window(move |_, cx| {
                         locale.set(cx);

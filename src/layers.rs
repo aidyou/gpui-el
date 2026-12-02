@@ -113,6 +113,18 @@ impl LayerRegistry {
     }
 }
 
+/// Returns whether a gpui-el modal currently occupies an in-window modal layer.
+///
+/// Hosts can use this to avoid sending shortcuts or restoring background focus
+/// while a dialog or drawer is active, including during its exit transition.
+/// Popovers and separate native windows do not count toward the given window.
+pub fn has_active_modal(window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    cx.try_global::<WindowLayers>()
+        .and_then(|layers| layers.registries.get(&id))
+        .is_some_and(|registry| !registry.read(cx).modals.is_empty())
+}
+
 /// The registry shared by every layer in one window.
 pub(crate) fn registry(window: &mut Window, cx: &mut App) -> Entity<LayerRegistry> {
     let id = window.window_handle().window_id();
@@ -249,10 +261,25 @@ mod tests {
                 }
             }
         }
+        let other = cx.add_window(|_, _| Harness(false));
+        cx.update(|cx| {
+            other
+                .update(cx, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    assert!(!has_active_modal(window, cx));
+                })
+                .expect("second window is alive");
+        });
         let (host, view) = cx.add_window_view(|_, _| Harness(true));
         view.update(|window, cx| {
             window.draw(cx).clear(cx);
+            assert!(has_active_modal(window, cx));
             assert_eq!(registry(window, cx).read(cx).modals.len(), 2);
+        });
+        view.update(|_, cx| {
+            other
+                .update(cx, |_, window, cx| assert!(!has_active_modal(window, cx)))
+                .expect("second window is alive");
         });
         host.update(view, |host, cx| {
             host.0 = false;
@@ -260,7 +287,7 @@ mod tests {
         });
         view.update(|window, cx| window.draw(cx).clear(cx));
         view.run_until_parked();
-        view.update(|window, cx| assert!(registry(window, cx).read(cx).modals.is_empty()));
+        view.update(|window, cx| assert!(!has_active_modal(window, cx)));
     }
 
     #[test]

@@ -54,6 +54,7 @@ struct Messages {
     tour: TourMessages,
     infinite_scroll: InfiniteScrollMessages,
     titlebar: TitlebarMessages,
+    settings_list: SettingsListMessages,
 }
 
 #[derive(Deserialize)]
@@ -372,6 +373,16 @@ struct TitlebarMessages {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SettingsListMessages {
+    label: String,
+    expand: String,
+    collapse: String,
+    #[serde(rename = "move")]
+    reorder: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FormMessages {
     submit: String,
     reset: String,
@@ -618,6 +629,12 @@ impl Messages {
                 maximize: "Maximize window".into(),
                 restore: "Restore window".into(),
                 close: "Close window".into(),
+            },
+            settings_list: SettingsListMessages {
+                label: "Settings".into(),
+                expand: "Expand {title}".into(),
+                collapse: "Collapse {title}".into(),
+                reorder: "Reorder {title}".into(),
             },
         }
     }
@@ -989,6 +1006,27 @@ impl Locale {
     pub(crate) fn titlebar_close(self) -> &'static str {
         &self.messages().titlebar.close
     }
+    pub(crate) fn settings_list_label(self) -> &'static str {
+        &self.messages().settings_list.label
+    }
+    pub(crate) fn settings_list_expand(self, title: &str) -> String {
+        self.messages()
+            .settings_list
+            .expand
+            .replace("{title}", title)
+    }
+    pub(crate) fn settings_list_collapse(self, title: &str) -> String {
+        self.messages()
+            .settings_list
+            .collapse
+            .replace("{title}", title)
+    }
+    pub(crate) fn settings_list_move(self, title: &str) -> String {
+        self.messages()
+            .settings_list
+            .reorder
+            .replace("{title}", title)
+    }
     pub(crate) fn form_submit(self) -> &'static str {
         &self.messages().form.submit
     }
@@ -1161,6 +1199,24 @@ mod tests {
         assert_eq!(Locale::SimplifiedChinese.popconfirm_cancel(), "取消");
         assert_eq!(Locale::default().titlebar_close(), "Close window");
         assert_eq!(Locale::SimplifiedChinese.titlebar_close(), "关闭窗口");
+        assert_eq!(Locale::default().settings_list_label(), "Settings");
+        assert_eq!(Locale::SimplifiedChinese.settings_list_label(), "设置");
+        assert_eq!(
+            Locale::default().settings_list_expand("Theme"),
+            "Expand Theme"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.settings_list_collapse("主题"),
+            "收起主题"
+        );
+        assert_eq!(
+            Locale::default().settings_list_move("Theme"),
+            "Reorder Theme"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.settings_list_move("主题"),
+            "调整主题的顺序"
+        );
         assert_eq!(Locale::default().form_submit(), "Submit");
         assert_eq!(Locale::SimplifiedChinese.form_reset(), "重置");
         assert_eq!(Locale::default().form_required(), "{label} is required");
@@ -1404,6 +1460,16 @@ mod tests {
         assert_eq!(fallback.form.required, embedded.form.required);
         assert_eq!(fallback.form.min, embedded.form.min);
         assert_eq!(fallback.form.max, embedded.form.max);
+        assert_eq!(fallback.settings_list.label, embedded.settings_list.label);
+        assert_eq!(fallback.settings_list.expand, embedded.settings_list.expand);
+        assert_eq!(
+            fallback.settings_list.collapse,
+            embedded.settings_list.collapse
+        );
+        assert_eq!(
+            fallback.settings_list.reorder,
+            embedded.settings_list.reorder
+        );
         assert_eq!(fallback.scrollbar.label, embedded.scrollbar.label);
     }
 }

@@ -1,8 +1,12 @@
 use gpui::ScrollHandle;
-use gpui::{Context, Div, Point, div, prelude::*, px, rgb};
-use gpui_el::{ScrollbarDirection, ScrollbarEvent, el_button, el_scrollbar, tokens};
+use gpui::{Context, Point, div, prelude::*, px, rgb};
+use gpui_el::{ScrollbarDirection, ScrollbarEvent, Space, el_button, el_scrollbar, tokens};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 /// Infinite-scroll demo state: the items on the left and the last reported
 /// offsets, so the page can show what the events delivered.
@@ -41,7 +45,7 @@ const FIXED_HEIGHT: f32 = 240.;
 const MAX_HEIGHT: f32 = 200.;
 
 impl Gallery {
-    pub(crate) fn scrollbars(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn scrollbars(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
         let border = rgb(if self.dark { 0x414243 } else { 0xe4e7ed });
@@ -69,7 +73,7 @@ impl Gallery {
                 }))
         };
         let list = |items: &[u32]| {
-            div().flex().flex_col().children(items.iter().map(|item| {
+            stack(0.).children(items.iter().map(|item| {
                 div()
                     .h(px(36.))
                     .flex()
@@ -79,7 +83,7 @@ impl Gallery {
             }))
         };
         let rows = |count: usize| {
-            div().flex().flex_col().children((1..=count).map(|item| {
+            stack(0.).children((1..=count).map(|item| {
                 div()
                     .h(px(36.))
                     .flex()
@@ -120,10 +124,7 @@ impl Gallery {
                     }),
             );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "scrollbar-basic",
                 &s.scrollbar_basic,

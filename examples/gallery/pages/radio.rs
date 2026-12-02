@@ -1,7 +1,13 @@
-use gpui::{Context, Div, SharedString, div, prelude::*, px, rgb};
-use gpui_el::{RadioOption, RadioSize, el_button, el_icon, el_radio, el_radio_group};
+use gpui::{Context, SharedString, div, prelude::*, rgb};
+use gpui_el::{
+    RadioOption, RadioSize, Space, el_button, el_icon, el_radio, el_radio_group, el_space,
+};
 
-use crate::{Gallery, copy::Copy};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: usize,
@@ -31,7 +37,7 @@ pub(crate) fn disabled_value(state: &State) -> usize {
 }
 
 impl Gallery {
-    pub(crate) fn radios(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn radios(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let options = [
             s.radio_prepare.as_str(),
@@ -61,12 +67,7 @@ impl Gallery {
                     }
                 })
         };
-        let group = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(make_group(false))
-            .child(make_group(true));
+        let group = stack(12.).child(make_group(false)).child(make_group(true));
         let disabled = {
             let view = view.clone();
             div().debug_selector(|| "radio-disabled-demo".into()).child(
@@ -137,14 +138,7 @@ impl Gallery {
                             cx.notify();
                         })
                     })
-                    .content(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(el_icon("box"))
-                            .child(label),
-                    )
+                    .content(el_space().gap(6., 0.).child(el_icon("box")).child(label))
             }));
         let colors = el_radio_group()
             .vertical()
@@ -166,10 +160,7 @@ impl Gallery {
             }));
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "radio-basic",
                 &s.radio_basic,
@@ -264,7 +255,7 @@ el_radio_group().button(true).options(options);"#,
                 colors.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("radio-reset")
                         .small()

@@ -1,7 +1,11 @@
-use gpui::{Context, Div, SharedString, div, prelude::*, px};
-use gpui_el::{ColorFormat, el_button, el_color_picker, el_icon};
+use gpui::{Context, SharedString, div, prelude::*, px};
+use gpui_el::{ColorFormat, Space, el_button, el_color_picker, el_icon};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: Option<SharedString>,
@@ -64,7 +68,7 @@ mod tests {
 }
 
 impl Gallery {
-    pub(crate) fn color_pickers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn color_pickers(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field = |slot: usize, id: gpui::ElementId, value: Option<SharedString>| {
             let view = view.clone();
@@ -153,10 +157,7 @@ impl Gallery {
                 }),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "color-picker-basic",
@@ -203,7 +204,7 @@ impl Gallery {
                 no_clear.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("color-picker-reset")
                         .small()

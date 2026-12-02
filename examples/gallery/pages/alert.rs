@@ -1,16 +1,16 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{FeedbackEffect, FeedbackType, el_alert};
+use gpui::{Context, prelude::*};
+use gpui_el::{FeedbackEffect, FeedbackType, Space, el_alert};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn alerts(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn alerts(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let basic = el_alert()
             .id("alert-basic-demo")
             .title(s.alert_basic.as_str())
             .description(s.alert_description.as_str())
             .show_icon(true);
-        let types = div().flex().flex_col().gap(px(12.)).children(
+        let types = stack(12.).children(
             [
                 FeedbackType::Primary,
                 FeedbackType::Success,
@@ -45,10 +45,7 @@ impl Gallery {
             .show_icon(true)
             .closable(false);
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "alert-basic",

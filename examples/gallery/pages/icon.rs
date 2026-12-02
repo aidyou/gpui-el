@@ -1,17 +1,15 @@
 use std::{ops::Range, rc::Rc};
 
-use gpui::{
-    AppContext, ClipboardItem, Context, Div, Entity, SharedString, Window, div, prelude::*, px,
-};
+use gpui::{AppContext, ClipboardItem, Context, Entity, SharedString, Window, div, prelude::*, px};
 use gpui_el::{
-    IconPack, Locale, SelectOption, SelectValue, TabPane, TabValue, el_pagination, el_select,
-    el_tabs, tokens,
+    IconPack, Locale, SelectOption, SelectValue, Space, TabPane, TabValue, el_pagination,
+    el_select, el_tabs, tokens,
 };
 
 use crate::{
     Gallery, catalog,
     copy::Copy,
-    demo::row,
+    demo::{row, stack},
     icon_grid::{GridMetrics, IconGrid},
     search,
 };
@@ -78,7 +76,7 @@ impl Gallery {
         window: &Window,
         s: &'static Copy,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Space {
         let pack = IconPack::current(cx);
         let locale = Locale::current(cx);
         let input = self
@@ -262,35 +260,36 @@ impl Gallery {
                     });
                 }
             });
-        self.section(
-            cx,
-            "icon-catalog",
-            &s.named_icons,
-            || {
-                catalog::snippet(
-                    pack,
-                    if pack == IconPack::ElementPlus {
-                        "Plus"
-                    } else {
-                        "plus"
-                    },
-                )
-            },
-            pack_tabs,
-        )
-        .child(self.section(
-            cx,
-            "icon-explicit",
-            &s.specific_icons,
-            || {
-                r#"el_space()
+        stack(tokens::spacing::DEFAULT)
+            .child(self.section(
+                cx,
+                "icon-catalog",
+                &s.named_icons,
+                || {
+                    catalog::snippet(
+                        pack,
+                        if pack == IconPack::ElementPlus {
+                            "Plus"
+                        } else {
+                            "plus"
+                        },
+                    )
+                },
+                pack_tabs,
+            ))
+            .child(self.section(
+                cx,
+                "icon-explicit",
+                &s.specific_icons,
+                || {
+                    r#"el_space()
     .child(el_icon("Plus").size(24.))
     .child(Icon::from_pack(IconPack::ElementPlus, "Plus").size(24.))
     .child(Icon::from_pack(IconPack::Tabler, "plus").size(24.));"#
-                    .into()
-            },
-            explicit_icons(),
-        ))
+                        .into()
+                },
+                explicit_icons(),
+            ))
     }
 }
 

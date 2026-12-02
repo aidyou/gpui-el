@@ -1,10 +1,10 @@
-use gpui::{Context, Div, div, prelude::*, px};
+use gpui::{Context, div, prelude::*, px};
 use gpui_el::{Space, SpaceSize, el_button, el_space, tokens::spacing};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn spaces(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn spaces(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let buttons = |space: Space, id: &'static str| {
             space.children(
                 [s.default.as_str(), s.primary.as_str(), s.success.as_str()]
@@ -49,30 +49,16 @@ el_space().size(SpaceSize::Default).children(buttons());
 el_space().large().children(buttons());"#
                 .into()
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
-            .child(
-                self.section(
-                    cx,
-                    "space-presets",
-                    &s.space_presets,
-                    presets_code,
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::LARGE))
-                        .children(presets.map(|(id, label, space)| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(spacing::SMALL))
-                                .child(label)
-                                .child(buttons(space, id))
-                        })),
-                ),
-            )
+        stack(24.)
+            .child(self.section(
+                cx,
+                "space-presets",
+                &s.space_presets,
+                presets_code,
+                stack(spacing::LARGE).children(presets.map(|(id, label, space)| {
+                    stack(spacing::SMALL).child(label).child(buttons(space, id))
+                })),
+            ))
             .child(
                 self.section(
                     cx,

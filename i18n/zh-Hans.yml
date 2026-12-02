@@ -176,3 +176,8 @@ titlebar:
   maximize: 最大化窗口
   restore: 还原窗口
   close: 关闭窗口
+settings_list:
+  label: 设置
+  expand: "展开{title}"
+  collapse: "收起{title}"
+  move: "调整{title}的顺序"

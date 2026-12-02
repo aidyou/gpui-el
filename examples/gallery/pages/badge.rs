@@ -1,16 +1,17 @@
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{BadgeType, el_badge, el_button, el_icon};
+use gpui::{Context, div, prelude::*, px, rgb};
+use gpui_el::{BadgeType, Space, el_badge, el_button, el_icon};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 impl Gallery {
-    pub(crate) fn badges(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn badges(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(section(
                 "badge-basic",
                 &s.badge_basic,

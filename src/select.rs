@@ -14,6 +14,13 @@
 //! `filter_method`; `debounce` delays those calls and cancels stale ones, and
 //! `option_render` supplies custom option content. Imperative focus/blur
 //! exposes are not mapped.
+//!
+//! Multiple `multiple_limit` mirrors upstream `limitReached`: once the value
+//! holds the maximum, unselected rows (including the create row) keep the
+//! disabled look and are skipped by hover, arrow keys, and Enter, while
+//! selected rows stay choosable so a tag or row can be removed to make room.
+//! GPUI 0.1.19 exposes no accesskit disabled state, so this limit state has
+//! no dedicated screen-reader attribute, the same gap as disabled options.
 
 use std::{
     collections::BTreeMap,
@@ -139,6 +146,32 @@ impl Default for SelectProps {
     }
 }
 
+impl SelectProps {
+    /// Whether a limited multiple select already holds its maximum number of
+    /// values. The limit only blocks *adding*; removing existing values stays
+    /// available, as upstream's `limitReached` only covers unselected options.
+    fn at_multiple_limit(&self) -> bool {
+        self.multiple
+            && self.multiple_limit > 0
+            && matches!(&self.value, SelectValue::Multiple(values) if values.len() >= self.multiple_limit)
+    }
+
+    fn is_selected(&self, value: &SharedString) -> bool {
+        match &self.value {
+            SelectValue::Single(selected) => selected.as_ref() == Some(value),
+            SelectValue::Multiple(values) => values.contains(value),
+        }
+    }
+
+    /// Options blocked by the multiple limit behave like upstream's
+    /// `limitReached` folded into `isDisabled`: they keep the disabled look,
+    /// reject hover/click, and are skipped by keyboard navigation, while
+    /// selected values stay selectable so they can be toggled off.
+    fn can_select(&self, option: &SelectOption) -> bool {
+        !option.disabled && (self.is_selected(&option.value) || !self.at_multiple_limit())
+    }
+}
+
 #[derive(Clone, Default)]
 struct SelectHandlers {
     onchange: Option<ChangeHandler>,
@@ -226,7 +259,7 @@ impl SelectState {
                         .and_then(|index| self.props.options.get(*index))
                         .is_some_and(|option| !option.disabled)
                 })
-                .or_else(|| first_enabled_or_create(&self.props, &filtered, &self.query));
+                .or_else(|| first_selectable_or_create(&self.props, &filtered, &self.query));
             self.reveal = selected
                 .map(Reveal::Center)
                 .or_else(|| self.active.map(Reveal::Nearest));
@@ -256,7 +289,7 @@ impl SelectState {
         self.set_open(true, window, cx);
         let filtered = filtered_indices(&self.props, &self.query);
         self.active = if self.props.default_first_option {
-            first_enabled_or_create(&self.props, &filtered, &self.query)
+            first_selectable_or_create(&self.props, &filtered, &self.query)
         } else {
             None
         };
@@ -281,7 +314,7 @@ impl SelectState {
 
     fn navigate(&mut self, direction: i32) {
         let filtered = filtered_indices(&self.props, &self.query);
-        let create = created_option(&self.props, &self.query);
+        let create = selectable_create_index(&self.props, filtered.len(), &self.query);
         let count = filtered.len() + usize::from(create.is_some());
         if count == 0 {
             self.active = None;
@@ -298,12 +331,12 @@ impl SelectState {
                 self.active = None;
                 return;
             };
-            if !self
+            let selectable = self
                 .props
                 .options
                 .get(*option_index)
-                .is_some_and(|option| option.disabled)
-            {
+                .is_none_or(|option| self.props.can_select(option));
+            if selectable {
                 self.active = Some(current);
                 return;
             }
@@ -317,15 +350,14 @@ impl SelectState {
             filtered
                 .iter()
                 .rposition(|index| {
-                    !self
-                        .props
+                    self.props
                         .options
                         .get(*index)
-                        .is_some_and(|option| option.disabled)
+                        .is_none_or(|option| self.props.can_select(option))
                 })
-                .or_else(|| created_option(&self.props, &self.query).map(|_| filtered.len()))
+                .or_else(|| selectable_create_index(&self.props, filtered.len(), &self.query))
         } else {
-            first_enabled_or_create(&self.props, &filtered, &self.query)
+            first_selectable_or_create(&self.props, &filtered, &self.query)
         };
     }
 
@@ -348,7 +380,7 @@ impl SelectState {
     }
 
     fn select_option(&mut self, option: SelectOption, window: &mut Window, cx: &mut App) {
-        if self.props.disabled || option.disabled {
+        if self.props.disabled || !self.props.can_select(&option) {
             return;
         }
         let old = self.props.value.clone();
@@ -498,10 +530,8 @@ impl SelectState {
                     self.set_open(false, window, cx);
                 } else {
                     self.query.clear();
-                    self.active = first_enabled(
-                        &filtered_indices(&self.props, &self.query),
-                        &self.props.options,
-                    );
+                    self.active =
+                        first_selectable(&self.props, &filtered_indices(&self.props, &self.query));
                     self.reveal = self.active.map(Reveal::Nearest);
                 }
                 true
@@ -556,7 +586,8 @@ impl SelectState {
                     .options
                     .iter()
                     .find(|option| {
-                        !option.disabled && option.label.to_lowercase().starts_with(&needle)
+                        self.props.can_select(option)
+                            && option.label.to_lowercase().starts_with(&needle)
                     })
                     .cloned()
                 else {
@@ -591,10 +622,13 @@ fn filtered_indices(props: &SelectProps, query: &str) -> Vec<usize> {
         .collect()
 }
 
-fn first_enabled(indices: &[usize], options: &[SelectOption]) -> Option<usize> {
-    indices
-        .iter()
-        .position(|index| !options.get(*index).is_some_and(|option| option.disabled))
+fn first_selectable(props: &SelectProps, indices: &[usize]) -> Option<usize> {
+    indices.iter().position(|index| {
+        props
+            .options
+            .get(*index)
+            .is_none_or(|option| props.can_select(option))
+    })
 }
 
 fn created_option(props: &SelectProps, query: &str) -> Option<SelectOption> {
@@ -608,9 +642,22 @@ fn created_option(props: &SelectProps, query: &str) -> Option<SelectOption> {
     Some(SelectOption::new(query, query))
 }
 
-fn first_enabled_or_create(props: &SelectProps, indices: &[usize], query: &str) -> Option<usize> {
-    first_enabled(indices, &props.options)
-        .or_else(|| created_option(props, query).map(|_| indices.len()))
+/// The create row's flat-row index when creating is currently allowed. A full
+/// multiple select still shows the row but disables it, so it must not be
+/// reachable by keyboard.
+fn selectable_create_index(props: &SelectProps, index: usize, query: &str) -> Option<usize> {
+    created_option(props, query)
+        .filter(|_| !props.at_multiple_limit())
+        .map(|_| index)
+}
+
+fn first_selectable_or_create(
+    props: &SelectProps,
+    indices: &[usize],
+    query: &str,
+) -> Option<usize> {
+    first_selectable(props, indices)
+        .or_else(|| selectable_create_index(props, indices.len(), query))
 }
 
 /// An Element Plus select field.
@@ -775,6 +822,10 @@ impl Select {
         self
     }
 
+    /// Caps a multiple selection at `limit` values; `0` means unlimited. At
+    /// the cap, unselected rows and the create row stay visible but ignore
+    /// hover, pointer, and keyboard activation, while selected rows remain
+    /// available so a value can be removed to make room.
     pub fn multiple_limit(mut self, limit: usize) -> Self {
         self.multiple_limit = limit;
         self
@@ -1054,15 +1105,15 @@ impl RenderOnce for Select {
         let create = created_option(&props, &query);
         state.update(cx, |state, _| {
             if state.active.is_none_or(|active| {
-                if active == filtered.len() && create.is_some() {
-                    return false;
+                if active == filtered.len() {
+                    return create.is_none() || props.at_multiple_limit();
                 }
                 filtered
                     .get(active)
-                    .and_then(|index| options.get(*index))
-                    .is_none_or(|option| option.disabled)
+                    .and_then(|index| props.options.get(*index))
+                    .is_none_or(|option| !props.can_select(option))
             }) {
-                state.active = first_enabled(&filtered, &options);
+                state.active = first_selectable(&props, &filtered);
             }
             #[cfg(test)]
             state.option_bounds.clear();
@@ -1544,6 +1595,9 @@ impl RenderOnce for Select {
                         SelectValue::Single(selected) => selected.as_ref() == Some(&option.value),
                         SelectValue::Multiple(selected) => selected.contains(&option.value),
                     };
+                    // A full multiple select disables unselected rows, the
+                    // same way upstream folds `limitReached` into `isDisabled`.
+                    let option_unavailable = !props.can_select(option);
                     let active = state.read(cx).active == Some(active_index);
                     let option_id = ElementId::NamedChild(
                         Arc::new(id.clone()),
@@ -1563,7 +1617,7 @@ impl RenderOnce for Select {
                         .text_size(px(14.))
                         .whitespace_nowrap()
                         .truncate()
-                        .text_color(if option.disabled {
+                        .text_color(if option_unavailable {
                             rgb(theme.disabled_text()).into()
                         } else if selected {
                             selected_text
@@ -1571,7 +1625,7 @@ impl RenderOnce for Select {
                             rgb(theme.regular_text()).into()
                         })
                         .when(selected, |el| el.font_weight(gpui::FontWeight::MEDIUM))
-                        .when(active && !option.disabled, |el| {
+                        .when(active && !option_unavailable, |el| {
                             el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                         })
                         .aria_selected(selected)
@@ -1586,7 +1640,7 @@ impl RenderOnce for Select {
                                 .absolute()
                                 .right(px(20.))
                                 .debug_selector(move || format!("select-checkmark-{option_index}"))
-                                .text_color(if option.disabled {
+                                .text_color(if option_unavailable {
                                     rgb(theme.disabled_text()).into()
                                 } else {
                                     selected_text
@@ -1594,7 +1648,7 @@ impl RenderOnce for Select {
                                 .child(el_icon("check").size(12.)),
                         );
                     }
-                    if !option.disabled {
+                    if !option_unavailable {
                         row = row
                             .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
                             .on_hover({
@@ -1645,8 +1699,17 @@ impl RenderOnce for Select {
                         scroll.scroll_to_item(child_index);
                     }
                     let active = state.read(cx).active == Some(active_index);
+                    // Upstream keeps the create row visible at the limit but
+                    // marks it disabled; it cannot be created until capacity
+                    // frees up.
+                    let unavailable = props.at_multiple_limit();
                     let label = locale.select_create(option.label.as_ref());
-                    let row = div()
+                    let row_text: Hsla = if unavailable {
+                        rgb(theme.disabled_text()).into()
+                    } else {
+                        rgb(theme.regular_text()).into()
+                    };
+                    let mut row = div()
                         .id(ElementId::NamedChild(
                             Arc::new(id.clone()),
                             "create-option".into(),
@@ -1657,32 +1720,37 @@ impl RenderOnce for Select {
                         .items_center()
                         .px(px(20.))
                         .text_size(px(14.))
-                        .text_color(rgb(theme.regular_text()))
-                        .when(active, |el| {
+                        .text_color(row_text)
+                        .when(active && !unavailable, |el| {
                             el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
                         })
-                        .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
-                        .child(label)
-                        .on_hover({
-                            let state = state.clone();
-                            move |hovered, window, cx| {
-                                if *hovered {
-                                    state.update(cx, |state, _| state.active = Some(active_index));
+                        .child(label);
+                    if !unavailable {
+                        row = row
+                            .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
+                            .on_hover({
+                                let state = state.clone();
+                                move |hovered, window, cx| {
+                                    if *hovered {
+                                        state.update(cx, |state, _| {
+                                            state.active = Some(active_index)
+                                        });
+                                        window.refresh();
+                                    }
+                                }
+                            })
+                            .on_click({
+                                let state = state.clone();
+                                let option = option.clone();
+                                move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    state.update(cx, |state, cx| {
+                                        state.select_option(option.clone(), window, cx)
+                                    });
                                     window.refresh();
                                 }
-                            }
-                        })
-                        .on_click({
-                            let state = state.clone();
-                            let option = option.clone();
-                            move |_, window, cx| {
-                                cx.stop_propagation();
-                                state.update(cx, |state, cx| {
-                                    state.select_option(option.clone(), window, cx)
-                                });
-                                window.refresh();
-                            }
-                        });
+                            });
+                    }
                     popup = popup.child(row);
                 }
                 if virtualize && last < filtered.len() {
@@ -1796,7 +1864,7 @@ mod tests {
         );
         assert!(created_option(&props, "daily").is_none());
         assert!(created_option(&props, "   ").is_none());
-        assert_eq!(first_enabled_or_create(&props, &[], "new"), Some(0));
+        assert_eq!(first_selectable_or_create(&props, &[], "new"), Some(0));
         props.allow_create = false;
         assert!(created_option(&props, "new").is_none());
     }
@@ -1916,6 +1984,194 @@ mod tests {
         });
         assert_eq!(*removed.borrow(), [SharedString::from("daily")]);
         assert_eq!(changes.borrow().len(), 3);
+    }
+
+    #[test]
+    fn multiple_limit_disables_unselected_options_only() {
+        let mut props = SelectProps {
+            options: vec![
+                SelectOption::new("daily", "Daily"),
+                SelectOption::new("interval", "Interval"),
+                SelectOption::new("weekly", "Weekly"),
+                SelectOption::new("once", "Once").disabled(true),
+            ],
+            multiple: true,
+            multiple_limit: 2,
+            value: SelectValue::Multiple(vec!["daily".into(), "interval".into()]),
+            ..Default::default()
+        };
+        assert!(props.at_multiple_limit());
+        assert!(
+            props.can_select(&props.options[0]),
+            "a selected row stays available for removal at the limit"
+        );
+        assert!(props.can_select(&props.options[1]));
+        assert!(
+            !props.can_select(&props.options[2]),
+            "an unselected row is blocked at the limit"
+        );
+        assert!(
+            !props.can_select(&props.options[3]),
+            "an explicitly disabled row stays blocked"
+        );
+
+        // Removing one value restores the remaining rows.
+        props.value = SelectValue::Multiple(vec!["daily".into()]);
+        assert!(!props.at_multiple_limit());
+        assert!(props.can_select(&props.options[2]));
+
+        // Single selection ignores the multiple limit, and zero is unlimited.
+        let mut single = SelectProps {
+            options: vec![SelectOption::new("daily", "Daily")],
+            multiple: false,
+            multiple_limit: 1,
+            ..Default::default()
+        };
+        assert!(single.can_select(&single.options[0]));
+        single.multiple = true;
+        single.multiple_limit = 0;
+        single.value = SelectValue::Multiple(vec!["daily".into()]);
+        assert!(!single.at_multiple_limit());
+        assert!(single.can_select(&single.options[0]));
+    }
+
+    #[test]
+    fn multiple_limit_navigation_skips_blocked_and_create_rows() {
+        let mut state = SelectState::default();
+        state.props.options = vec![
+            SelectOption::new("a", "Alpha"),
+            SelectOption::new("b", "Beta"),
+            SelectOption::new("c", "Charlie"),
+        ];
+        state.props.multiple = true;
+        state.props.multiple_limit = 1;
+        state.props.value = SelectValue::Multiple(vec!["a".into()]);
+        state.active = Some(0);
+        state.navigate(1);
+        assert_eq!(
+            state.active,
+            Some(0),
+            "arrow keys must skip rows blocked by the limit"
+        );
+        state.focus_edge(true);
+        assert_eq!(state.active, Some(0));
+        state.focus_edge(false);
+        assert_eq!(state.active, Some(0));
+
+        // A full select keeps the create row visible but out of keyboard reach.
+        state.props.filterable = true;
+        state.props.allow_create = true;
+        state.query = "delta".into();
+        assert_eq!(selectable_create_index(&state.props, 0, "delta"), None);
+        state.active = Some(0);
+        state.navigate(1);
+        assert_eq!(state.active, None);
+        state.focus_edge(false);
+        assert_eq!(state.active, None);
+
+        // Freeing capacity makes the create row selectable again.
+        state.props.value = SelectValue::Multiple(vec![]);
+        assert_eq!(selectable_create_index(&state.props, 0, "delta"), Some(0));
+        state.active = None;
+        state.navigate(1);
+        assert_eq!(state.active, Some(0));
+    }
+
+    #[gpui::test]
+    fn multiple_limit_blocks_pointer_and_keyboard_until_a_tag_is_removed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::cell::RefCell;
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+            values: Rc<RefCell<Vec<SharedString>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mirror = self.values.clone();
+                let current = mirror.borrow().clone();
+                let view = cx.entity();
+                div().p(px(20.)).w(px(320.)).child(
+                    el_select()
+                        .id("limit-select")
+                        .state(self.state.clone())
+                        .multiple(true)
+                        .multiple_limit(2)
+                        .values(current)
+                        .options(vec![
+                            SelectOption::new("daily", "Daily"),
+                            SelectOption::new("interval", "Interval"),
+                            SelectOption::new("weekly", "Weekly"),
+                        ])
+                        .onchange(move |value, _, cx| {
+                            if let SelectValue::Multiple(values) = value {
+                                *mirror.borrow_mut() = values;
+                            }
+                            view.update(cx, |_, cx| cx.notify());
+                        }),
+                )
+            }
+        }
+        let values = Rc::new(RefCell::new(vec![
+            SharedString::from("daily"),
+            SharedString::from("interval"),
+        ]));
+        let (harness, view) = cx.add_window_view({
+            let values = values.clone();
+            move |_, cx| Harness {
+                state: cx.new(|_| SelectState::default()),
+                values,
+            }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        let weekly = view
+            .update(|_, cx| {
+                cx.read_entity(&state, |state, _| {
+                    state
+                        .option_bounds
+                        .get(&SharedString::from("weekly"))
+                        .copied()
+                })
+            })
+            .expect("weekly option bounds");
+        view.simulate_click(weekly.center(), gpui::Modifiers::default());
+        assert_eq!(
+            *values.borrow(),
+            vec![SharedString::from("daily"), SharedString::from("interval")],
+            "a row blocked by the limit must ignore clicks"
+        );
+
+        // `End` lands on the last available row, which is selected; Enter
+        // toggles it off and frees capacity.
+        press_key(view, "end");
+        press_key(view, "enter");
+        assert_eq!(*values.borrow(), vec![SharedString::from("daily")]);
+        assert_eq!(
+            view.update(|_, cx| cx.read_entity(&state, |state, _| state.active)),
+            Some(1)
+        );
+
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let weekly = view
+            .update(|_, cx| {
+                cx.read_entity(&state, |state, _| {
+                    state
+                        .option_bounds
+                        .get(&SharedString::from("weekly"))
+                        .copied()
+                })
+            })
+            .expect("weekly option bounds after freeing capacity");
+        view.simulate_click(weekly.center(), gpui::Modifiers::default());
+        assert_eq!(
+            *values.borrow(),
+            vec![SharedString::from("daily"), SharedString::from("weekly")],
+            "the row becomes selectable again once capacity frees up"
+        );
     }
 
     #[gpui::test]

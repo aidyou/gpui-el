@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{SplitterLayout, SplitterResizeEvent, el_splitter, el_splitter_panel, tokens};
+use gpui::{Context, div, prelude::*, px, rgb};
+use gpui_el::{Space, SplitterLayout, SplitterResizeEvent, el_splitter, el_splitter_panel, tokens};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 /// Reported sizes from the size demo, so the page can show what the events
 /// delivered.
@@ -13,7 +17,7 @@ pub(crate) struct State {
 const HEIGHT: f32 = 240.;
 
 impl Gallery {
-    pub(crate) fn splitters(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn splitters(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
         // The splitter fills its container, so the demos give it a box.
@@ -46,10 +50,7 @@ impl Gallery {
             ),
         ));
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "splitter-basic",
                 &s.splitter_basic,

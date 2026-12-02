@@ -1,7 +1,7 @@
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{Icon, IconPack, LoadingMotion, LoadingSpinner, el_button, el_loading};
+use gpui::{Context, div, prelude::*, px, rgb};
+use gpui_el::{Icon, IconPack, LoadingMotion, LoadingSpinner, Space, el_button, el_loading};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -9,7 +9,7 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn loading(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn loading(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let border = rgb(if self.dark { 0x414243 } else { 0xe4e7ed });
         let panel = |label| {
             div()
@@ -61,11 +61,7 @@ el_loading().id("font-icon-mask").active(masked)
     .child("Font glyph ☯ · rotating · transparent mask");"#
                     .into()
             },
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .items_stretch()
+            stack(12.)
                 .child(
                     div().child(
                         el_button()

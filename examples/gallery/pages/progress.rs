@@ -1,14 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{ProgressStatus, el_progress};
+use gpui::{Context, div, prelude::*, px};
+use gpui_el::{ProgressStatus, Space, el_progress, el_space};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn progresses(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+    pub(crate) fn progresses(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
+        stack(16.)
             .child(
                 self.section(
                     cx,
@@ -21,6 +18,7 @@ impl Gallery {
                     },
                     div()
                         .w(px(360.))
+                        .max_w_full()
                         .flex()
                         .flex_col()
                         .gap(px(12.))
@@ -43,9 +41,8 @@ impl Gallery {
                     "progress-circle",
                     &s.progress_circle,
                     || "el_progress(65.).circle(100.).stroke_width(8.);".into(),
-                    div()
-                        .flex()
-                        .gap(px(16.))
+                    el_space()
+                        .large()
                         .child(el_progress(65.).id("progress-circle").circle(100.))
                         .child(
                             el_progress(30.)
@@ -63,6 +60,7 @@ impl Gallery {
                     || "el_progress(80.).status(ProgressStatus::Exception);".into(),
                     div()
                         .w(px(360.))
+                        .max_w_full()
                         .flex()
                         .flex_col()
                         .gap(px(12.))
@@ -80,7 +78,7 @@ impl Gallery {
                     "progress-indeterminate",
                     &s.progress_indeterminate,
                     || "el_progress(0.).indeterminate(true).duration(3.);".into(),
-                    div().w(px(360.)).child(
+                    div().w(px(360.)).max_w_full().child(
                         el_progress(0.)
                             .id("progress-indeterminate")
                             .indeterminate(true),
@@ -95,6 +93,7 @@ impl Gallery {
                     || "el_progress(60.).striped(true).striped_flow(true);".into(),
                     div()
                         .w(px(360.))
+                        .max_w_full()
                         .flex()
                         .flex_col()
                         .gap(px(12.))

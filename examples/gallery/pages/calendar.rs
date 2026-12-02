@@ -1,17 +1,14 @@
 use chrono::{Datelike, NaiveDate};
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{CalendarCell, el_calendar};
+use gpui::{Context, div, prelude::*, rgb};
+use gpui_el::{CalendarCell, Space, el_calendar};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn calendars(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn calendars(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(section(
                 "calendar-basic",
                 &s.calendar_basic,

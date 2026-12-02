@@ -1,7 +1,7 @@
-use gpui::{AnyElement, Context, Div, div, prelude::*, px};
-use gpui_el::{DrawerDirection, el_button, el_drawer};
+use gpui::{AnyElement, Context, prelude::*};
+use gpui_el::{DrawerDirection, Space, el_button, el_drawer, el_space};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -11,7 +11,7 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn drawers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn drawers(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let direction =
             |id: &'static str, label: &str, value: DrawerDirection| {
                 el_button().id(id).small().label(label).onclick(cx.listener(
@@ -23,10 +23,7 @@ impl Gallery {
                     },
                 ))
             };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "drawer-basic",
@@ -35,7 +32,7 @@ impl Gallery {
                     "el_drawer().open(open).direction(DrawerDirection::Right).resizable(true).title(\"Details\");"
                         .into()
                 },
-                div().flex().flex_wrap().gap(px(8.)).children([
+                el_space().small().wrap(true).children([
                     direction(
                         "drawer-right",
                         s.drawer_right.as_str(),

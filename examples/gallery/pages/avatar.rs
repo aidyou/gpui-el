@@ -1,16 +1,17 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{AvatarFit, AvatarShape, AvatarSize, el_avatar, el_avatar_group, el_icon};
+use gpui::{Context, div, prelude::*};
+use gpui_el::{AvatarFit, AvatarShape, AvatarSize, Space, el_avatar, el_avatar_group, el_icon};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 impl Gallery {
-    pub(crate) fn avatars(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn avatars(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(section(
                 "avatar-basic",
                 &s.avatar_basic,

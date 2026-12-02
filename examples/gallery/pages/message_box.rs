@@ -1,9 +1,10 @@
-use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 use gpui_el::{
-    DialogWindowResult, MessageBoxKind, WINDOW_SHADOW_SIZE, el_button, el_message_box, tokens,
+    DialogWindowResult, MessageBoxKind, Space, WINDOW_SHADOW_SIZE, el_button, el_message_box,
+    el_space, tokens,
 };
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -14,7 +15,7 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn message_boxes(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn message_boxes(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let muted = rgb(if self.dark { 0x8d9095 } else { 0x909399 });
         let danger = rgb(if self.dark { 0xf89898 } else { 0xf56c6c });
         let open = |id: &'static str, label: &str, kind: MessageBoxKind| {
@@ -27,10 +28,7 @@ impl Gallery {
                     cx.notify();
                 }))
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(
                 self.section(
                     cx,
@@ -40,10 +38,8 @@ impl Gallery {
                         "el_message_box().open(open).message(\"Continue?\").onconfirm(confirm);"
                             .into()
                     },
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(12.))
+                    el_space()
+                        .wrap(true)
                         .child(open(
                             "message-box-info",
                             s.message_box_basic.as_str(),

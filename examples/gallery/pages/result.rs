@@ -1,16 +1,17 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{el_button, el_icon, el_result};
+use gpui::{Context, div, prelude::*};
+use gpui_el::{Space, el_button, el_icon, el_result};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 impl Gallery {
-    pub(crate) fn results(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn results(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(section(
                 "result-success",
                 &s.result_success,

@@ -1,19 +1,16 @@
-use gpui::{Context, Div, div, prelude::*, px, rgb};
+use gpui::{Context, div, prelude::*, px, rgb};
 use gpui_el::{
-    TimelineMode, TimelineNodeSize, TimelineNodeType, TimelineTimestampPlacement, el_icon,
+    Space, TimelineMode, TimelineNodeSize, TimelineNodeType, TimelineTimestampPlacement, el_icon,
     el_timeline, el_timeline_item,
 };
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn timelines(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn timelines(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(section(
                 "timeline-basic",
                 &s.timeline_basic,
@@ -21,7 +18,7 @@ impl Gallery {
     .item(el_timeline_item().timestamp("09:00").primary().content(div().child("Created")))
     .item(el_timeline_item().timestamp("10:00").success().content(div().child("Reviewed")))
     .item(el_timeline_item().timestamp("11:00").content(div().child("Published")));"#,
-                div().child(
+                stack(0.).child(
                     el_timeline()
                         .id("timeline-basic")
                     .item(
@@ -51,10 +48,7 @@ impl Gallery {
                 &s.timeline_modes,
                 r#"el_timeline().mode(TimelineMode::Alternate).items([...]);
 el_timeline().mode(TimelineMode::End).items([...]);"#,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(24.))
+                stack(24.)
                     .child(
                         el_timeline()
                             .id("timeline-alternate")
@@ -96,7 +90,7 @@ el_timeline().mode(TimelineMode::End).items([...]);"#,
                 r#"el_timeline()
     .item(el_timeline_item().large().icon(el_icon("check")).hollow(true).content(div().child("Done")))
     .item(el_timeline_item().node_type(TimelineNodeType::Warning).dot(div().size(px(16.)).rounded(px(4.)).bg(rgb(0xe6a23c))).content(div().child("Custom dot")));"#,
-                div().child(
+                stack(0.).child(
                     el_timeline()
                         .id("timeline-custom")
                     .item(
@@ -129,7 +123,7 @@ el_timeline().mode(TimelineMode::End).items([...]);"#,
                 "timeline-reverse",
                 &s.timeline_reverse,
                 r#"el_timeline().reverse(true).items([...]);"#,
-                div().child(
+                stack(0.).child(
                     el_timeline()
                         .id("timeline-reverse")
                     .reverse(true)

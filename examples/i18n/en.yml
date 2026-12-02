@@ -8,6 +8,8 @@ icon_intro: Use the application icon pack or choose a source for a single icon.
 init_title: Initialization
 init_intro: Configure the application locale and default icon pack before opening windows.
 init_fonts: Use the optional fonts list to register embedded font bytes. Use the font’s internal family name with Icon::from_font.
+font_weight_title: Font weight comparison
+font_weight_note: Compare the same Latin and Chinese text at each requested weight. The current font and system fallback determine which glyphs are drawn.
 container_intro: Arrange headers, sidebars, main content and footers in nested containers.
 layout_intro: Divide rows into 24 responsive columns.
 link_intro: Trigger an action or open an URL with a text link in any semantic color.
@@ -15,6 +17,24 @@ space_intro: Set the spacing and alignment between adjacent elements.
 avatar_intro: Represent people or objects with image, icon, or character avatars and overlapping groups.
 badge_intro: Mark buttons, icons, or arbitrary content with numeric, textual, or dot badges.
 card_intro: Group related information in a flexible card with optional header, scrolling body, footer, and shadow modes.
+settings_list_intro: Organize macOS-style settings into rows with a title, description, and trailing controls. Add reorder handles or disclosure where needed.
+settings_list_page: Settings list
+settings_general: General settings
+settings_notifications: Notifications
+settings_notifications_desc: Notify me when background work completes.
+settings_display_name: Display name
+settings_display_name_desc: Used to identify you in the workspace.
+settings_appearance: Appearance preference
+settings_appearance_desc: Choose a preferred appearance for this workspace.
+settings_system: Follow system
+settings_light: Light
+settings_dark: Dark
+settings_models: Reorderable models
+settings_models_desc: Use the handle to change the order, or focus it and press Up or Down.
+settings_model_toggle: Enable model
+settings_details: Expandable tools
+settings_detail_desc: Show the tools available in this workspace.
+settings_details_item: Workspace tools
 carousel_intro: Present horizontal or vertical slides with looping, autoplay, hover pause, arrows, indicators, and change events.
 statistic_intro: Highlight formatted numeric values with titles, prefixes, suffixes, grouping, precision, and custom formatters.
 skeleton_intro: Show stable loading placeholders with configurable rows, variants, animation, and real-content replacement.
@@ -464,6 +484,10 @@ empty_intro: A composable empty state with an optional image, description, and a
 empty_page: Empty
 empty_default: Default
 empty_custom: Custom description and action
+empty_projects: No projects yet
+empty_retry: Refresh
+empty_full: Full-page empty state (160 LP illustration)
+empty_retry_result: Refreshed. No projects found.
 progress_intro: Show determinate line or circular progress with status colors.
 progress_page: Progress
 progress_line: Line
@@ -610,7 +634,7 @@ cascader_strict: Select parent nodes directly
 cascader_last_level: Show only the last level
 cascader_disabled: Disabled
 tree_select_intro: Select from an expandable tree with single or multiple node values, strict parent selection, filtering, and clearable display.
-tree_intro: Browse and select nodes in an expandable file/settings tree with keyboard navigation and viewport-only rendering.
+tree_intro: 'Browse and select nodes in an expandable file/settings tree with keyboard navigation and viewport-only rendering. The file directory demo has no triangle: click a folder row to expand or collapse it.'
 message_box_intro: Confirm or cancel a focused action with a Dialog-based message box.
 scenario_form_intro: Nested modal plus a validated form with focus return.
 scenario_table_intro: Filter, select, and copy virtual rows. Switch the dataset for desktop performance testing.
@@ -633,7 +657,9 @@ tree_filter: Filter nodes while preserving ancestors
 tree_lazy: Load children on first expansion
 tree_drag: Native drag/drop move reporting
 tree_drag_idle: Drag a node onto another node to report a move.
-tree_custom: Custom node content
+tree_custom: 'File directory: click a folder row to expand or collapse'
+tree_custom_hint: 'No triangle button: click any folder row, or press Enter/Space while it is focused, to expand or collapse. Row selection and the connector toggle keep working.'
+tree_show_lines: Show directory connector lines
 tree_large: Large visible set
 message_box_basic: Basic confirmation
 message_box_warning: Warning

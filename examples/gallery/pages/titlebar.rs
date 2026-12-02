@@ -1,10 +1,10 @@
 use gpui::{
-    App, Bounds, Context, Div, Render, Window, WindowAppearance, WindowBackgroundAppearance,
+    App, Bounds, Context, Render, Window, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowDecorations, div, point, prelude::*, px, rgb, size,
 };
-use gpui_el::{TitleBar, el_button, el_titlebar, el_window_frame};
+use gpui_el::{Space, TitleBar, el_button, el_titlebar, el_window_frame};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 struct TitleBarDemo {
     s: &'static Copy,
@@ -204,9 +204,9 @@ fn open_titlebar_demo(cx: &mut App, parent: &Window, s: &'static Copy) {
 }
 
 impl Gallery {
-    pub(crate) fn titlebars(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn titlebars(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let muted = rgb(if self.dark { 0x8d9095 } else { 0x909399 });
-        div().flex().flex_col().gap(px(16.)).child(self.section(
+        self.section(
             cx,
             "titlebar-demo",
             &s.titlebar_demo,
@@ -214,10 +214,7 @@ impl Gallery {
                 "let mut options = TitleBar::window_options();\noptions.window_background = WindowBackgroundAppearance::Blurred;\ncx.open_window(options, |_, cx| cx.new(|cx| TitleBarDemo::new(s, cx)))?;"
                     .into()
             },
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
+            stack(10.)
                 .child(
                     el_button()
                         .id("titlebar-open-demo")
@@ -233,6 +230,6 @@ impl Gallery {
                         .text_color(muted)
                         .child(s.titlebar_demo_note.as_str()),
                 ),
-        ))
+        )
     }
 }

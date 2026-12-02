@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{SkeletonVariant, el_button, el_skeleton, el_skeleton_item};
+use gpui::{Context, div, prelude::*, px};
+use gpui_el::{SkeletonVariant, Space, el_button, el_skeleton, el_skeleton_item};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     loading: bool,
@@ -14,22 +18,16 @@ impl Default for State {
 }
 
 impl Gallery {
-    pub(crate) fn skeletons(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn skeletons(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(section(
                 "skeleton-basic",
                 &s.skeleton_basic,
                 r#"el_skeleton().rows(3);
 el_skeleton().rows(1).count(2);"#,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(24.))
+                stack(24.)
                     .child(el_skeleton().id("skeleton-default").rows(3))
                     .child(el_skeleton().id("skeleton-count").rows(1).count(2)),
             ))
@@ -37,7 +35,7 @@ el_skeleton().rows(1).count(2);"#,
                 "skeleton-animated",
                 &s.skeleton_animated,
                 r#"el_skeleton().animated(true).rows(4);"#,
-                div().child(el_skeleton().id("skeleton-animated").animated(true).rows(4)),
+                stack(0.).child(el_skeleton().id("skeleton-animated").animated(true).rows(4)),
             ))
             .child(section(
                 "skeleton-custom",
@@ -48,7 +46,7 @@ el_skeleton().rows(1).count(2);"#,
         .child(el_skeleton_item().variant(SkeletonVariant::Button))
         .child(el_skeleton_item().variant(SkeletonVariant::Image))
 });"#,
-                div().child(el_skeleton().id("skeleton-custom").template(|_| {
+                stack(0.).child(el_skeleton().id("skeleton-custom").template(|_| {
                     row()
                         .child(
                             el_skeleton_item()
@@ -82,7 +80,7 @@ el_skeleton().rows(1).count(2);"#,
         .child(line(0.64))
         .into_any_element()
 });"#,
-                div().child(el_skeleton().id("skeleton-chat-demo").template(|_| {
+                stack(0.).child(el_skeleton().id("skeleton-chat-demo").template(|_| {
                     let line = |id, width, limit, variant| {
                         div()
                             .w(gpui::relative(width))
@@ -133,10 +131,7 @@ el_skeleton().rows(1).count(2);"#,
                 r#"el_skeleton()
     .loading(loading)
     .content(div().child("Loaded content"));"#,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
+                stack(12.)
                     .child(
                         el_button()
                             .id("skeleton-toggle")

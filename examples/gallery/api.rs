@@ -1,6 +1,6 @@
 use super::{Locale, Page};
-use gpui::{Div, div, prelude::*, px};
-use gpui_el::{Column, el_table};
+use gpui::{div, prelude::*};
+use gpui_el::{Column, Space, el_table, el_text};
 
 // Each row has a Rust name, type/default, and matching localized descriptions.
 type Row = (&'static str, &'static str, &'static str, &'static str);
@@ -289,6 +289,46 @@ const BADGE: &[Row] = &[
         "IntoElement · —",
         "Replace the formatted value with custom badge content.",
         "用自定义内容替换格式化后的值。",
+    ),
+];
+const SETTINGS_LIST: &[Row] = &[
+    (
+        "el_settings_list(), SettingsList::new, id",
+        "ElementId · call site",
+        "Create a grouped settings list. Use a distinct stable ID for each list.",
+        "创建分组设置列表。为每个列表传入不同的稳定 ID。",
+    ),
+    (
+        "title, header_action, item, items",
+        "SharedString / IntoElement / SettingsItem / iterable · optional",
+        "Add a group title, a trailing header control, or one or more settings rows.",
+        "添加分组标题、组头右侧控件以及一条或多条设置行。",
+    ),
+    (
+        "SettingsItem::new, description, leading, action",
+        "key + title / SharedString / IntoElement / IntoElement",
+        "Give each row a stable unique key. Add secondary text, a leading icon or avatar, and trailing controls.",
+        "为每行提供唯一稳定键，可添加说明、左侧图标或头像，以及右侧控件。",
+    ),
+    (
+        "SettingsItem::details, expanded, disabled",
+        "IntoElement / bool / bool · none / uncontrolled / false",
+        "Add a disclosure region. Passing expanded controls its state. Disabled blocks disclosure and reordering; the host controls any embedded actions separately.",
+        "添加可展开内容；传入 expanded 可受控。禁用会阻止展开与排序；嵌入控件由宿主单独控制。",
+    ),
+];
+const SETTINGS_LIST_EVENTS: &[Row] = &[
+    (
+        "SettingsList::onreorder",
+        "&SharedString, &SharedString, &mut Window, &mut App",
+        "Enable drag handles and Up/Down reordering. The host moves the source to the target index and renders the new order.",
+        "启用拖动手柄与上下方向键排序。宿主将源项移到目标索引并渲染新顺序。",
+    ),
+    (
+        "SettingsItem::onexpand",
+        "bool, &mut Window, &mut App",
+        "Report a disclosure toggle. With controlled expanded state, the host decides whether to apply it.",
+        "报告展开或收起。受控模式下，由宿主决定是否接受。",
     ),
 ];
 const CARD: &[Row] = &[
@@ -1273,8 +1313,8 @@ const TABLE: &[Row] = &[
     (
         "Table::column, Column::new",
         "Column<T> · []",
-        "Adds a column. Columns share leftover space equally unless given a width or min_width.",
-        "添加列。未设置宽度或最小宽度的列均分剩余空间。",
+        "Adds a column. Columns share leftover space equally unless given a width or min_width. When fixed/minimum widths exceed the host, the shared header and body scroll horizontally inside the table.",
+        "添加列。未设置宽度或最小宽度的列均分剩余空间。固定宽度或最小宽度超出宿主时，共享表头与表体在表格内部横向滚动。",
     ),
     (
         "Column::width, min_width",
@@ -1287,6 +1327,12 @@ const TABLE: &[Row] = &[
         "TableFixed · —",
         "Pins a width-fixed column to the left or right edge while the center columns scroll horizontally. Fixed columns group at their edge; row selection stays in the left pane. Split tables use the minimum row height so panes align.",
         "把有明确宽度的列固定到左侧或右侧，中间列横向滚动。固定列按声明顺序分组，行选择留在左窗格；分栏表格使用最小行高以保证对齐。",
+    ),
+    (
+        "Table::columns_resizable, columns_reorderable",
+        "bool / bool · false / false",
+        "Enable header grips for resizing and reordering. Drag the move grip for an outline preview; drop on a column in the same pane to reorder. Focus either grip and use Left/Right for keyboard control.",
+        "启用调整列宽和移动列的表头手柄。拖动移动手柄可预览虚线列框，在同一分区的目标列松开以换序；也可聚焦手柄后使用左右方向键。",
     ),
     (
         "Column::text, render, header",
@@ -1351,8 +1397,8 @@ const TABLE: &[Row] = &[
     (
         "Table::copyable, copy_limit",
         "bool / usize · false / 4 MiB",
-        "Hover or focus the Markdown action. Oversized tables offer file export instead of overwriting the clipboard; zero always exports.",
-        "悬停或聚焦显示 Markdown 操作。超限改为文件导出，不覆盖剪贴板；设为 0 总是导出。",
+        "Hover or focus the Markdown action; Enter, Space, or a click activates it. It stays outside the table's horizontal scroll area at narrow widths. Oversized tables offer file export instead of overwriting the clipboard; zero always exports.",
+        "悬停或聚焦显示 Markdown 操作；Enter、Space 或点击触发，窄窗中位于表格横向滚动区外。超限改为文件导出，不覆盖剪贴板；设为 0 总是导出。",
     ),
     (
         "Table::row_selection, selected_rows, row_disabled",
@@ -1703,10 +1749,10 @@ const INPUT: &[Row] = &[
         "创建输入框。同一调用位置生成多个输入框时，提供稳定且同级唯一的 ID。",
     ),
     (
-        "value, placeholder",
-        "SharedString · empty",
-        "The controlled value, and the placeholder shown while it is empty.",
-        "受控值，以及值为空时显示的占位文本。",
+        "value, placeholder, accessibility_label",
+        "SharedString · empty / empty / unset",
+        "The controlled value, empty-field placeholder, and an accessible name for fields labeled by the host.",
+        "设置受控值、空值占位文本，以及供宿主在外部绘制标签时使用的无障碍名称。",
     ),
     (
         "size, large, small",
@@ -2819,6 +2865,18 @@ const TREE: &[Row] = &[
         "启用级联勾选与节点筛选，并支持受控或初始查询。",
     ),
     (
+        "show_lines",
+        "bool · false",
+        "Draw dashed directory-style connectors between visible levels without changing indentation or selection.",
+        "绘制文件目录式的虚线层级连线，不改变缩进或选择行为。",
+    ),
+    (
+        "show_expand_icon",
+        "bool · true",
+        "Hide the 16px triangle column; clicking a branch row or pressing Enter/Space then expands or collapses it while the row still selects. Leaves only select, and checkboxes stay independent.",
+        "隐藏 16px 的三角列；此时点击分支行或按 Enter/Space 会展开/收起，同时保留行选择。叶子只选中，复选框仍独立。",
+    ),
+    (
         "filter_method, lazy, load",
         "Fn(&TreeNode, &str) → bool / bool / Fn(&TreeNode, &mut Window, &mut App) → Vec<TreeNode> · — / false / —",
         "Customize matching or load children on first expansion.",
@@ -2833,8 +2891,14 @@ const TREE: &[Row] = &[
     (
         "node_render",
         "Fn(&TreeNode) -> AnyElement · label",
-        "Replace row text with custom native content while keeping row semantics.",
-        "用自定义原生内容替换行文字，同时保留行语义。",
+        "Replace row text with custom native content while keeping row semantics. Shorthand for node_render_with_expansion ignoring expansion.",
+        "用自定义原生内容替换行文字，同时保留行语义；等价于忽略展开状态的 node_render_with_expansion。",
+    ),
+    (
+        "node_render_with_expansion",
+        "Fn(&TreeNode, bool) -> AnyElement · label",
+        "Replace row content with the projected expansion state (filtered branches included; leaves receive false) so glyphs and layout can reflect open/closed rows. The last node renderer set wins.",
+        "用投影后的展开状态替换行内容（包含筛选展开的分支，叶子收到 false），以便图标和布局反映展开/收起。最后一次设置的节点渲染器生效。",
     ),
 ];
 const TREE_EVENTS: &[Row] = &[
@@ -4285,7 +4349,7 @@ const POPCONFIRM_EVENTS: &[Row] = &[(
     "对应操作被激活；随后关闭气泡。",
 )];
 
-pub(super) fn render(page: Page, locale: Locale) -> Div {
+pub(super) fn render(page: Page, locale: Locale) -> Space {
     let zh = locale == Locale::SimplifiedChinese;
     let (api, events): (&[Row], &[Row]) = match page {
         Page::Init => (INIT, &[]),
@@ -4311,6 +4375,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::Avatar => (AVATAR, AVATAR_EVENTS),
         Page::Badge => (BADGE, &[]),
         Page::Card => (CARD, &[]),
+        Page::SettingsList => (SETTINGS_LIST, SETTINGS_LIST_EVENTS),
         Page::Statistic => (STATISTIC, &[]),
         Page::Skeleton => (SKELETON, &[]),
         Page::Timeline => (TIMELINE, &[]),
@@ -4361,44 +4426,44 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         Page::ScenarioForm | Page::ScenarioTable => (SCENARIOS, SCENARIOS_EVENTS),
     };
     let table = |key: &'static str, headers: [&'static str; 3], rows: &[Row]| {
-        el_table(rows.iter().copied())
-            .id(key)
-            .border(true)
-            // Each concrete API/event table copies its own Markdown, including
-            // the header row, through the shared Table clipboard path.
-            .copyable(true)
-            .column(
-                Column::new(headers[0])
-                    .min_width(180.)
-                    .render(|row: &Row, _| {
-                        div()
-                            .font_family("monospace")
-                            .child(row.0)
-                            .into_any_element()
-                    }),
-            )
-            .column(
-                Column::new(headers[1])
-                    .min_width(170.)
-                    .text(|row: &Row, _| row.1.into()),
-            )
-            .column(
-                Column::new(headers[2])
-                    .min_width(200.)
-                    .text(
-                        move |row: &Row, _| {
-                            if zh { row.3.into() } else { row.2.into() }
-                        },
-                    ),
-            )
+        div().debug_selector(move || format!("{key}-table")).child(
+            el_table(rows.iter().copied())
+                .id(key)
+                .border(true)
+                // Each concrete API/event table copies its own Markdown, including
+                // the header row, through the shared Table clipboard path.
+                .copyable(true)
+                .column(
+                    Column::new(headers[0])
+                        .min_width(180.)
+                        // The monospace render is visual only; `text` keeps the
+                        // name available to Markdown copy and export.
+                        .text(|row: &Row, _| row.0.into())
+                        .render(|row: &Row, _| {
+                            div()
+                                .font_family("monospace")
+                                .child(row.0)
+                                .into_any_element()
+                        }),
+                )
+                .column(
+                    Column::new(headers[1])
+                        .min_width(170.)
+                        .text(|row: &Row, _| row.1.into()),
+                )
+                .column(
+                    Column::new(headers[2])
+                        .min_width(200.)
+                        .text(
+                            move |row: &Row, _| {
+                                if zh { row.3.into() } else { row.2.into() }
+                            },
+                        ),
+                ),
+        )
     };
-    let heading = |label| {
-        div()
-            .text_size(px(22.))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .child(label)
-    };
-    div().flex().flex_col().gap(px(12.))
+    let heading = |label| el_text().large().bold(true).label(label);
+    crate::demo::stack(12.)
         .child(heading("API"))
         .child(table("api", if zh { ["名称", "类型 · 默认值", "说明"] } else { ["Name", "Type · Default", "Description"] }, api))
         .when(page == Page::Tag, |el| {
@@ -4418,7 +4483,13 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
                 .child(table("splitter-panel-api", if zh { ["名称", "类型 · 默认值", "说明"] } else { ["Name", "Type · Default", "Description"] }, SPLITTER_PANEL))
         })
         .child(heading(if zh { "事件" } else { "Events" }))
-        .when(events.is_empty(), |el| el.child(if zh { "无事件" } else { "No events." }))
+        .when(events.is_empty(), |el| {
+            el.child(
+                div()
+                    .debug_selector(|| "api-no-events".into())
+                    .child(if zh { "无事件" } else { "No events." }),
+            )
+        })
         .when(!events.is_empty(), |el| el.child(table("api-events", if zh { ["事件", "参数", "触发条件"] } else { ["Event", "Parameters", "When it fires"] }, events)))
         .when(page == Page::Pagination, |el| el.child(if zh { "原生差异：layout 按逗号解析，sizes 使用原生 Select，jumper 支持失焦提交与 Go 按钮；page-count 直传、popper 配置与命令式 exposes 未映射。" } else { "Native differences: layout is comma-parsed, sizes uses the native Select, and jumper commits on blur or through Go. Direct page-count, popper configuration, and imperative exposes are not mapped." }))
         .when(page == Page::Form, |el| el.child(if zh { "原生差异：使用共享 FormState 句柄与字符串/数值模型，支持 change/blur 触发校验、可取消异步校验、首错聚焦与行内错误；未移植嵌套属性路径、自动字段注册与命令式 focus/blur。InputNumber 可用 form_field 直接绑定。" } else { "Native differences: a shared FormState handle and string/numeric model support change/blur validation, cancellable async checks, first-error focus, and inline errors; nested paths, automatic field registration, and imperative focus/blur are not mapped. InputNumber binds directly through form_field." }))
@@ -4468,4 +4539,350 @@ pub(super) fn render(page: Page, locale: Locale) -> Div {
         .when(page == Page::Checkbox, |el| el.child(if zh { "原生差异：没有隐藏 checkbox，选中与半选状态用无障碍 toggle 属性（Mixed）与可见焦点环表达；勾选标记使用内置 Element Plus Check 轮廓而非 CSS 边框旋转技巧；分组现在收集受控值数组并支持 min/max、options 与 CheckboxButton，但 true-value/false-value 仍由应用映射；分组不提供上游的方向键导航，用原生 Tab 顺序。" } else { "Native differences: there is no hidden checkbox; checked and indeterminate states use the accessibility toggle attribute (Mixed) and a visible focus ring. The check mark is the bundled Element Plus Check outline rather than a rotated CSS border trick. Groups now collect the controlled value array and support min/max, options, and CheckboxButton, while true-value/false-value remain caller-mapped. Upstream arrow-key group navigation is not reproduced; native Tab order applies." }))
         .when(page == Page::Radio, |el| el.child(if zh { "原生差异：没有隐藏 radio，选中状态用无障碍 toggle 属性与可见聚焦环表达；选中圆点为 4 px 实心圆而非 CSS 伪元素缩放；分组现在收集受控值并支持 options 与 RadioButton；分组不提供上游的方向键导航，用原生 Tab 顺序；重复点击已选中的单选框不触发事件，与上游一致。" } else { "Native differences: there is no hidden radio; the selected state uses the accessibility toggle attribute and a visible focus ring. The selection dot is a 4 px filled circle rather than a scaled CSS pseudo element. Groups now collect the controlled value and support options and RadioButton. Upstream's arrow-key navigation between group items is not reproduced; native Tab order applies instead. Activating the already selected radio fires nothing, like upstream." }))
         .when(page == Page::Switch, |el| el.child(if zh { "原生差异：没有隐藏 checkbox，选中状态用无障碍 toggle 属性与可见聚焦环表达；滑块滑动为 0.2 秒桌面版上游 300 ms 过渡；inline-prompt 显示完整文字并按宽度省略，而不是仅首个字符；active-value/inactive-value 由 onvaluechange 直接报告；before-change 为同步谓词，异步拦截由应用自行调度。" } else { "Native differences: there is no hidden checkbox; the checked state is conveyed with the accessibility toggle attribute and a visible focus ring. The knob slides for 0.2 s, the desktop variant of the upstream 300 ms transition. inline-prompt renders the full text with ellipsis instead of the first character. active-value/inactive-value are reported directly by onvaluechange. before-change is a synchronous predicate; asynchronous gating is the caller's to schedule." }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{
+        IntoElement, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Render, ScrollDelta,
+        ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext, Window, point,
+        px, size,
+    };
+    use gpui_el::Theme;
+
+    struct ApiHarness {
+        page: Page,
+        locale: Locale,
+    }
+
+    impl Render for ApiHarness {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(400.))
+                .child(super::render(self.page, self.locale))
+        }
+    }
+
+    fn frame(view: &mut VisualTestContext) {
+        view.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn open<'a>(
+        cx: &'a mut TestAppContext,
+        page: Page,
+        locale: Locale,
+    ) -> &'a mut VisualTestContext {
+        let (_, view) = cx.add_window_view(move |_, cx| {
+            locale.set(cx);
+            Theme::light().set(cx);
+            ApiHarness { page, locale }
+        });
+        view.simulate_resize(size(px(400.), px(8000.)));
+        frame(view);
+        view
+    }
+
+    fn hover(view: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
+        view.simulate_mouse_move(position, None, Modifiers::default());
+        frame(view);
+    }
+
+    fn clipboard(view: &mut VisualTestContext) -> Option<String> {
+        view.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    }
+
+    fn press(view: &mut VisualTestContext, key: &str) {
+        let keystroke = view
+            .update(|_, cx| gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
+        view.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(KeyUpEvent { keystroke });
+    }
+
+    fn scroll_horizontally(view: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
+        view.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(-120.), px(0.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        });
+        frame(view);
+    }
+
+    #[gpui::test]
+    fn api_and_event_tables_copy_independently_in_both_languages(cx: &mut TestAppContext) {
+        for locale in [Locale::SimplifiedChinese, Locale::English] {
+            let zh = locale == Locale::SimplifiedChinese;
+            let view = open(cx, Page::Table, locale);
+            let api_bounds = view.debug_bounds("api-table").expect("API table");
+            let events_bounds = view.debug_bounds("api-events-table").expect("events table");
+
+            hover(view, api_bounds.center());
+            let copy = view
+                .debug_bounds("table-copy-api")
+                .expect("API copy action");
+            assert!(
+                copy.left() >= api_bounds.left() && copy.right() <= api_bounds.right(),
+                "the copy action stays inside the visible table at 400 LP"
+            );
+            assert!(
+                copy.left() >= api_bounds.left() + px(180.),
+                "the copy action does not cover the first visible header"
+            );
+            view.simulate_click(copy.center(), Modifiers::default());
+            frame(view);
+            let api = clipboard(view).expect("API clipboard");
+            assert!(
+                api.starts_with(if zh {
+                    "| 名称 | 类型 · 默认值 | 说明 |\n| --- | --- | --- |\n"
+                } else {
+                    "| Name | Type · Default | Description |\n| --- | --- | --- |\n"
+                }),
+                "API Markdown keeps its localized header: {api}"
+            );
+            assert!(
+                api.contains("| Table::new(rows) |"),
+                "the rendered name column is also part of the copied table: {api}"
+            );
+            assert!(
+                api.contains(if zh {
+                    "用类型化行数据创建表格"
+                } else {
+                    "Creates a table over typed rows"
+                }),
+                "the localized description is copied: {api}"
+            );
+            assert!(
+                !api.contains("Table::onselectionchange"),
+                "the API copy does not include event rows: {api}"
+            );
+
+            hover(view, events_bounds.center());
+            let events_copy = view
+                .debug_bounds("table-copy-api-events")
+                .expect("event copy action");
+            assert!(
+                events_copy.left() >= events_bounds.left()
+                    && events_copy.right() <= events_bounds.right(),
+                "the event copy action stays inside its own table"
+            );
+            view.simulate_click(events_copy.center(), Modifiers::default());
+            frame(view);
+            let events = clipboard(view).expect("events clipboard");
+            assert!(
+                events.starts_with(if zh {
+                    "| 事件 | 参数 | 触发条件 |\n| --- | --- | --- |\n"
+                } else {
+                    "| Event | Parameters | When it fires |\n| --- | --- | --- |\n"
+                }),
+                "event Markdown keeps its own header: {events}"
+            );
+            assert!(
+                events.contains("Table::onselectionchange"),
+                "the event table copies its event rows: {events}"
+            );
+            assert!(
+                !events.contains("Table::new(rows)"),
+                "the event copy does not include API rows: {events}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn narrow_api_table_scrolls_horizontally_while_copy_stays_fixed(cx: &mut TestAppContext) {
+        let view = open(cx, Page::Init, Locale::SimplifiedChinese);
+        let table = view.debug_bounds("api-table").expect("API table");
+        let first_header = view.debug_bounds("table-header-0").expect("first header");
+        hover(view, table.center());
+        let copy = view.debug_bounds("table-copy-api").expect("copy action");
+        assert!(
+            copy.left() >= first_header.right(),
+            "the copy action sits beside the visible first header"
+        );
+        // Copy first, then show that the scroll and selection paths still work.
+        view.simulate_click(copy.center(), Modifiers::default());
+        frame(view);
+        assert!(
+            clipboard(view).is_some_and(|text| text.starts_with("| 名称 | 类型 · 默认值 | 说明 |")),
+            "the narrow table copies before scrolling"
+        );
+        // The confirmation label widens the badge, so compare the settled
+        // bounds while the control stays in the same visible corner.
+        let copy = view
+            .debug_bounds("table-copy-api")
+            .expect("settled copy action");
+        let third = view.debug_bounds("table-header-2").expect("third header");
+        scroll_horizontally(view, point(px(100.), px(80.)));
+        let moved = view
+            .debug_bounds("table-header-2")
+            .expect("scrolled header");
+        assert!(
+            moved.left() < third.left(),
+            "the shared header scrolls inside the table at 400 LP"
+        );
+        assert_eq!(
+            view.debug_bounds("table-copy-api"),
+            Some(copy),
+            "the copy action stays outside the horizontal scroll area"
+        );
+
+        view.simulate_click(copy.center(), Modifiers::default());
+        frame(view);
+        let copied = clipboard(view).expect("copy after scrolling");
+        assert!(
+            copied.starts_with("| 名称 | 类型 · 默认值 | 说明 |"),
+            "copy still works after the table scrolls: {copied}"
+        );
+
+        // Pointer text selection keeps working and writes plain text, not
+        // Markdown, over the same clipboard.
+        let cell = view.debug_bounds("table-cell-0-1").expect("type cell");
+        let start = point(cell.left() + px(8.), cell.center().y);
+        let end = point(cell.left() + px(90.), cell.center().y);
+        view.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        view.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        frame(view);
+        press(view, "ctrl-c");
+        frame(view);
+        let selected = clipboard(view).expect("selected text");
+        assert!(
+            selected.contains("IconPack"),
+            "dragging selects cell text: {selected}"
+        );
+        assert!(
+            !selected.starts_with('|'),
+            "text selection copies plain text, not the Markdown table: {selected}"
+        );
+    }
+
+    #[gpui::test]
+    fn keyboard_tabs_copy_api_and_events_separately(cx: &mut TestAppContext) {
+        let view = open(cx, Page::Table, Locale::English);
+        let mut api = None;
+        for _ in 0..8 {
+            view.update(|window, cx| window.focus_next(cx));
+            frame(view);
+            press(view, "enter");
+            frame(view);
+            if let Some(text) = clipboard(view)
+                && text.contains("| Name | Type · Default | Description |")
+                && text.contains("| Table::new(rows) |")
+            {
+                api = Some(text);
+                break;
+            }
+        }
+        let api = api.expect("Tab and Enter copy the API table");
+        assert!(
+            !api.contains("Table::onselectionchange"),
+            "keyboard copy keeps the API table separate: {api}"
+        );
+
+        let mut events = None;
+        for _ in 0..8 {
+            view.update(|window, cx| window.focus_next(cx));
+            frame(view);
+            press(view, "enter");
+            frame(view);
+            if let Some(text) = clipboard(view)
+                && text.contains("| Event | Parameters | When it fires |")
+                && text.contains("Table::onselectionchange")
+            {
+                events = Some(text);
+                break;
+            }
+        }
+        let events = events.expect("Tab and Enter copy the event table");
+        assert!(
+            !events.contains("Table::new(rows)"),
+            "keyboard copy keeps the event table separate: {events}"
+        );
+    }
+
+    #[gpui::test]
+    fn space_activates_the_focused_copy_action(cx: &mut TestAppContext) {
+        let view = open(cx, Page::Init, Locale::English);
+        let mut copied = None;
+        for _ in 0..6 {
+            view.update(|window, cx| window.focus_next(cx));
+            frame(view);
+            press(view, "space");
+            frame(view);
+            if let Some(text) = clipboard(view)
+                && text.starts_with("| Name | Type · Default | Description |")
+            {
+                copied = Some(text);
+                break;
+            }
+        }
+        let copied = copied.expect("Space activates the focused copy action");
+        assert!(
+            copied.contains("| el_init!, init |"),
+            "the copied API table includes its rendered name column: {copied}"
+        );
+    }
+
+    #[gpui::test]
+    fn api_pages_without_events_have_no_event_table_or_copy_action(cx: &mut TestAppContext) {
+        let view = open(cx, Page::Init, Locale::SimplifiedChinese);
+        assert!(
+            view.debug_bounds("api-table").is_some(),
+            "the API table is still shown"
+        );
+        assert!(
+            view.debug_bounds("api-events-table").is_none(),
+            "no empty event table is rendered"
+        );
+        assert!(
+            view.debug_bounds("api-no-events").is_some(),
+            "the page states that there are no events"
+        );
+    }
+
+    #[gpui::test]
+    fn copy_escapes_pipes_and_flattens_newlines_in_chinese(cx: &mut TestAppContext) {
+        struct PipeHarness;
+        impl Render for PipeHarness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(400.)).child(
+                    el_table([("中|文\n续", "值")])
+                        .id("pipe-copy")
+                        .copyable(true)
+                        .column(
+                            Column::new("名称")
+                                .width(120.)
+                                .text(|row: &(&str, &str), _| row.0.into()),
+                        )
+                        .column(
+                            Column::new("说明")
+                                .width(80.)
+                                .text(|row: &(&str, &str), _| row.1.into()),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, cx| {
+            Locale::SimplifiedChinese.set(cx);
+            Theme::light().set(cx);
+            PipeHarness
+        });
+        view.simulate_resize(size(px(400.), px(600.)));
+        frame(view);
+        hover(view, point(px(200.), px(60.)));
+        let copy = view
+            .debug_bounds("table-copy-pipe-copy")
+            .expect("copy action");
+        view.simulate_click(copy.center(), Modifiers::default());
+        frame(view);
+        assert_eq!(
+            clipboard(view).as_deref(),
+            Some("| 名称 | 说明 |\n| --- | --- |\n| 中\\|文 续 | 值 |\n")
+        );
+    }
 }

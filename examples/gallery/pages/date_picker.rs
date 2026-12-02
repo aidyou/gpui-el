@@ -1,8 +1,14 @@
 use chrono::NaiveDate;
-use gpui::{Context, Div, SharedString, div, prelude::*, px};
-use gpui_el::{DatePickerShortcut, DatePickerType, TimeFormat, el_button, el_date_picker, el_icon};
+use gpui::{Context, SharedString, div, prelude::*, px};
+use gpui_el::{
+    DatePickerShortcut, DatePickerType, Space, TimeFormat, el_button, el_date_picker, el_icon,
+};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: Option<SharedString>,
@@ -48,7 +54,7 @@ pub(crate) fn basic_value(state: &State) -> &Option<SharedString> {
 }
 
 impl Gallery {
-    pub(crate) fn date_pickers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn date_pickers(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field = |slot: usize, id: gpui::ElementId, value: Option<SharedString>| {
             let view = view.clone();
@@ -91,7 +97,7 @@ impl Gallery {
                 ),
         );
         let datetime = row().child(
-            div().w(px(280.)).child(
+            div().w(px(280.)).max_w_full().child(
                 el_date_picker()
                     .id("date-picker-datetime")
                     .picker_type(DatePickerType::DateTime)
@@ -112,6 +118,7 @@ impl Gallery {
         let range = row().child(
             div()
                 .w(px(320.))
+                .max_w_full()
                 .debug_selector(|| "date-picker-range".into())
                 .child(
                     el_date_picker()
@@ -133,7 +140,7 @@ impl Gallery {
                 ),
         );
         let measurements = row().children([
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_date_picker()
                     .id("date-picker-month")
                     .picker_type(DatePickerType::Month)
@@ -148,7 +155,7 @@ impl Gallery {
                         }
                     }),
             ),
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_date_picker()
                     .id("date-picker-year")
                     .picker_type(DatePickerType::Year)
@@ -163,7 +170,7 @@ impl Gallery {
                         }
                     }),
             ),
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_date_picker()
                     .id("date-picker-quarter")
                     .picker_type(DatePickerType::Quarter)
@@ -180,7 +187,7 @@ impl Gallery {
             ),
         ]);
         let multiple = row().child(
-            div().w(px(320.)).child(
+            div().w(px(320.)).max_w_full().child(
                 el_date_picker()
                     .id("date-picker-multiple")
                     .picker_type(DatePickerType::Dates)
@@ -197,7 +204,7 @@ impl Gallery {
             ),
         );
         let sizes = row().children([
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 field(
                     1,
                     "date-picker-large".into(),
@@ -205,12 +212,12 @@ impl Gallery {
                 )
                 .large(),
             ),
-            div().w(px(240.)).child(field(
+            div().w(px(240.)).max_w_full().child(field(
                 1,
                 "date-picker-default".into(),
                 self.date_picker.sized.clone(),
             )),
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 field(
                     1,
                     "date-picker-small".into(),
@@ -220,7 +227,7 @@ impl Gallery {
             ),
         ]);
         let readonly = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 field(
                     2,
                     "date-picker-readonly".into(),
@@ -230,7 +237,7 @@ impl Gallery {
             ),
         );
         let disabled = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 field(
                     3,
                     "date-picker-disabled".into(),
@@ -240,7 +247,7 @@ impl Gallery {
             ),
         );
         let custom = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_date_picker()
                     .id("date-picker-custom")
                     .value(self.date_picker.custom.clone())
@@ -259,10 +266,7 @@ impl Gallery {
             ),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "date-picker-basic",
@@ -310,10 +314,7 @@ impl Gallery {
                 "date-picker-states",
                 &s.date_picker_states,
                 || "el_date_picker().readonly(true);\nel_date_picker().disabled(true);".into(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
+                stack(12.)
                     .child(readonly)
                     .child(disabled)
                     .into_any_element(),
@@ -326,7 +327,7 @@ impl Gallery {
                 custom.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("date-picker-reset")
                         .small()

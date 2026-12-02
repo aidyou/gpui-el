@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{LinkType, LinkUnderline, el_icon, el_link};
+use gpui::{Context, prelude::*};
+use gpui_el::{LinkType, LinkUnderline, Space, el_icon, el_link};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -9,7 +13,7 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn links(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn links(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
         let types = [
@@ -82,10 +86,7 @@ impl Gallery {
                     .label(s.link_check.as_str())
                     .trailing_icon(el_icon("view")),
             );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "link-basic",
                 &s.link_basic,

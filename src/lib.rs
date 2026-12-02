@@ -199,6 +199,16 @@
 //! [`gpui::ScrollHandle`] passed through `handle`, and thumbs show on hover
 //! or with `always` without the upstream fade. The wheel is stopped at the
 //! viewport like the other scroll containers.
+//!
+//! `SettingsList` is an additive, opt-in desktop preferences list modeled on
+//! the macOS settings layouts used by the Vue Gallery references, not an
+//! Element Plus component replacement. It renders one quiet grouped surface
+//! with title, optional header action, and rows carrying a leading visual,
+//! description, trailing controls, and optional disclosure details. Supplying
+//! `onreorder` enables a typed drag handle and Up/Down keyboard reordering;
+//! the host receives source and target keys and owns the data move. Expansion
+//! is keyed by the explicit list ID and row key, is uncontrolled unless
+//! `expanded` is supplied, and keeps nested actions from toggling the row.
 
 #![cfg_attr(
     not(test),
@@ -262,6 +272,7 @@ mod rate;
 mod result;
 mod scrollbar;
 mod select;
+mod settings_list;
 mod skeleton;
 mod slider;
 mod splitter;
@@ -331,6 +342,7 @@ pub use image::{Image, ImageFit, el_image};
 pub use infinite_scroll::{InfiniteScroll, el_infinite_scroll};
 pub use input::{Input, InputRadius, InputSize, el_input};
 pub use input_number::{InputNumber, InputNumberAlign, InputNumberValueOnClear, el_input_number};
+pub use layers::has_active_modal;
 pub use layout::{
     Aside, Container, Direction, Footer, Header, Main, Space, SpaceAlignment, SpaceSize, el_aside,
     el_container, el_footer, el_header, el_main, el_space,
@@ -363,6 +375,7 @@ pub use rate::{Rate, RateSize, el_rate};
 pub use result::{ResultType, ResultView, el_result};
 pub use scrollbar::{Scrollbar, ScrollbarDirection, ScrollbarEvent, el_scrollbar};
 pub use select::{Select, SelectOption, SelectOptionGroup, SelectValue, el_select};
+pub use settings_list::{SettingsItem, SettingsList, el_settings_list};
 pub use skeleton::{Skeleton, SkeletonItem, SkeletonVariant, el_skeleton, el_skeleton_item};
 pub use slider::{Slider, SliderMark, SliderSize, SliderValue, el_slider};
 pub use splitter::{

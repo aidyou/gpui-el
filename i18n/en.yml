@@ -176,3 +176,8 @@ titlebar:
   maximize: Maximize window
   restore: Restore window
   close: Close window
+settings_list:
+  label: Settings
+  expand: "Expand {title}"
+  collapse: "Collapse {title}"
+  move: "Reorder {title}"

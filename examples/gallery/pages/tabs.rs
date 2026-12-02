@@ -1,7 +1,7 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{TabPane, TabValue, TabsPosition, TabsType, el_tabs};
+use gpui::{Context, div, prelude::*, px};
+use gpui_el::{Space, TabPane, TabValue, TabsPosition, TabsType, el_space, el_tabs};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 pub(crate) struct State {
     editable: Vec<i64>,
@@ -27,7 +27,7 @@ fn tab_number(value: TabValue) -> Option<i64> {
 }
 
 impl Gallery {
-    pub(crate) fn tabs(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn tabs(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let editable_tabs = {
             let mut tabs = el_tabs()
                 .id("tabs-editable-demo")
@@ -85,10 +85,7 @@ impl Gallery {
                 });
             })
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "tabs-basic",
@@ -156,7 +153,7 @@ impl Gallery {
                 "tabs-position",
                 &s.tabs_position,
                 || "el_tabs().position(TabsPosition::Left);".into(),
-                div().flex().flex_wrap().gap(px(16.)).children([
+                el_space().gap(16., 16.).wrap(true).children([
                     el_tabs().id("tabs-left").position(TabsPosition::Left).pane(TabPane::new("first", s.tabs_first.as_str()).content(s.tabs_first_content.as_str())).pane(TabPane::new("second", s.tabs_second.as_str()).content(s.tabs_second_content.as_str())),
                     el_tabs().id("tabs-right").position(TabsPosition::Right).pane(TabPane::new("first", s.tabs_first.as_str()).content(s.tabs_first_content.as_str())).pane(TabPane::new("second", s.tabs_second.as_str()).content(s.tabs_second_content.as_str())),
                     el_tabs().id("tabs-bottom").position(TabsPosition::Bottom).pane(TabPane::new("first", s.tabs_first.as_str()).content(s.tabs_first_content.as_str())).pane(TabPane::new("second", s.tabs_second.as_str()).content(s.tabs_second_content.as_str())),

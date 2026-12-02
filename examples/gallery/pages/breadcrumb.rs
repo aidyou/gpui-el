@@ -1,14 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{BreadcrumbItem, Icon, el_breadcrumb, el_icon};
+use gpui::{Context, prelude::*};
+use gpui_el::{BreadcrumbItem, Icon, Space, el_breadcrumb, el_icon};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn breadcrumbs(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+    pub(crate) fn breadcrumbs(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
+        stack(16.)
             .child(self.section(
                 cx,
                 "breadcrumb-basic",
@@ -37,7 +34,7 @@ impl Gallery {
                 "breadcrumb-separator",
                 &s.breadcrumb_separator,
                 || "el_breadcrumb().separator(\"›\");".into(),
-                div().flex().flex_col().gap(px(12.)).children([
+                stack(12.).children([
                     el_breadcrumb().id("breadcrumb-slash").separator("/").item(BreadcrumbItem::new("Home")).item(BreadcrumbItem::new("Library")).item(BreadcrumbItem::new("Data")),
                     el_breadcrumb().id("breadcrumb-chevron").separator("›").item(BreadcrumbItem::new("Home")).item(BreadcrumbItem::new("Library")).item(BreadcrumbItem::new("Data")),
                     el_breadcrumb().id("breadcrumb-icon-inline").separator_icon(el_icon("arrow-right")).item(BreadcrumbItem::new("Home")).item(BreadcrumbItem::new("Library")).item(BreadcrumbItem::new("Data")),

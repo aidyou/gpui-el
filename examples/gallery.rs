@@ -7,8 +7,8 @@ use gpui::{
 };
 use gpui_el::{
     Direction, IconPack, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState,
-    Theme, el_aside, el_container, el_init, el_main, el_menu, el_menu_item, el_sub_menu,
-    el_window_frame, tokens,
+    Theme, el_container, el_init, el_menu, el_menu_item, el_scrollbar, el_splitter,
+    el_splitter_panel, el_sub_menu, el_tag, el_text, el_window_frame, tokens,
 };
 
 #[path = "gallery/api.rs"]
@@ -44,6 +44,7 @@ struct Gallery {
     reduced_motion: bool,
     page: Page,
     expanded: HashSet<&'static str>,
+    empty_retried: bool,
     button: pages::button::State,
     auto_complete: pages::auto_complete::State,
     capsule: pages::capsule::State,
@@ -81,6 +82,7 @@ struct Gallery {
     input: pages::input::State,
     input_number: pages::input_number::State,
     pagination: pages::pagination::State,
+    settings_list: pages::settings_list::State,
     skeleton: pages::skeleton::State,
     tabs: pages::tabs::State,
 }
@@ -133,6 +135,7 @@ enum Page {
     Avatar,
     Badge,
     Card,
+    SettingsList,
     Carousel,
     Statistic,
     Skeleton,
@@ -185,7 +188,7 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 64] = [
+    const ALL: [Self; 65] = [
         Self::Init,
         Self::Button,
         Self::Calendar,
@@ -201,6 +204,7 @@ impl Page {
         Self::Avatar,
         Self::Badge,
         Self::Card,
+        Self::SettingsList,
         Self::Carousel,
         Self::Statistic,
         Self::Skeleton,
@@ -269,6 +273,7 @@ impl Page {
             Self::Avatar => &s.avatar_intro,
             Self::Badge => &s.badge_intro,
             Self::Card => &s.card_intro,
+            Self::SettingsList => &s.settings_list_intro,
             Self::Carousel => &s.carousel_intro,
             Self::Statistic => &s.statistic_intro,
             Self::Skeleton => &s.skeleton_intro,
@@ -338,6 +343,7 @@ impl Page {
             Self::Avatar => "avatar",
             Self::Badge => "badge",
             Self::Card => "card",
+            Self::SettingsList => "settings-list",
             Self::Carousel => "carousel",
             Self::Statistic => "statistic",
             Self::Skeleton => "skeleton",
@@ -407,6 +413,7 @@ impl Page {
             Self::Avatar => &s.avatar_page,
             Self::Badge => &s.badge_page,
             Self::Card => &s.card_page,
+            Self::SettingsList => &s.settings_list_page,
             Self::Carousel => &s.carousel_page,
             Self::Statistic => &s.statistic_page,
             Self::Skeleton => &s.skeleton_page,
@@ -482,6 +489,7 @@ impl Page {
             Self::Avatar => &["el-avatar", "el-avatar-group"],
             Self::Badge => &["el-badge"],
             Self::Card => &["el-card"],
+            Self::SettingsList => &["el-settings-list", "settings-item"],
             Self::Carousel => &["el-carousel", "el-carousel-item"],
             Self::Statistic => &["el-statistic"],
             Self::Skeleton => &["el-skeleton", "el-skeleton-item"],
@@ -577,38 +585,19 @@ impl Render for Gallery {
         let nav = if narrow {
             nav.entries(Page::ALL.map(item)).into_any_element()
         } else {
-            el_aside()
+            el_scrollbar()
                 .id("catalog-scroll")
-                .width(208.)
-                .background(rgb(if self.dark { 0x191a1b } else { 0xf7f8fa }))
-                .end_border(rgb(if self.dark { 0x2a2b2c } else { 0xe4e7ed }))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
+                    demo::stack(8.)
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .h(px(44.))
-                                .px(px(16.))
-                                .child(
-                                    div()
-                                        .text_size(px(tokens::font_size::BASE))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child("gpui-el"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(tokens::font_size::EXTRA_SMALL))
-                                        .text_color(rgb(if self.dark {
-                                            0x8d9095
-                                        } else {
-                                            0x909399
-                                        }))
-                                        .child(env!("CARGO_PKG_VERSION")),
-                                ),
+                            // The sidebar heading is inset without changing the menu's hitboxes.
+                            div().px(px(16.)).pt(px(12.)).child(
+                                row::row()
+                                    .child(el_text().bold(true).label("gpui-el"))
+                                    .child(
+                                        el_tag().small().info().label(env!("CARGO_PKG_VERSION")),
+                                    ),
+                            ),
                         )
                         .child(
                             nav.border(false)
@@ -640,6 +629,7 @@ impl Render for Gallery {
                                                 Page::Badge,
                                                 Page::Calendar,
                                                 Page::Card,
+                                                Page::SettingsList,
                                                 Page::Carousel,
                                                 Page::Statistic,
                                                 Page::Skeleton,
@@ -710,105 +700,121 @@ impl Render for Gallery {
                 .into_any_element()
         };
         let content = match page {
-            Page::Button => self.buttons(s, cx),
-            Page::Calendar => self.calendars(s, cx),
-            Page::Icon => self.icons(window, s, cx),
-            Page::Init => self.initialization(s, cx),
-            Page::Container => self.containers(s, cx),
-            Page::Empty => self.empties(s, cx),
-            Page::Layout => self.grids(s, cx),
-            Page::Link => self.links(s, cx),
-            Page::Text => self.texts(s, cx),
-            Page::Scrollbar => self.scrollbars(s, cx),
-            Page::Splitter => self.splitters(s, cx),
-            Page::Space => self.spaces(s, cx),
-            Page::Avatar => self.avatars(s, cx),
-            Page::Badge => self.badges(s, cx),
-            Page::Card => self.cards(s, cx),
-            Page::Carousel => self.carousels(s, cx),
-            Page::Statistic => self.statistics(s, cx),
-            Page::Skeleton => self.skeletons(s, cx),
-            Page::Timeline => self.timelines(s, cx),
-            Page::Tour => self.tours(s, cx),
-            Page::Result => self.results(s, cx),
-            Page::Collapse => self.collapses(s, cx),
-            Page::Image => self.images(s, cx),
-            Page::InfiniteScroll => self.infinite_scrolls(s, cx),
-            Page::Table => self.tables(s, cx),
-            Page::Tag => self.tags(s, cx),
-            Page::Menu => self.menus(s, cx),
-            Page::TitleBar => self.titlebars(s, cx),
-            Page::Breadcrumb => self.breadcrumbs(s, cx),
-            Page::Dropdown => self.dropdowns(s, cx),
-            Page::Pagination => self.paginations(s, cx),
-            Page::Steps => self.steps(s, cx),
-            Page::Tabs => self.tabs(s, cx),
-            Page::Loading => self.loading(s, cx),
-            Page::Alert => self.alerts(s, cx),
-            Page::Dialog => self.dialogs(s, cx),
-            Page::Drawer => self.drawers(s, cx),
-            Page::Message => self.messages(s, cx),
-            Page::Notification => self.notifications(s, cx),
-            Page::Tooltip => self.tooltips(s, cx),
-            Page::Popover => self.popovers(s, cx),
-            Page::Popconfirm => self.popconfirms(s, cx),
-            Page::Progress => self.progresses(s, cx),
-            Page::Switch => self.switches(s, cx),
-            Page::Checkbox => self.checkboxes(s, cx),
-            Page::Radio => self.radios(s, cx),
-            Page::Rate => self.rates(s, cx),
-            Page::Slider => self.sliders(s, cx),
-            Page::Input => self.inputs(s, cx),
-            Page::InputNumber => self.input_numbers(s, cx),
-            Page::Capsule => self.capsules(s, cx),
-            Page::Select => self.selects(s, cx),
-            Page::AutoComplete => self.auto_completes(s, cx),
-            Page::ColorPicker => self.color_pickers(s, cx),
-            Page::TimePicker => self.time_pickers(s, cx),
-            Page::DatePicker => self.date_pickers(s, cx),
-            Page::Cascader => self.cascaders(s, cx),
-            Page::Tree => self.trees(s, cx),
-            Page::TreeSelect => self.tree_selects(s, cx),
-            Page::Transfer => self.transfers(s, cx),
-            Page::MessageBox => self.message_boxes(s, cx),
-            Page::Form => self.forms(s, cx),
-            Page::ScenarioForm => self.scenario_form(s, cx),
-            Page::ScenarioTable => self.scenario_table(s, cx),
+            Page::Button => self.buttons(s, cx).into_any_element(),
+            Page::Calendar => self.calendars(s, cx).into_any_element(),
+            Page::Icon => self.icons(window, s, cx).into_any_element(),
+            Page::Init => demo::stack(24.)
+                .child(self.initialization(s, cx))
+                .child(demo::font_weight_sample(s))
+                .into_any_element(),
+            Page::Container => self.containers(s, cx).into_any_element(),
+            Page::Empty => self.empties(s, cx).into_any_element(),
+            Page::Layout => self.grids(s, cx).into_any_element(),
+            Page::Link => self.links(s, cx).into_any_element(),
+            Page::Text => self.texts(s, cx).into_any_element(),
+            Page::Scrollbar => self.scrollbars(s, cx).into_any_element(),
+            Page::Splitter => self.splitters(s, cx).into_any_element(),
+            Page::Space => self.spaces(s, cx).into_any_element(),
+            Page::Avatar => self.avatars(s, cx).into_any_element(),
+            Page::Badge => self.badges(s, cx).into_any_element(),
+            Page::Card => self.cards(s, cx).into_any_element(),
+            Page::SettingsList => self.settings_lists(s, cx).into_any_element(),
+            Page::Carousel => self.carousels(s, cx).into_any_element(),
+            Page::Statistic => self.statistics(s, cx).into_any_element(),
+            Page::Skeleton => self.skeletons(s, cx).into_any_element(),
+            Page::Timeline => self.timelines(s, cx).into_any_element(),
+            Page::Tour => self.tours(s, cx).into_any_element(),
+            Page::Result => self.results(s, cx).into_any_element(),
+            Page::Collapse => self.collapses(s, cx).into_any_element(),
+            Page::Image => self.images(s, cx).into_any_element(),
+            Page::InfiniteScroll => self.infinite_scrolls(s, cx).into_any_element(),
+            Page::Table => self.tables(s, cx).into_any_element(),
+            Page::Tag => self.tags(s, cx).into_any_element(),
+            Page::Menu => self.menus(s, cx).into_any_element(),
+            Page::TitleBar => self.titlebars(s, cx).into_any_element(),
+            Page::Breadcrumb => self.breadcrumbs(s, cx).into_any_element(),
+            Page::Dropdown => self.dropdowns(s, cx).into_any_element(),
+            Page::Pagination => self.paginations(s, cx).into_any_element(),
+            Page::Steps => self.steps(s, cx).into_any_element(),
+            Page::Tabs => self.tabs(s, cx).into_any_element(),
+            Page::Loading => self.loading(s, cx).into_any_element(),
+            Page::Alert => self.alerts(s, cx).into_any_element(),
+            Page::Dialog => self.dialogs(s, cx).into_any_element(),
+            Page::Drawer => self.drawers(s, cx).into_any_element(),
+            Page::Message => self.messages(s, cx).into_any_element(),
+            Page::Notification => self.notifications(s, cx).into_any_element(),
+            Page::Tooltip => self.tooltips(s, cx).into_any_element(),
+            Page::Popover => self.popovers(s, cx).into_any_element(),
+            Page::Popconfirm => self.popconfirms(s, cx).into_any_element(),
+            Page::Progress => self.progresses(s, cx).into_any_element(),
+            Page::Switch => self.switches(s, cx).into_any_element(),
+            Page::Checkbox => self.checkboxes(s, cx).into_any_element(),
+            Page::Radio => self.radios(s, cx).into_any_element(),
+            Page::Rate => self.rates(s, cx).into_any_element(),
+            Page::Slider => self.sliders(s, cx).into_any_element(),
+            Page::Input => self.inputs(s, cx).into_any_element(),
+            Page::InputNumber => self.input_numbers(s, cx).into_any_element(),
+            Page::Capsule => self.capsules(s, cx).into_any_element(),
+            Page::Select => self.selects(s, cx).into_any_element(),
+            Page::AutoComplete => self.auto_completes(s, cx).into_any_element(),
+            Page::ColorPicker => self.color_pickers(s, cx).into_any_element(),
+            Page::TimePicker => self.time_pickers(s, cx).into_any_element(),
+            Page::DatePicker => self.date_pickers(s, cx).into_any_element(),
+            Page::Cascader => self.cascaders(s, cx).into_any_element(),
+            Page::Tree => self.trees(s, cx).into_any_element(),
+            Page::TreeSelect => self.tree_selects(s, cx).into_any_element(),
+            Page::Transfer => self.transfers(s, cx).into_any_element(),
+            Page::MessageBox => self.message_boxes(s, cx).into_any_element(),
+            Page::Form => self.forms(s, cx).into_any_element(),
+            Page::ScenarioForm => self.scenario_form(s, cx).into_any_element(),
+            Page::ScenarioTable => self.scenario_table(s, cx).into_any_element(),
         };
-        let secondary = rgb(if self.dark { 0xa3a6ad } else { 0x606266 });
-        let chip = rgb(if self.dark { 0x262727 } else { 0xf2f3f5 });
-        let heading = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(
-                div()
-                    .text_size(px(28.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(page.title(s)),
-            )
+        let heading = demo::stack(10.)
+            .child(el_text().large().bold(true).label(page.title(s)))
             .when(!page.upstream_names().is_empty(), |heading| {
-                heading.child(div().flex().flex_wrap().gap(px(6.)).children(
-                    page.upstream_names().iter().map(|name| {
-                        div()
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(px(tokens::radius::SMALL))
-                            .bg(chip)
-                            .font_family("monospace")
-                            .text_size(px(tokens::font_size::EXTRA_SMALL))
-                            .text_color(secondary)
-                            .child(*name)
-                    }),
-                ))
+                heading.child(
+                    row::row().gap(6., 6.).children(
+                        page.upstream_names()
+                            .iter()
+                            .map(|name| el_tag().small().info().label(*name)),
+                    ),
+                )
             })
-            .child(
-                div()
-                    .text_size(px(tokens::font_size::BASE + 1.))
-                    .line_height(px(21.))
-                    .text_color(secondary)
-                    .child(page.description(s)),
-            );
+            .child(el_text().label(page.description(s)));
+        let page_view = el_scrollbar().id(("gallery-page", page as u32)).child(
+            // Constrain the reading width; Scrollbar and Space own scrolling and layout.
+            div()
+                .debug_selector(|| "gallery-page-content".into())
+                .w_full()
+                .max_w(px(832.))
+                .mx_auto()
+                .p(px(if narrow { 20. } else { 36. }))
+                .child(
+                    demo::stack(28.)
+                        .child(heading)
+                        .child(content)
+                        .child(api::render(page, locale)),
+                ),
+        );
+        let workspace = if narrow {
+            el_container()
+                .direction(Direction::Vertical)
+                .child(nav)
+                .child(div().flex_1().min_h_0().child(page_view))
+                .into_any_element()
+        } else {
+            el_splitter()
+                .id("gallery-workspace")
+                .panel(
+                    el_splitter_panel()
+                        .size(208.)
+                        .min(156.)
+                        .max(330.)
+                        .child(nav),
+                )
+                .panel(el_splitter_panel().min(440.).child(page_view))
+                .into_any_element()
+        };
         let gallery = div()
             .id("gallery")
             .tab_group()
@@ -826,32 +832,7 @@ impl Render for Gallery {
                     .min_h_0()
                     .flex()
                     .bg(rgb(if self.dark { 0x141414 } else { 0xffffff }))
-                    .child(
-                        el_container()
-                            .direction(if narrow {
-                                Direction::Vertical
-                            } else {
-                                Direction::Horizontal
-                            })
-                            .child(nav)
-                            .child(
-                                el_main()
-                                    .id(("gallery-page", page as u32))
-                                    .padding(if narrow { 20. } else { 36. })
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .max_w(px(760.))
-                                            .mx_auto()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(28.))
-                                            .child(heading)
-                                            .child(content)
-                                            .child(api::render(page, locale)),
-                                    ),
-                            ),
-                    ),
+                    .child(workspace),
             )
             .child(self.dialog_overlay(s, cx))
             .child(self.drawer_overlay(s, cx))

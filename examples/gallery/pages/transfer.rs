@@ -1,7 +1,11 @@
-use gpui::{Context, Div, SharedString, div, prelude::*, px};
-use gpui_el::{TransferItem, TransferTargetOrder, el_button, el_icon, el_transfer};
+use gpui::{Context, SharedString, div, prelude::*};
+use gpui_el::{Space, TransferItem, TransferTargetOrder, el_button, el_icon, el_transfer};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: Vec<SharedString>,
@@ -32,7 +36,7 @@ fn data() -> Vec<TransferItem> {
 }
 
 impl Gallery {
-    pub(crate) fn transfers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn transfers(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field =
             |slot: usize, id: gpui::ElementId, value: Vec<SharedString>| {
@@ -81,10 +85,7 @@ impl Gallery {
                 .right_empty(div().child("Nothing chosen")),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "transfer-basic",
@@ -114,7 +115,7 @@ impl Gallery {
                 custom.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("transfer-reset")
                         .small()

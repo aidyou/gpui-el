@@ -1,7 +1,7 @@
-use gpui::{AnyElement, Context, Div, div, prelude::*, px};
-use gpui_el::{el_button, el_tour, el_tour_step};
+use gpui::{AnyElement, Context, div, prelude::*};
+use gpui_el::{Space, el_button, el_tour, el_tour_step};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -10,38 +10,33 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn tours(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
-        div().flex().flex_col().gap(px(16.)).child(
-            self.section(
-                cx,
-                "tour-basic",
-                &s.tour_basic,
-                || {
-                    "el_tour()\n\
-                     .open(true)\n\
-                     .step(el_tour_step(\"Welcome\").description(\"Start the guided tour.\"))\n\
-                     .step(el_tour_step(\"Finish\").description(\"You are ready to continue.\"));"
-                        .into()
-                },
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(
-                        div().debug_selector(|| "tour-open".into()).child(
-                            el_button()
-                                .id("tour-open")
-                                .primary()
-                                .label(s.tour_open.as_str())
-                                .onclick(cx.listener(|this, _, _, cx| {
-                                    this.tour.open = true;
-                                    this.tour.current = 0;
-                                    cx.notify();
-                                })),
-                        ),
-                    )
-                    .child(s.tour_help.as_str()),
-            ),
+    pub(crate) fn tours(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
+        self.section(
+            cx,
+            "tour-basic",
+            &s.tour_basic,
+            || {
+                "el_tour()\n\
+                 .open(true)\n\
+                 .step(el_tour_step(\"Welcome\").description(\"Start the guided tour.\"))\n\
+                 .step(el_tour_step(\"Finish\").description(\"You are ready to continue.\"));"
+                    .into()
+            },
+            stack(12.)
+                .child(
+                    div().debug_selector(|| "tour-open".into()).child(
+                        el_button()
+                            .id("tour-open")
+                            .primary()
+                            .label(s.tour_open.as_str())
+                            .onclick(cx.listener(|this, _, _, cx| {
+                                this.tour.open = true;
+                                this.tour.current = 0;
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(s.tour_help.as_str()),
         )
     }
 

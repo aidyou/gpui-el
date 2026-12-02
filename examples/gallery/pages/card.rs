@@ -1,16 +1,17 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{CardShadow, el_button, el_card, el_col, el_row, el_text};
+use gpui::{Context, div, prelude::*, px};
+use gpui_el::{CardShadow, Space, el_button, el_card, el_col, el_row, el_text};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 impl Gallery {
-    pub(crate) fn cards(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn cards(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(section(
                 "card-basic",
                 &s.card_basic,
@@ -19,7 +20,7 @@ impl Gallery {
     .body(div().child("Card body"))
     .footer_label("Actions");"#,
                 row().child(
-                    div().w(px(360.)).child(
+                    div().w(px(360.)).max_w_full().child(
                         el_card()
                             .id("card-basic")
                             .header_label("Project")
@@ -33,7 +34,7 @@ impl Gallery {
                 &s.card_simple,
                 r#"el_card().body(div().child("Simple card without a header"));"#,
                 row().child(
-                    div().w(px(360.)).child(
+                    div().w(px(360.)).max_w_full().child(
                         el_card()
                             .id("card-simple")
                             .body(div().child("Simple card without a header")),
@@ -73,7 +74,7 @@ el_card().never_shadow().body(div().child("Never"));"#,
     .body_max_height(120.)
     .footer(el_button().primary().label("Save"));"#,
                 row().child(
-                    div().w(px(360.)).child(
+                    div().w(px(360.)).max_w_full().child(
                         el_card()
                             .id("card-custom")
                             .header(row().child("Custom header"))
@@ -104,7 +105,7 @@ el_card().header_label("Project").body(
             .col(el_col().span(16).child(el_text().success().label("Active")))),
 );"#,
                 row().child(
-                    div().w(px(360.)).child(
+                    div().w(px(360.)).max_w_full().child(
                         el_card()
                             .id("card-details")
                             .header_label(s.card_details.as_str())

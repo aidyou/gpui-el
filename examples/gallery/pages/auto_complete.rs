@@ -1,7 +1,11 @@
-use gpui::{Context, Div, SharedString, div, prelude::*, px};
-use gpui_el::{AutoCompleteOption, el_auto_complete, el_button, el_icon};
+use gpui::{Context, SharedString, div, prelude::*, px};
+use gpui_el::{AutoCompleteOption, Space, el_auto_complete, el_button, el_icon};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: SharedString,
@@ -34,7 +38,7 @@ fn options<'a>(items: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<AutoC
 }
 
 impl Gallery {
-    pub(crate) fn auto_completes(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn auto_completes(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field = |slot: usize, id: gpui::ElementId, value: SharedString| {
             let view = view.clone();
@@ -70,7 +74,7 @@ impl Gallery {
                 )),
         );
         let remote = row().child(
-            div().w(px(280.)).child(
+            div().w(px(280.)).max_w_full().child(
                 field(
                     1,
                     "auto-complete-remote".into(),
@@ -80,7 +84,7 @@ impl Gallery {
             ),
         );
         let clearable = row().child(
-            div().w(px(280.)).child(
+            div().w(px(280.)).max_w_full().child(
                 field(
                     2,
                     "auto-complete-clearable".into(),
@@ -90,7 +94,7 @@ impl Gallery {
             ),
         );
         let unmatched = row().child(
-            div().w(px(280.)).child(
+            div().w(px(280.)).max_w_full().child(
                 field(
                     3,
                     "auto-complete-unmatched".into(),
@@ -105,7 +109,7 @@ impl Gallery {
                 .child(el_auto_complete().id("auto-complete-loading").loading(true)),
         );
         let disabled = row().child(
-            div().w(px(280.)).child(
+            div().w(px(280.)).max_w_full().child(
                 el_auto_complete()
                     .id("auto-complete-disabled")
                     .value("rust")
@@ -114,7 +118,7 @@ impl Gallery {
             ),
         );
         let custom = row().child(
-            div().w(px(280.)).child(
+            div().w(px(280.)).max_w_full().child(
                 el_auto_complete()
                     .id("auto-complete-custom")
                     .options(options([
@@ -136,10 +140,7 @@ impl Gallery {
             ),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "auto-complete-basic",
@@ -190,7 +191,7 @@ impl Gallery {
                 custom.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("auto-complete-reset")
                         .small()

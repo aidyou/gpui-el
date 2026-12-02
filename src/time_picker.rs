@@ -493,10 +493,10 @@ impl TimePickerState {
         if self.props.disabled || self.props.readonly {
             return;
         }
-        self.active_side = if is_end { 1 } else { 0 };
         if !self.open {
             self.set_open(true, window, cx);
         }
+        self.active_side = if is_end { 1 } else { 0 };
     }
 
     fn select_component(
@@ -1255,6 +1255,16 @@ fn render_range_field(
         .borderless(true)
         .disabled(disabled)
         .readonly(readonly)
+        .on_mouse_down_filter({
+            let state = state.clone();
+            move |_, window, cx| {
+                // Input consumes the click after placing its caret. Open here,
+                // but let it continue processing text selection and focus.
+                state.update(cx, |state, cx| state.open_at_side(is_end, window, cx));
+                window.refresh();
+                false
+            }
+        })
         .when_some(prefix, |el, prefix| el.prefix(prefix))
         .when_some(suffix, |el, suffix| el.suffix(suffix))
         .oninput({
@@ -1306,10 +1316,16 @@ fn render_range_field(
     if let Some(label) = accessibility_label {
         input = input.aria_label(label);
     }
-    let wrapper = div().flex_1().min_w_0();
-    // The end half opens the end side and stops the container from opening the
-    // start side; the start half relies on the container handler so clicks on
-    // the shared border and separator still open the picker.
+    let wrapper = div().flex_1().min_w_0().debug_selector(move || {
+        if is_end {
+            "time-picker-range-end"
+        } else {
+            "time-picker-range-start"
+        }
+        .into()
+    });
+    // Text clicks are handled by the Input filter above. This also covers
+    // the end half's surrounding space without opening the start side.
     let wrapper = if is_end {
         wrapper.on_mouse_down(MouseButton::Left, {
             let state = state.clone();

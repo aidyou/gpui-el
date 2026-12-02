@@ -1,13 +1,13 @@
 use std::{rc::Rc, time::Duration};
 
-use gpui::{AnyElement, Context, Div, SharedString, Task, div, prelude::*, px};
+use gpui::{AnyElement, Context, SharedString, Task, div, prelude::*, px};
 use gpui_el::{
-    Column, FormHandle, FormRule, FormValidateTrigger, SelectOption, SelectValue, Table,
+    Column, FormHandle, FormRule, FormValidateTrigger, SelectOption, SelectValue, Space, Table,
     TableRowSelection, Theme, WINDOW_SHADOW_SIZE, el_button, el_dialog, el_form, el_form_item,
-    el_input, el_select, tokens,
+    el_input, el_select, el_space, tokens,
 };
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 const DEFAULT_ROWS: usize = 5_000;
 const SIZES: [(usize, &str); 4] = [
@@ -108,7 +108,7 @@ impl Gallery {
         }));
         cx.notify();
     }
-    pub(crate) fn scenario_form(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn scenario_form(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let form = self.scenario.form.clone();
         let open = cx.entity();
@@ -153,10 +153,7 @@ impl Gallery {
                     .label("Email")
                     .child(field("email", "scenario-email-input", 280.)),
             );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(
                 self.section(
                     cx,
@@ -193,7 +190,7 @@ impl Gallery {
             ))
     }
 
-    pub(crate) fn scenario_table(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn scenario_table(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let scenario = &self.scenario;
         let colors = cx
@@ -278,7 +275,7 @@ impl Gallery {
                     }
                 }
             });
-        div().flex().flex_col().gap(px(16.)).child(
+        stack(16.).child(
             self.section(
                 cx,
                 "scenario-table",
@@ -289,16 +286,11 @@ impl Gallery {
     .row_selection(TableRowSelection::Multiple).selectable(true).copyable(true);"#
                         .into()
                 },
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
+                stack(8.)
                     .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.))
+                        el_space()
+                            .small()
+                            .wrap(true)
                             .child(
                                 div()
                                     .w(px(180.))

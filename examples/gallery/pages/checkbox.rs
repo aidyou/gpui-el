@@ -1,9 +1,16 @@
 use std::collections::HashSet;
 
-use gpui::{Context, Div, SharedString, div, prelude::*, px, rgb};
-use gpui_el::{CheckboxOption, CheckboxSize, el_button, el_checkbox, el_checkbox_group, el_icon};
+use gpui::{Context, SharedString, prelude::*, rgb};
+use gpui_el::{
+    CheckboxOption, CheckboxSize, Space, el_button, el_checkbox, el_checkbox_group, el_icon,
+    el_space,
+};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: bool,
@@ -44,7 +51,7 @@ impl State {
 }
 
 impl Gallery {
-    pub(crate) fn checkboxes(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn checkboxes(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let basic = row().child({
             let view = view.clone();
@@ -176,12 +183,7 @@ impl Gallery {
                     })
                 })
         };
-        let group = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(make_group(false))
-            .child(make_group(true));
+        let group = stack(12.).child(make_group(false)).child(make_group(true));
         let custom = row().child({
             let view = view.clone();
             el_checkbox()
@@ -194,10 +196,8 @@ impl Gallery {
                     })
                 })
                 .content(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
+                    el_space()
+                        .gap(6., 0.)
                         .child(el_icon("picture"))
                         .child(s.checkbox_custom.as_str()),
                 )
@@ -219,10 +219,7 @@ impl Gallery {
         });
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "checkbox-basic",
                 &s.checkbox_basic,
@@ -312,7 +309,7 @@ el_checkbox_group().button(true).options(options);"#,
                 colors.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("checkbox-reset")
                         .small()

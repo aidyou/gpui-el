@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
-use gpui::{Context, Div, ElementId, div, prelude::*, px, rgba};
-use gpui_el::{CellSpan, Column, Table, el_table};
+use gpui::{Context, ElementId, div, prelude::*, px, rgba};
+use gpui_el::{CellSpan, Column, Space, Table, el_table};
 
 thread_local! {
     static LARGE_ROWS: Rc<Vec<usize>> = Rc::new((1..=30_000).collect());
 }
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 type Row = (&'static str, &'static str, &'static str);
 
@@ -104,7 +104,7 @@ fn columns(rows: Vec<Row>) -> Table<Row> {
 }"#;
 
 impl Gallery {
-    pub(crate) fn tables(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn tables(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
         let columns = |key: &'static str, size_rows: &[Row]| {
@@ -134,13 +134,13 @@ impl Gallery {
             .border(true)
             .column(
                 Column::new(s.table_date.as_str())
-                    .width(140.)
+                    .width(120.)
                     .fixed_left()
                     .text(|row: &Row, _| row.0.into()),
             )
             .column(
                 Column::new(s.table_name.as_str())
-                    .width(220.)
+                    .width(140.)
                     .text(|row: &Row, _| row.1.into()),
             )
             .column(
@@ -150,9 +150,15 @@ impl Gallery {
             )
             .column(
                 Column::new(s.table_date.as_str())
-                    .width(140.)
+                    .width(128.)
                     .fixed_right()
                     .text(|row: &Row, _| row.0.into()),
+            )
+            .column(
+                Column::new("#")
+                    .width(64.)
+                    .fixed_right()
+                    .text(|_: &Row, index| (index + 1).to_string().into()),
             );
         let amount_column = || {
             Column::<TreeDemoRow>::new("Amount")
@@ -248,10 +254,7 @@ impl Gallery {
         });
         let empty = columns("table-empty", &[]).empty_text(s.table_empty.as_str());
         let copyable = columns("table-copy", ROWS).copyable(true);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "table-basic",
                 &s.table_basic,
@@ -305,20 +308,27 @@ columns(rows).id("table-fixed").height(220.);"#,
                 "table-fixed-columns",
                 &s.table_fixed_columns,
                 r#"// Fixed columns need a width. Left and right columns stay pinned while the
-// center scrolls; row selection, when enabled, stays with the left pane.
-div().w(px(560.)).child(
+// center scrolls. Drag a move grip and drop on another column in its pane.
+div().w_full().max_w(px(560.)).child(
     el_table(rows).id("table-fixed-columns").height(220.)
         .columns_resizable(true).columns_reorderable(true)
-        .column(Column::new("Date").width(140.).fixed_left()
+        .stripe(true).border(true)
+        .column(Column::new("Date").width(120.).fixed_left()
             .text(|row: &Row, _| row.0.into()))
-        .column(Column::new("Name").width(220.)
+        .column(Column::new("Name").width(140.)
             .text(|row: &Row, _| row.1.into()))
         .column(Column::new("Address").width(600.)
             .text(|row: &Row, _| row.2.into()))
-        .column(Column::new("Date").width(140.).fixed_right()
-            .text(|row: &Row, _| row.0.into())),
+        .column(Column::new("Date").width(128.).fixed_right()
+            .text(|row: &Row, _| row.0.into()))
+        .column(Column::new("No.").width(64.).fixed_right()
+            .text(|_: &Row, index| (index + 1).to_string().into())),
 );"#,
-                div().w(px(560.)).child(fixed_columns).into_any_element(),
+                div()
+                    .w_full()
+                    .max_w(px(560.))
+                    .child(fixed_columns)
+                    .into_any_element(),
             ))
             .child(section(
                 "table-tree",

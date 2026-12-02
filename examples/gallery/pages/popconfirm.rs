@@ -1,7 +1,7 @@
-use gpui::{App, Context, Div, Window, div, prelude::*, px};
-use gpui_el::{ButtonType, el_button, el_popconfirm};
+use gpui::{App, Context, Window, div, prelude::*, px};
+use gpui_el::{ButtonType, Space, el_button, el_popconfirm};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -11,7 +11,7 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn popconfirms(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn popconfirms(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         // The component reports the decision without an event argument, so the
         // demo handler updates the page and repaints.
         fn outcome(
@@ -25,10 +25,7 @@ impl Gallery {
                 });
             }
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "popconfirm-basic",

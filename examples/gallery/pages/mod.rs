@@ -42,6 +42,7 @@ pub(super) mod result;
 pub(super) mod scenario;
 pub(super) mod scrollbar;
 pub(super) mod select;
+pub(super) mod settings_list;
 pub(super) mod skeleton;
 pub(super) mod slider;
 pub(super) mod space;

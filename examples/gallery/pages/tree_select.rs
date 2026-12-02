@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{CascaderOption, TreeSelectValue, el_button, el_icon, el_tree_select};
+use gpui::{Context, div, prelude::*, px};
+use gpui_el::{CascaderOption, Space, TreeSelectValue, el_button, el_icon, el_tree_select};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: TreeSelectValue,
@@ -34,7 +38,7 @@ fn options() -> Vec<CascaderOption> {
 }
 
 impl Gallery {
-    pub(crate) fn tree_selects(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn tree_selects(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field = |slot: usize, id: gpui::ElementId, value: TreeSelectValue| {
             let view = view.clone();
@@ -67,7 +71,7 @@ impl Gallery {
                 )),
         );
         let multiple = row().child(
-            div().w(px(340.)).child(
+            div().w(px(340.)).max_w_full().child(
                 field(
                     1,
                     "tree-select-multiple".into(),
@@ -78,7 +82,7 @@ impl Gallery {
             ),
         );
         let strict = row().child(
-            div().w(px(300.)).child(
+            div().w(px(300.)).max_w_full().child(
                 field(
                     2,
                     "tree-select-strict".into(),
@@ -88,7 +92,7 @@ impl Gallery {
             ),
         );
         let filterable = row().child(
-            div().w(px(300.)).child(
+            div().w(px(300.)).max_w_full().child(
                 field(
                     3,
                     "tree-select-filterable".into(),
@@ -99,7 +103,7 @@ impl Gallery {
             ),
         );
         let disabled = row().child(
-            div().w(px(300.)).child(
+            div().w(px(300.)).max_w_full().child(
                 field(
                     4,
                     "tree-select-disabled".into(),
@@ -109,10 +113,7 @@ impl Gallery {
             ),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "tree-select-basic",
@@ -149,7 +150,7 @@ impl Gallery {
                 disabled.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("tree-select-reset")
                         .small()

@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{ButtonType, ButtonVariant, Direction, el_button, el_button_group, el_icon};
+use gpui::{Context, prelude::*, rgb};
+use gpui_el::{ButtonType, ButtonVariant, Direction, Space, el_button, el_button_group, el_icon};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -9,7 +13,7 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn buttons(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn buttons(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
         let themed = |id, title, variant| {
@@ -127,10 +131,7 @@ impl Gallery {
                 s.activation_help
                     .replace("%{count}", &self.button.clicks.to_string()),
             );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(themed("solid", &s.solid_title, ButtonVariant::Solid))
             .child(themed("plain", &s.plain_title, ButtonVariant::Plain))
             .child(themed("dashed", &s.dashed_title, ButtonVariant::Dashed))

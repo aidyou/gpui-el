@@ -1,7 +1,11 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{CapsuleOption, el_button, el_capsule_segments, el_icon};
+use gpui::{Context, div, prelude::*, px};
+use gpui_el::{CapsuleOption, Space, el_button, el_capsule_segments, el_icon};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     frequency: String,
@@ -29,7 +33,7 @@ fn options<'a>(items: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Capsu
 }
 
 impl Gallery {
-    pub(crate) fn capsules(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn capsules(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field = |slot: usize, id: gpui::ElementId, selected: &str| {
             let view = view.clone();
@@ -77,7 +81,7 @@ impl Gallery {
                     ("once", s.capsule_once.as_str()),
                 ])),
         );
-        let wrapped = row().child(div().w(px(240.)).child(
+        let wrapped = row().child(div().w(px(240.)).max_w_full().child(
             field(3, "capsule-wrapped".into(), &self.capsule.wrapped).options(options([
                 ("daily", s.capsule_daily.as_str()),
                 ("interval", s.capsule_interval.as_str()),
@@ -87,10 +91,7 @@ impl Gallery {
             ])),
         ));
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "capsule-frequency",
@@ -120,7 +121,7 @@ impl Gallery {
                 wrapped.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("capsule-reset")
                         .small()

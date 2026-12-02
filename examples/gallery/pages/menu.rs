@@ -1,8 +1,8 @@
-use crate::{Gallery, copy::Copy};
-use gpui::{Context, Div, div, prelude::*, px};
+use crate::{Gallery, copy::Copy, demo::stack};
+use gpui::{Context, div, prelude::*, px};
 use gpui_el::{
-    MenuEvent, MenuMode, MenuTrigger, el_button, el_icon, el_menu, el_menu_item,
-    el_menu_item_group, el_sub_menu,
+    MenuEvent, MenuMode, MenuTrigger, Space, SpaceAlignment, el_button, el_icon, el_menu,
+    el_menu_item, el_menu_item_group, el_sub_menu,
 };
 
 #[derive(Default)]
@@ -22,7 +22,7 @@ impl State {
 }
 
 impl Gallery {
-    pub(crate) fn menus(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn menus(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let submenu = || {
             el_sub_menu("settings", s.menu_second.as_str())
                 .icon(el_icon("Setting"))
@@ -92,10 +92,7 @@ impl Gallery {
     .entry(el_menu_item("2", "Navigator Two").icon(el_icon("Menu")))
     .entry(el_menu_item("3", "Navigator Three").disabled(true).icon(el_icon("Document")))
     .entry(el_menu_item("4", "Navigator Four").icon(el_icon("Setting")))"#;
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(
                 self.section(
                     cx,
@@ -114,11 +111,8 @@ el_menu().id("vertical-demo").collapse(collapsed)
 {entries};"#
                         )
                     },
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .items_start()
+                    stack(12.)
+                        .alignment(SpaceAlignment::Start)
                         .child(
                             el_button()
                                 .id("collapse-menu")
@@ -174,10 +168,7 @@ el_menu().id("vertical-demo").collapse(collapsed)
 // The line below mirrors the selected index path."#
                         )
                     },
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
+                    stack(12.)
                         .child(
                             el_menu()
                                 .id("horizontal-demo")

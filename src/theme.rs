@@ -176,7 +176,9 @@ impl Theme {
         cx.refresh_windows();
     }
 
-    pub(crate) fn current(cx: &App) -> Self {
+    /// Reads the application theme for components and custom host surfaces.
+    /// If none was set, derives the default theme from the system appearance.
+    pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().cloned().unwrap_or_else(|| Self {
             dark: matches!(
                 cx.window_appearance(),
@@ -752,6 +754,16 @@ pub(crate) fn mix(base: u32, target: u32, weight: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn current_exposes_the_configured_theme_to_the_host(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            Theme::dark().brand_color(rgb(0x123456)).set(cx);
+            let theme = Theme::current(cx);
+            assert!(theme.dark);
+            assert_eq!(theme.colors().brand, rgb(0x123456).into());
+        });
+    }
 
     #[test]
     fn semantic_roles_cover_defaults_high_contrast_and_overrides() {

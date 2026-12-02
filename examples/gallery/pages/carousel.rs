@@ -1,10 +1,10 @@
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use gpui_el::{
-    CarouselArrow, CarouselDirection, CarouselIndicatorPosition, CarouselTrigger, el_carousel,
-    el_carousel_item,
+    CarouselArrow, CarouselDirection, CarouselIndicatorPosition, CarouselTrigger, Space,
+    el_carousel, el_carousel_item,
 };
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 fn slide(title: &'static str, detail: &'static str, color: u32) -> Div {
     div()
@@ -21,13 +21,10 @@ fn slide(title: &'static str, detail: &'static str, color: u32) -> Div {
 }
 
 impl Gallery {
-    pub(crate) fn carousels(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn carousels(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(section(
                 "carousel-basic",
                 &s.carousel_basic,

@@ -1,7 +1,7 @@
-use gpui::{Context, Div, div, prelude::*, px};
-use gpui_el::{TooltipTrigger, el_button, el_popover};
+use gpui::{Context, div, prelude::*};
+use gpui_el::{Space, TooltipTrigger, el_button, el_popover};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -11,11 +11,8 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn popovers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+    pub(crate) fn popovers(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
+        stack(16.)
             .child(self.section(
                 cx,
                 "popover-basic",
@@ -41,10 +38,7 @@ impl Gallery {
                     .title(s.popover_title.as_str())
                     .width(240.)
                     .content(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
+                        stack(8.)
                             .child(s.popover_rich_body.as_str())
                             .child(
                                 el_button()

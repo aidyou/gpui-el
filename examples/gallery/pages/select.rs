@@ -1,7 +1,14 @@
-use gpui::{Context, Div, SharedString, div, prelude::*, px};
-use gpui_el::{SelectOption, SelectOptionGroup, SelectValue, el_button, el_icon, el_select};
+use gpui::{Context, SharedString, div, prelude::*, px};
+use gpui_el::{
+    SelectOption, SelectOptionGroup, SelectValue, Space, TextSize, el_button, el_icon, el_select,
+    el_text,
+};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     basic: Option<SharedString>,
@@ -49,7 +56,7 @@ fn options<'a>(items: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Selec
 }
 
 impl Gallery {
-    pub(crate) fn selects(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn selects(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let field = |slot: usize, id: gpui::ElementId, value: Option<SharedString>| {
             let view = view.clone();
@@ -86,7 +93,7 @@ impl Gallery {
                 .child(field(0, "select-basic".into(), self.select.basic.clone())),
         );
         let filterable = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 field(
                     1,
                     "select-filterable".into(),
@@ -96,7 +103,7 @@ impl Gallery {
             ),
         );
         let grouped = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_select()
                     .id("select-grouped")
                     .value(self.select.grouped.clone())
@@ -156,47 +163,58 @@ impl Gallery {
                 ),
         );
         let multiple = row().child(
-            div().w(px(320.)).child(
-                el_select()
-                    .id("select-multiple")
-                    .multiple(true)
-                    .multiple_limit(3)
-                    .values(self.select.multiple.clone())
-                    .options(options([
-                        ("daily", s.select_daily.as_str()),
-                        ("interval", s.select_interval.as_str()),
-                        ("once", s.select_once.as_str()),
-                        ("weekdays", s.select_weekdays.as_str()),
-                    ]))
-                    .onchange({
-                        let view = view.clone();
-                        move |value, _, cx| {
-                            if let SelectValue::Multiple(values) = value {
-                                view.update(cx, |this, cx| {
-                                    this.select.multiple = values;
-                                    cx.notify();
-                                });
-                            }
-                        }
-                    }),
+            div().w(px(320.)).max_w_full().child(
+                stack(6.)
+                    .child(
+                        el_select()
+                            .id("select-multiple")
+                            .multiple(true)
+                            .multiple_limit(3)
+                            .values(self.select.multiple.clone())
+                            .options(options([
+                                ("daily", s.select_daily.as_str()),
+                                ("interval", s.select_interval.as_str()),
+                                ("once", s.select_once.as_str()),
+                                ("weekdays", s.select_weekdays.as_str()),
+                            ]))
+                            .onchange({
+                                let view = view.clone();
+                                move |value, _, cx| {
+                                    if let SelectValue::Multiple(values) = value {
+                                        view.update(cx, |this, cx| {
+                                            this.select.multiple = values;
+                                            cx.notify();
+                                        });
+                                    }
+                                }
+                            }),
+                    )
+                    // The picker silently refuses a fourth tag at the limit, so
+                    // the demo shows the current count against `multiple_limit`.
+                    .child(
+                        el_text()
+                            .size(TextSize::Small)
+                            .info()
+                            .label(format!("{}/3", self.select.multiple.len())),
+                    ),
             ),
         );
         let clearable = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 field(2, "select-clearable".into(), self.select.clearable.clone())
                     .clearable(true)
                     .value_on_clear(Some("daily".into())),
             ),
         );
         let sizes = row().children((0..3u32).map(|index| {
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 field(3, ("select-sized", index).into(), self.select.sized.clone())
                     .when(index == 0, |el| el.large())
                     .when(index == 2, |el| el.small()),
             )
         }));
         let disabled = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_select()
                     .id("select-disabled")
                     .value(self.select.disabled.clone())
@@ -219,7 +237,7 @@ impl Gallery {
             ),
         );
         let disabled_select = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_select()
                     .id("select-disabled-whole")
                     .selected("daily")
@@ -231,7 +249,7 @@ impl Gallery {
             ),
         );
         let loading = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_select()
                     .id("select-loading")
                     .loading(true)
@@ -239,14 +257,14 @@ impl Gallery {
             ),
         );
         let empty = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 field(5, "select-empty".into(), self.select.empty.clone())
                     .options(Vec::<SelectOption>::new())
                     .no_data_text(s.select_no_data.as_str()),
             ),
         );
         let custom = row().child(
-            div().w(px(240.)).child(
+            div().w(px(240.)).max_w_full().child(
                 el_select()
                     .id("select-custom")
                     .selected("interval")
@@ -262,10 +280,7 @@ impl Gallery {
             ),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "select-basic",
@@ -320,10 +335,7 @@ impl Gallery {
                 "select-disabled",
                 &s.select_disabled,
                 || "SelectOption::new(\"once\", \"Once\").disabled(true);\nel_select().disabled(true);".into(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
+                stack(12.)
                     .child(disabled)
                     .child(disabled_select)
                     .into_any_element(),
@@ -350,7 +362,7 @@ impl Gallery {
                 custom.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("select-reset")
                         .small()

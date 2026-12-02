@@ -1,10 +1,14 @@
-use gpui::{Context, Div, SharedString, div, prelude::*, px};
+use gpui::{Context, SharedString, div, prelude::*, px};
 use gpui_el::{
-    FormHandle, FormLabelPosition, FormRule, FormValidateTrigger, el_button, el_form, el_form_item,
-    el_icon, el_input, el_input_number,
+    FormHandle, FormLabelPosition, FormRule, FormValidateTrigger, Space, el_button, el_form,
+    el_form_item, el_icon, el_input, el_input_number,
 };
 
-use crate::{Gallery, copy::Copy};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -13,7 +17,7 @@ pub(crate) struct State {
 }
 
 impl Gallery {
-    pub(crate) fn forms(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn forms(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         let form = self.form.form.clone();
         if form.borrow().model().is_empty() {
@@ -203,10 +207,7 @@ impl Gallery {
                     .child(field("name", "form-disabled-name-input", 280., true)),
             );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "form-horizontal",
@@ -248,7 +249,7 @@ impl Gallery {
                 )
             })
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("form-reset")
                         .small()

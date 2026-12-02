@@ -1,7 +1,11 @@
 use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{SliderMark, el_button, el_icon, el_slider};
+use gpui_el::{SliderMark, Space, el_button, el_icon, el_slider};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 /// `Space` wraps each child in an auto-width flex item. A horizontal Slider
 /// fills that item with `w_full()`, but its visual children are absolute, so
@@ -37,7 +41,7 @@ impl Default for State {
 }
 
 impl Gallery {
-    pub(crate) fn sliders(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn sliders(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let view = cx.entity();
         // One slot per demo, so a single helper wires every slider back to its
         // own state.
@@ -155,10 +159,7 @@ impl Gallery {
         );
 
         let reset = s.tag_reset.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(self.section(
                 cx,
                 "slider-basic",
@@ -231,7 +232,7 @@ impl Gallery {
                 readonly.into_any_element(),
             ))
             .child(
-                div().flex().items_center().gap(px(12.)).child(
+                row().child(
                     el_button()
                         .id("slider-reset")
                         .small()

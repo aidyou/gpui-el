@@ -1,9 +1,9 @@
-use crate::{Gallery, copy::Copy};
-use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{el_aside, el_container, el_footer, el_header, el_main};
+use crate::{Gallery, copy::Copy, demo::stack};
+use gpui::{Context, div, prelude::*, px, rgb};
+use gpui_el::{Space, el_aside, el_container, el_footer, el_header, el_main};
 
 impl Gallery {
-    pub(crate) fn containers(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn containers(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let (bar_color, aside, main) = if self.dark {
             (0x213d5b, 0x1d3043, 0x18222c)
         } else {
@@ -125,17 +125,15 @@ el_container().child(header())
     .child(footer());"#
                     .into()
             },
-            div().flex().flex_col().gap(px(24.)).children(layouts.map(
-                |(label, height, layout)| {
-                    div().flex().flex_col().gap(px(8.)).child(label).child(
-                        div()
-                            .id(label)
-                            .overflow_x_scroll()
-                            .on_scroll(|_, _, cx| cx.stop_propagation())
-                            .child(div().flex().min_w(px(480.)).h(px(height)).child(layout)),
-                    )
-                },
-            )),
+            stack(24.).children(layouts.map(|(label, height, layout)| {
+                stack(8.).child(label).child(
+                    div()
+                        .id(label)
+                        .overflow_x_scroll()
+                        .on_scroll(|_, _, cx| cx.stop_propagation())
+                        .child(div().flex().min_w(px(480.)).h(px(height)).child(layout)),
+                )
+            })),
         )
     }
 }

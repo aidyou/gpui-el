@@ -1,9 +1,15 @@
 use std::collections::HashSet;
 
-use gpui::{Context, Div, SharedString, div, prelude::*, px, rgb};
-use gpui_el::{TagEffect, TagType, el_button, el_check_tag, el_icon, el_tag, tokens::spacing};
+use gpui::{Context, SharedString, div, prelude::*, rgb};
+use gpui_el::{
+    Space, TagEffect, TagType, el_button, el_check_tag, el_icon, el_tag, tokens::spacing,
+};
 
-use crate::{Gallery, copy::Copy, demo::row};
+use crate::{
+    Gallery,
+    copy::Copy,
+    demo::{row, stack},
+};
 
 pub(crate) struct State {
     toggle: bool,
@@ -65,7 +71,7 @@ impl State {
 }
 
 impl Gallery {
-    pub(crate) fn tags(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn tags(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let types = [
             (TagType::Primary, s.primary.as_str()),
             (TagType::Success, s.success.as_str()),
@@ -163,18 +169,11 @@ impl Gallery {
             (s.tag_effect_plain.as_str(), TagEffect::Plain),
         ];
         let effect_rows = |id, round| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::DEFAULT))
-                .children(effects.map(|(label, effect)| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::SMALL))
-                        .child(label)
-                        .child(typed(id, effect, round))
-                }))
+            stack(spacing::DEFAULT).children(effects.map(|(label, effect)| {
+                stack(spacing::SMALL)
+                    .child(label)
+                    .child(typed(id, effect, round))
+            }))
         };
         let checked_count =
             self.tag.toggle as usize + self.tag.checked.iter().filter(|&&checked| checked).count();
@@ -188,10 +187,7 @@ impl Gallery {
             TagType::Success,
         ];
         let view = cx.entity();
-        let checkable = div()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::DEFAULT))
+        let checkable = stack(spacing::DEFAULT)
             .child(
                 row()
                     .child(
@@ -245,10 +241,7 @@ impl Gallery {
             );
         let section =
             |id, title, code: &str, controls| self.section(cx, id, title, || code.into(), controls);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
+        stack(24.)
             .child(section(
                 "tag-basic",
                 &s.tag_basic,

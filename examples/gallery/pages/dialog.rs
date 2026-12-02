@@ -1,10 +1,10 @@
-use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 use gpui_el::{
-    DialogPresentation, DialogWindowResult, DialogWindowState, WINDOW_SHADOW_SIZE, el_button,
-    el_dialog, el_dialog_window, tokens,
+    DialogPresentation, DialogWindowResult, DialogWindowState, Space, WINDOW_SHADOW_SIZE,
+    el_button, el_dialog, el_dialog_window, tokens,
 };
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -30,7 +30,7 @@ enum Demo {
 }
 
 impl Gallery {
-    pub(crate) fn dialogs(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
+    pub(crate) fn dialogs(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let muted = rgb(if self.dark { 0x8d9095 } else { 0x909399 });
         let danger = rgb(if self.dark { 0xf89898 } else { 0xf56c6c });
         let open = |id: &'static str, label: &str, primary: bool, demo: Demo| {
@@ -49,10 +49,7 @@ impl Gallery {
                 cx.notify();
             }))
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+        stack(16.)
             .child(
                 self.section(
                     cx,
@@ -125,10 +122,7 @@ impl Gallery {
                         "let state = cx.new(|_| DialogWindowState::default());\nel_dialog_window(state).modal(modal).title(\"Confirm\").message(body).open(cx, window)?;"
                             .into()
                     },
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
+                    stack(10.)
                         .child(
                             div()
                                 .flex()

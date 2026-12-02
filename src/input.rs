@@ -567,9 +567,14 @@ impl Input {
         self
     }
 
-    pub(crate) fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+    /// Sets the accessible name when the field's label is drawn by its host.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
         self
+    }
+
+    pub(crate) fn aria_label(self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label(label)
     }
 
     pub(crate) fn on_key_down_filter(

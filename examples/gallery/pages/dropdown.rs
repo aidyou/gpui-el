@@ -1,16 +1,14 @@
-use gpui::{Context, Div, div, prelude::*, px};
+use gpui::{Context, div, prelude::*};
 use gpui_el::{
-    ButtonSize, ButtonType, DropdownItem, DropdownTrigger, Icon, el_button, el_dropdown,
+    ButtonSize, ButtonType, DropdownItem, DropdownTrigger, Icon, Space, el_button, el_dropdown,
+    el_space,
 };
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, demo::stack};
 
 impl Gallery {
-    pub(crate) fn dropdowns(&self, s: &'static Copy, cx: &Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
+    pub(crate) fn dropdowns(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
+        stack(16.)
             .child(self.section(
                 cx,
                 "dropdown-basic",
@@ -44,7 +42,7 @@ impl Gallery {
                 "dropdown-sizes",
                 &s.dropdown_sizes,
                 || "el_dropdown().size(ButtonSize::Small).max_height(120.);".into(),
-                div().flex().flex_wrap().gap(px(12.)).children([
+                el_space().gap(12., 12.).wrap(true).children([
                     el_dropdown().id("dropdown-small").size(ButtonSize::Small).item(DropdownItem::new("small", s.dropdown_small.as_str())).child(el_button().small().label(s.dropdown_small.as_str())),
                     el_dropdown().id("dropdown-default").size(ButtonSize::Default).item(DropdownItem::new("default", s.dropdown_default.as_str())).child(el_button().label(s.dropdown_default.as_str())),
                     el_dropdown().id("dropdown-large").size(ButtonSize::Large).max_height(120.).item(DropdownItem::new("large", s.dropdown_large.as_str())).child(el_button().large().label(s.dropdown_large.as_str())),
