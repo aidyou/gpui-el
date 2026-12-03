@@ -92,7 +92,9 @@ week token (week), `YYYY-MM` (month), `YYYY` (year), `YYYY-Q1` through
 - Typing is committed on blur; text that does not parse is discarded and the
   display reverts to the bound value.
 - `DateTime` adds a time picker and a Now/Confirm bar; the date panel stays open
-  until confirm. Datetime **ranges are not provided yet**.
+  until confirm. **Now** is itself a commit action for a datetime field: it fills
+  the current date and time, emits `onchange`, and closes the panel.
+  Datetime **ranges are not provided yet**.
 - Values are strings; Popper options, DOM slots, Vue exposes, and web-only
   formatting extensions are not mapped.
 - `show_confirm` is optional for date-only pickers but always on for

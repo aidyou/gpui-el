@@ -2206,11 +2206,18 @@ impl RenderOnce for DatePicker {
                             .onclick({
                                 let state = state.clone();
                                 move |_, window, cx| {
+                                    let now = Local::now();
                                     state.update(cx, |state, cx| {
                                         if state.props.picker_type == DatePickerType::DateTime {
-                                            state.time = Local::now().time();
+                                            state.time = now.time();
+                                            state.select_date(now.date_naive(), window, cx);
+                                            // "Now" is a commit action for a datetime
+                                            // field: fill the value and close instead
+                                            // of waiting for a second Confirm press.
+                                            state.confirm(window, cx);
+                                        } else {
+                                            state.select_date(now.date_naive(), window, cx);
                                         }
-                                        state.select_date(Local::now().date_naive(), window, cx);
                                     });
                                     window.refresh();
                                 }
