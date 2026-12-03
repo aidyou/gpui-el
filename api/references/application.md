@@ -103,6 +103,7 @@ chained before `set`.
 | `brand_color` | `Option<Hsla>` / `None` | Overrides the active accent role. |
 | `focus_color` | `Option<Hsla>` / `None` | Overrides the focus ring/outline role. |
 | `surface_color` | `Option<Hsla>` / `None` | Overrides the default surface role. |
+| `control_color` | `Option<Hsla>` / `None` | Resting fill for text fields and neutral form buttons. |
 | `success_color`, `warning_color`, `danger_color`, `info_color` | `Option<Hsla>` / `None` | Override individual feedback roles. |
 | `disabled_colors` | `Option<(Hsla, Hsla)>` / `None` | Disabled text color, then disabled fill color. |
 
@@ -115,7 +116,7 @@ chained before `set`.
 | `Theme::set(self, cx: &mut App)` | Installs the global theme and refreshes windows. |
 | `Theme::current(cx: &App) -> Theme` | Reads the installed theme. If none exists, returns a fallback derived from the current window appearance without installing it. |
 | `Theme::high_contrast(bool)` | Enables the higher-contrast text/border/focus path. |
-| `Theme::brand_color`, `focus_color`, `surface_color` | Override the corresponding semantic roles. |
+| `Theme::brand_color`, `focus_color`, `surface_color`, `control_color` | Override the corresponding semantic roles. |
 | `Theme::success_color`, `warning_color`, `danger_color`, `info_color` | Override feedback roles. |
 | `Theme::disabled_colors(text, fill)` | Override disabled text and fill. |
 | `Theme::colors() -> SemanticColors` | Resolve defaults, high-contrast adjustments, and explicit overrides into concrete roles. |

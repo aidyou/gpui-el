@@ -26,6 +26,9 @@ pub struct Theme {
     pub brand_color: Option<Hsla>,
     pub focus_color: Option<Hsla>,
     pub surface_color: Option<Hsla>,
+    /// Resting fill for text fields and neutral form buttons. Hosts use this
+    /// to keep every dialog control on one readable surface.
+    pub control_color: Option<Hsla>,
     pub success_color: Option<Hsla>,
     pub warning_color: Option<Hsla>,
     pub danger_color: Option<Hsla>,
@@ -144,6 +147,7 @@ impl Theme {
             brand_color: None,
             focus_color: None,
             surface_color: None,
+            control_color: None,
             success_color: None,
             warning_color: None,
             danger_color: None,
@@ -162,6 +166,7 @@ impl Theme {
             brand_color: None,
             focus_color: None,
             surface_color: None,
+            control_color: None,
             success_color: None,
             warning_color: None,
             danger_color: None,
@@ -229,6 +234,12 @@ impl Theme {
     /// Overrides the default surface role.
     pub fn surface_color(mut self, color: impl Into<Hsla>) -> Self {
         self.surface_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the resting fill used by text fields and neutral buttons.
+    pub fn control_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.control_color = Some(color.into());
         self
     }
 
@@ -415,6 +426,18 @@ impl Theme {
 
     pub(crate) fn background(&self) -> u32 {
         if self.dark { DARK_BACKGROUND } else { WHITE }
+    }
+
+    pub(crate) fn control_background(&self) -> u32 {
+        self.control_color
+            .map(SemanticColors::to_u32)
+            .unwrap_or_else(|| {
+                if self.dark {
+                    self.fill(Fill::Light)
+                } else {
+                    self.background()
+                }
+            })
     }
 
     /// Theme Chalk `--el-bg-color-overlay` (not the translucent modal overlay).

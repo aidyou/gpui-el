@@ -486,7 +486,7 @@ impl RenderOnce for TitleBar {
         } else {
             inset
         };
-        let close_inset = px(16.);
+        let close_inset = px(tokens::spacing::SMALL);
         let right_reserve = if show_native_macos {
             px(self.macos_controls_inset)
         } else if show_custom_controls {

@@ -247,7 +247,7 @@ impl Palette {
         let tint = |n| theme.tint(base, n);
         let shade = theme.shade(base);
         let regular = theme.regular_text();
-        let blank = theme.background();
+        let blank = theme.control_background();
         let (normal, hover, active, disabled) = match (accent, variant) {
             (Some(_), Solid) => (
                 Paint::framed(on_accent, base, base),

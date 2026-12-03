@@ -467,6 +467,7 @@ impl Render for DialogWindowView {
                     el_titlebar()
                         .id("dialog-window-titlebar")
                         .show_controls(false)
+                        .background(rgb(theme.overlay_background()).into())
                         .draggable(self.movable)
                         .window_radius(0)
                         .height(tokens::sheet::TITLE_HEIGHT)
@@ -479,7 +480,7 @@ impl Render for DialogWindowView {
                                 .child(title),
                         )
                         .right(
-                            div().pr(px(tokens::titlebar::PADDING_X)).child(
+                            div().pr(px(tokens::spacing::SMALL)).child(
                                 el_button()
                                     .id(ElementId::Name("dialog-window-close".into()))
                                     .text()
@@ -519,11 +520,20 @@ impl Render for DialogWindowView {
                 div()
                     .id("dialog-window-footer")
                     .flex_none()
+                    .flex()
+                    .items_center()
                     .px(px(tokens::sheet::PADDING_X))
                     .py(px(tokens::sheet::FOOTER_PADDING_Y))
                     .border_t_1()
                     .border_color(border)
-                    .child(custom)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .child(custom),
+                    )
             } else {
                 div()
                     .id("dialog-window-footer")

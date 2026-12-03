@@ -1377,7 +1377,7 @@ fn render_range_control(
     let bg = if disabled {
         rgb(theme.fill(crate::theme::Fill::Light))
     } else {
-        rgb(theme.background())
+        rgb(theme.control_background())
     };
     let start_placeholder = locale.time_picker_start_placeholder().to_string();
     let end_placeholder = locale.time_picker_end_placeholder().to_string();

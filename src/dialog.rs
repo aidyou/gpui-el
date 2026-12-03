@@ -27,8 +27,9 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, Hsla, IntoElement, MouseButton, Pixels, Point,
-    RenderOnce, SharedString, Window, canvas, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, App, Bounds, Element, ElementId, FocusHandle, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point, RenderOnce,
+    SharedString, Window, canvas, div, point, prelude::*, px, rgb,
 };
 
 use crate::{Locale, Theme, el_icon, layers, motion, tokens};
@@ -598,6 +599,70 @@ fn drag_events(
     .size_0()
 }
 
+/// Defers a dialog overlay at the window origin rather than at the origin of
+/// whichever form control happened to render it. A picker nested inside a
+/// field must still fill and center on the whole window.
+struct WindowDeferred {
+    child: Option<AnyElement>,
+    priority: usize,
+}
+
+fn window_deferred(child: impl IntoElement, priority: usize) -> WindowDeferred {
+    WindowDeferred {
+        child: Some(child.into_any_element()),
+        priority,
+    }
+}
+
+impl Element for WindowDeferred {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let layout = self.child.as_mut().unwrap().request_layout(window, cx);
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        let child = self.child.take().unwrap();
+        window.defer_draw(child, Point::default(), self.priority, None);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+}
+
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let layer_registry = layers::registry(window, cx);
@@ -1118,6 +1183,8 @@ impl RenderOnce for Dialog {
                     .debug_selector(|| "dialog-footer".into())
                     .flex_none()
                     .min_w_0()
+                    .flex()
+                    .items_center()
                     .when(sheet, |el| {
                         el.px(px(tokens::sheet::PADDING_X))
                             .py(px(tokens::sheet::FOOTER_PADDING_Y))
@@ -1130,6 +1197,7 @@ impl RenderOnce for Dialog {
                     .on_scroll(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()
+                            .w_full()
                             .flex()
                             .items_center()
                             .justify_end()
@@ -1255,7 +1323,7 @@ impl RenderOnce for Dialog {
             .when(draggable && self.open, |el| {
                 el.child(drag_events(state, client, self.overflow))
             });
-        deferred(overlay).with_priority(priority).into_any_element()
+        window_deferred(overlay, priority).into_any_element()
     }
 }
 
@@ -1316,6 +1384,37 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         let panel = view.debug_bounds("dialog-panel").unwrap();
         assert_eq!(panel, view.debug_bounds("dialog-overlay").unwrap());
+    }
+
+    #[gpui::test]
+    fn nested_dialog_centers_on_the_window(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div().w(px(60.)).h(px(40.)).pl(px(120.)).pt(px(80.)).child(
+                        el_dialog()
+                            .id("nested")
+                            .open(true)
+                            .floating()
+                            .align_center(true)
+                            .width(320.)
+                            .title("Nested")
+                            .child("Body"),
+                    ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = view.debug_bounds("dialog-panel").unwrap();
+        assert!((panel.center().x - px(400.)).abs() < px(2.));
+        assert!((panel.center().y - px(300.)).abs() < px(2.));
     }
 
     #[gpui::test]

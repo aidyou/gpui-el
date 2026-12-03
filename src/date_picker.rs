@@ -1701,7 +1701,7 @@ fn render_range_control(
     let bg = if disabled {
         rgb(theme.fill(crate::theme::Fill::Light))
     } else {
-        rgb(theme.background())
+        rgb(theme.control_background())
     };
     let start_placeholder = props
         .start_placeholder

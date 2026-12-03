@@ -547,7 +547,7 @@ impl Render for FilePickerDialog {
                 .rounded(px(8.))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
-                .bg(rgb(theme.background()))
+                .bg(rgb(theme.overlay_background()))
                 .shadow_md()
                 .child(input)
                 .into_any_element()
@@ -715,8 +715,8 @@ impl Render for FilePickerDialog {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(up)
                     .child(search)
+                    .child(up)
                     .child(div().flex_1().min_w_0().child(self.render_breadcrumb(cx))),
             )
             .child(
@@ -1144,7 +1144,6 @@ impl RenderOnce for FilePicker {
                 .modal(true)
                 .floating()
                 .align_center(true)
-                .inset(0.)
                 .width(width)
                 .title(title)
                 .close_on_press_escape(false)
