@@ -21,9 +21,16 @@ use std::collections::HashMap;
 use gpui::{App, AppContext, BorrowAppContext, Entity, Global, Subscription, Window, WindowId};
 
 /// Priority of poppers that are not owned by a modal.
-const POPPER_BASE: usize = 10;
+///
+/// Keep this above the host's own dialog layers. The Stayer desktop draws its
+/// forms with a host dialog whose deferred priority starts at 10; an
+/// unowned popup that ties with that layer can be painted underneath it.
+const POPPER_BASE: usize = 100;
 /// Priority of the first modal in a window.
-const MODAL_BASE: usize = 20;
+///
+/// This stays above the unowned popper band so a modal still covers a popup
+/// that was already open when the modal appeared.
+const MODAL_BASE: usize = 1_000;
 /// Space reserved for one modal and every layer opened inside it.
 const STEP: usize = 1_000_000;
 /// Messages and notifications stay above every modal band.
@@ -325,6 +332,17 @@ mod tests {
         assert!(layers.popup_priority(popup) < layers.modal_priority(modal));
         let inside = layers.capture_popup();
         assert!(layers.popup_priority(inside) > layers.modal_priority(modal));
+    }
+
+    #[test]
+    fn unowned_popups_sit_above_host_dialog_layers() {
+        let mut layers = LayerRegistry::default();
+        for _ in 0..9 {
+            let popup = layers.capture_popup();
+            // Host dialogs start at priority 10 and grow with their stack.
+            assert!(layers.popup_priority(popup) > 10);
+            assert!(layers.popup_priority(popup) < MODAL_BASE);
+        }
     }
 
     #[test]
