@@ -21,6 +21,14 @@ file_picker:
   cancel: Cancel
   empty: No matching files
   error: Cannot read this folder
+  search: Search this folder
+  places: Places
+  home: Home
+  desktop: Desktop
+  documents: Documents
+  downloads: Downloads
+  computer: Computer
+  loading: Loading…
 avatar:
   label: Avatar
   group_label: Avatar group

@@ -95,6 +95,14 @@ struct FilePickerMessages {
     cancel: String,
     empty: String,
     error: String,
+    search: String,
+    places: String,
+    home: String,
+    desktop: String,
+    documents: String,
+    downloads: String,
+    computer: String,
+    loading: String,
 }
 
 #[derive(Deserialize)]
@@ -587,6 +595,14 @@ impl Messages {
                 cancel: "Cancel".into(),
                 empty: "No matching files".into(),
                 error: "Cannot read this folder".into(),
+                search: "Search this folder".into(),
+                places: "Places".into(),
+                home: "Home".into(),
+                desktop: "Desktop".into(),
+                documents: "Documents".into(),
+                downloads: "Downloads".into(),
+                computer: "Computer".into(),
+                loading: "Loading…".into(),
             },
             avatar: AvatarMessages {
                 label: "Avatar".into(),
@@ -743,6 +759,30 @@ impl Locale {
     }
     pub(crate) fn file_picker_error(self) -> &'static str {
         &self.messages().file_picker.error
+    }
+    pub(crate) fn file_picker_search(self) -> &'static str {
+        &self.messages().file_picker.search
+    }
+    pub(crate) fn file_picker_places(self) -> &'static str {
+        &self.messages().file_picker.places
+    }
+    pub(crate) fn file_picker_home(self) -> &'static str {
+        &self.messages().file_picker.home
+    }
+    pub(crate) fn file_picker_desktop(self) -> &'static str {
+        &self.messages().file_picker.desktop
+    }
+    pub(crate) fn file_picker_documents(self) -> &'static str {
+        &self.messages().file_picker.documents
+    }
+    pub(crate) fn file_picker_downloads(self) -> &'static str {
+        &self.messages().file_picker.downloads
+    }
+    pub(crate) fn file_picker_computer(self) -> &'static str {
+        &self.messages().file_picker.computer
+    }
+    pub(crate) fn file_picker_loading(self) -> &'static str {
+        &self.messages().file_picker.loading
     }
     pub(crate) fn avatar_label(self) -> &'static str {
         &self.messages().avatar.label

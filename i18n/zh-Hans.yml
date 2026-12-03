@@ -21,6 +21,14 @@ file_picker:
   cancel: 取消
   empty: 没有匹配的文件
   error: 无法读取此目录
+  search: 搜索此目录
+  places: 位置
+  home: 主目录
+  desktop: 桌面
+  documents: 文档
+  downloads: 下载
+  computer: 此电脑
+  loading: 加载中…
 avatar:
   label: 头像
   group_label: 头像组

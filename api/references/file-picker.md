@@ -5,11 +5,12 @@
 Use `el_file_picker` when a form action needs to choose a file or directory and
 must start in a caller directory or restrict file extensions. The platform
 prompt used by GPUI only accepts files/directories, multiple and a prompt, so it
-cannot express those two requirements; this component browses the filesystem
-inside a native `gpui-el` dialog instead.
+cannot express those two requirements; this component opens a native modal
+dialog window with a file browser.
 
-The component renders a button. Clicking it opens a modal browser; the host owns
-the result through `onpick`.
+The component renders a button. Clicking it opens the browser; the host owns the
+result through `onpick`. The modal dialog owns the parent interaction, so the
+window behind it cannot be edited while the picker is open.
 
 ```rust
 use gpui_el::el_file_picker;
@@ -29,7 +30,7 @@ let project = el_file_picker()
     });
 ```
 
-File mode with an extension filter:
+File mode with an extension filter and multi-select:
 
 ```rust
 use gpui_el::el_file_picker;
@@ -37,6 +38,7 @@ use gpui_el::el_file_picker;
 let config = el_file_picker()
     .id("config-file")
     .files()
+    .multiple(true)
     .extensions(["toml", ".json"])
     .initial_directory("/home/me/projects/app")
     .onpick(|paths, _, _| println!("{paths:?}"));
@@ -47,28 +49,36 @@ let config = el_file_picker()
 | Builder | Type / default | Behavior |
 | --- | --- | --- |
 | `el_file_picker()`, `FilePicker::new()` | — | Creates the trigger button. Set `.id()` when more than one renders. |
-| `id` | `ElementId` | Keys the open state, selected paths and dialog rows. |
+| `id` | `ElementId` | Trigger button identity. Each open creates its own browser state. |
 | `label` | `SharedString` | Trigger text; defaults to the localized "Choose file/folder". |
 | `title` | `SharedString` | Dialog title; defaults to the localized "Select a file/folder". |
 | `mode` / `files()` / `directories()` | `FilePickerMode::Files` | Files returns selected files; directories returns the directory currently open. |
-| `initial_directory` | `impl Into<PathBuf>` | Directory used the first time the dialog opens. A file path uses its parent; a missing path falls back to the process directory. |
+| `initial_directory` | `impl Into<PathBuf>` | Directory used when the dialog opens. A file path uses its parent; a missing path falls back to the process directory. |
 | `extensions` | `IntoIterator<Item = impl Into<String>>` | File-mode allow list. A leading dot is optional; an empty list shows every file. Directories are always shown. |
-| `multiple` | `bool` · `false` | Allows toggling more than one file. Directory mode always returns one path. |
-| `width` | `f32` · `560` | Dialog width in logical pixels. |
-| `onpick` | `Fn(Vec<PathBuf>, &mut Window, &mut App)` | Confirmed paths; the picker closes before the handler runs. |
+| `multiple` | `bool` · `false` | Allows Shift/Ctrl/Cmd multi-select and toggling more than one file. Directory mode always returns one path. |
+| `width` | `f32` · `760` | Dialog width in logical pixels. |
+| `onpick` | `Fn(Vec<PathBuf>, &mut Window, &mut App)` | Confirmed paths; the picker closes after the handler accepts. |
 
-## Behavior
+## Browser
 
-- The first open starts in `initial_directory`; later opens resume the last
-  directory.
-- Clicking a directory navigates into it. Clicking a file toggles it (or
-  replaces the selection when `multiple(false)`).
+- **Places** lists Home, Desktop, Documents, Downloads and the filesystem root
+  when those directories exist. `XDG_*` values are used on Linux when present.
+- The **breadcrumb** shows every ancestor; click one to navigate there.
+- **Search** filters recursively below the current directory, with a bounded
+  depth/result count. Clearing the field returns to the current directory.
+- **Double-click** a directory to enter it; double-click a file to select and
+  confirm it. A single click focuses/selects without leaving the directory.
+- **Shift+click** extends a range from the last anchor. **Ctrl+click** on
+  Windows/Linux and **Cmd+click** on macOS toggles one file.
+- Keyboard: Up/Down move the focused row, Home/End jump, Enter enters a
+  directory or confirms a file, Space toggles selection, Backspace goes up (or
+  clears a search), Alt+Up goes up, and Escape clears a search before the
+  dialog's own dismiss path runs.
 - Hidden dotfiles and dot-directories are omitted.
+- Directory reads and recursive searches run on GPUI's background executor. A
+  navigation or query change invalidates the previous read, so a slow folder
+  cannot replace a newer result.
 - Confirming a directory returns the directory currently open, so navigate into
   the target folder and press Select.
-- The dialog is a `gpui-el` modal, so it uses the library's layer registry and
-  remains above host dialog surfaces.
-- Directory reads are synchronous. Very large or network-mounted directories
-  block the UI while they are listed.
 
 [Source](../../src/file_picker.rs)

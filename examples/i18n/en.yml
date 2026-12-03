@@ -779,4 +779,9 @@ rate_fair: Fair
 rate_good: Good
 rate_excellent: Excellent
 
-file_picker_intro: Native in-window file and directory picker with an initial directory and file extension filtering.\nfile_picker_page: FilePicker\nfile_picker_directory: Directory picker\nfile_picker_file: File picker with extensions\nfile_picker_result: "Selected: {value}"\n
+file_picker_intro: Native modal file and directory picker with places, a clickable breadcrumb, recursive search, multi-select and keyboard navigation.
+file_picker_page: FilePicker
+file_picker_directory: Directory picker
+file_picker_file: File picker with extensions
+file_picker_result: "Selected: {value}"
+

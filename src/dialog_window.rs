@@ -600,7 +600,8 @@ mod tests {
         assert!(builder.footer.is_none());
         assert_eq!(positive(builder.width, 460.), 460.);
         assert_eq!(positive(builder.height, 220.), 160.);
-        assert!(!builder.titlebar(false).custom_titlebar);
+        let builder = builder.titlebar(false);
+        assert!(!builder.custom_titlebar);
         let builder = builder
             .auto_close(false)
             .dismissible(false)

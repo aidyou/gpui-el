@@ -779,4 +779,9 @@ rate_fair: 一般
 rate_good: 满意
 rate_excellent: 惊喜
 
-file_picker_intro: 原生窗口内文件/目录选择器，支持初始目录与文件扩展名过滤。\nfile_picker_page: FilePicker 文件选择\nfile_picker_directory: 目录选择\nfile_picker_file: 带扩展名过滤的文件选择\nfile_picker_result: "已选择：{value}"\n
+file_picker_intro: 原生模态文件/目录选择器，包含位置侧栏、可点击面包屑、递归搜索、多选与键盘导航。
+file_picker_page: FilePicker 文件选择
+file_picker_directory: 目录选择
+file_picker_file: 带扩展名过滤的文件选择
+file_picker_result: "已选择：{value}"
+

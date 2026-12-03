@@ -3009,8 +3009,8 @@ const FILE_PICKER: &[Row] = &[
     (
         "el_file_picker(), FilePicker::new, id, label",
         "ElementId / SharedString · call site / localized",
-        "Create a picker button. `label` is the trigger text; `title` names the dialog.",
-        "创建选择器按钮。`label` 是按钮文字，`title` 是对话框标题。",
+        "Create a picker button that opens a native modal browser. `label` is the trigger text; `title` names the window.",
+        "创建选择器按钮，点击打开原生模态浏览器。`label` 是按钮文字，`title` 是窗口标题。",
     ),
     (
         "files, directories, mode",
@@ -3032,9 +3032,15 @@ const FILE_PICKER: &[Row] = &[
     ),
     (
         "width",
-        "f32 · 560",
-        "Request the dialog width; the height follows the picker layout.",
-        "请求对话框宽度；高度随选择器布局调整。",
+        "f32 · 760",
+        "Request the window width; the browser keeps a fixed 560 px content height.",
+        "请求窗口宽度；浏览器内容高度固定为 560 px。",
+    ),
+    (
+        "browser",
+        "automatic",
+        "Places, clickable breadcrumb, recursive search, Shift/Ctrl/Cmd multi-select, double-click entry and keyboard navigation (Up/Down/Home/End/Enter/Space/Backspace/Alt+Up). Directory reads run on the background executor and stale results are discarded.",
+        "位置侧栏、可点击面包屑、递归搜索、Shift/Ctrl/Cmd 多选、双击进入以及键盘导航（Up/Down/Home/End/Enter/Space/Backspace/Alt+Up）。目录读取在后台执行，过期结果会被丢弃。",
     ),
     (
         "onpick",

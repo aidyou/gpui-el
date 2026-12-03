@@ -2,21 +2,24 @@
 //!
 //! GPUI's platform prompt only exposes files/directories/multiple/prompt, so it
 //! cannot start in a caller directory or restrict file types. This component
-//! keeps that contract in-window: a button opens a dialog browsing the local
-//! filesystem, the dialog starts at `initial_directory`, and file mode filters
-//! entries by extension.
+//! opens a native modal dialog window with a file browser: places, a clickable
+//! breadcrumb, search, keyboard navigation and modifier-assisted multi-select.
 
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    time::Duration,
 };
 
 use gpui::{
-    App, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
+    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, Hsla, IntoElement, KeyDownEvent,
+    Render, RenderOnce, ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{Locale, Theme, el_button, el_dialog, el_icon, theme::Fill};
+use crate::{
+    DialogWindowState, Locale, Theme, el_button, el_dialog_window, el_icon, el_input, theme::Fill,
+};
 
 /// What the picker returns when the user confirms.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -34,85 +37,643 @@ type PickHandler = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
 #[derive(Clone)]
 struct Entry {
     path: PathBuf,
-    name: SharedString,
+    /// File name for the current directory, or a root-relative path for search
+    /// results so two files with the same name stay distinguishable.
+    name: String,
     is_dir: bool,
 }
 
-#[derive(Default)]
-struct FilePickerState {
-    open: bool,
-    initialized: bool,
-    current: PathBuf,
-    entries: Vec<Entry>,
-    selected: Vec<PathBuf>,
-    error: Option<SharedString>,
+#[derive(Clone)]
+struct Location {
+    label: SharedString,
+    path: PathBuf,
 }
 
-impl FilePickerState {
-    fn initialize(&mut self, initial: Option<&Path>, extensions: &[String], locale: Locale) {
-        if self.initialized {
-            return;
-        }
-        self.initialized = true;
-        self.current = resolve_initial(initial);
-        self.reload(extensions, locale);
+#[derive(Clone)]
+struct DialogSpec {
+    mode: FilePickerMode,
+    initial: Option<PathBuf>,
+    extensions: Vec<String>,
+    multiple: bool,
+    onpick: Option<PickHandler>,
+}
+
+struct FilePickerDialog {
+    mode: FilePickerMode,
+    extensions: Vec<String>,
+    multiple: bool,
+    onpick: Option<PickHandler>,
+    current: PathBuf,
+    entries: Vec<Entry>,
+    selected: BTreeSet<PathBuf>,
+    focused: Option<usize>,
+    anchor: Option<usize>,
+    query: SharedString,
+    loading: bool,
+    error: Option<SharedString>,
+    generation: u64,
+    task: Option<Task<()>>,
+    locations: Vec<Location>,
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    focus_pending: bool,
+}
+
+impl FilePickerDialog {
+    fn new(cx: &mut gpui::Context<Self>, spec: DialogSpec) -> Self {
+        let current = resolve_initial(spec.initial.as_deref());
+        let locations = common_locations(Locale::current(cx));
+        let mut this = Self {
+            mode: spec.mode,
+            extensions: spec.extensions,
+            multiple: spec.multiple,
+            onpick: spec.onpick,
+            current,
+            entries: Vec::new(),
+            selected: BTreeSet::new(),
+            focused: None,
+            anchor: None,
+            query: SharedString::default(),
+            loading: true,
+            error: None,
+            generation: 0,
+            task: None,
+            locations,
+            scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            focus_pending: true,
+        };
+        this.load(cx, false);
+        this
     }
 
-    fn reload(&mut self, extensions: &[String], locale: Locale) {
+    /// Drops the previous read so a slow directory or search cannot replace a
+    /// newer result. The task handle also cancels the old background job.
+    fn load(&mut self, cx: &mut gpui::Context<Self>, debounce: bool) {
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        let current = self.current.clone();
+        let extensions = self.extensions.clone();
+        let query = self.query.trim().to_string();
+        let mode = self.mode;
+        let locale = Locale::current(cx);
+        self.loading = true;
         self.error = None;
-        let mut entries = Vec::new();
-        match std::fs::read_dir(&self.current) {
-            Ok(read) => {
-                for entry in read.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name.starts_with('.') {
-                        continue;
+        let task = cx.spawn(async move |this, cx| {
+            if debounce {
+                cx.background_executor()
+                    .timer(Duration::from_millis(140))
+                    .await;
+            }
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match mode {
+                        FilePickerMode::Directories => list_entries(&current, &extensions, true),
+                        FilePickerMode::Files if query.is_empty() => {
+                            list_entries(&current, &extensions, false)
+                        }
+                        FilePickerMode::Files => search_entries(&current, &query, &extensions),
                     }
-                    let path = entry.path();
-                    let is_dir = path.is_dir();
-                    if !is_dir && !matches_extension(&path, extensions) {
-                        continue;
-                    }
-                    entries.push(Entry {
-                        path,
-                        name: name.into(),
-                        is_dir,
-                    });
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
                 }
-            }
-            Err(_) => {
-                self.error = Some(locale.file_picker_error().into());
-            }
-        }
-        entries.sort_by(|a, b| {
-            b.is_dir
-                .cmp(&a.is_dir)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                this.loading = false;
+                match result {
+                    Ok(entries) => {
+                        this.entries = entries;
+                        this.error = None;
+                        this.selected.retain(|selected| {
+                            this.entries.iter().any(|entry| &entry.path == selected)
+                        });
+                        this.focused = if this.entries.is_empty() {
+                            None
+                        } else {
+                            this.focused
+                                .map(|index| index.min(this.entries.len() - 1))
+                                .or(Some(0))
+                        };
+                    }
+                    Err(_) => {
+                        this.entries.clear();
+                        this.focused = None;
+                        this.error = Some(locale.file_picker_error().into());
+                    }
+                }
+                cx.notify();
+            });
         });
-        self.entries = entries;
-        self.selected
-            .retain(|selected| selected.parent() == Some(self.current.as_path()));
+        self.task = Some(task);
+        cx.notify();
     }
 
-    fn navigate(&mut self, path: PathBuf, extensions: &[String], locale: Locale) {
+    fn navigate(&mut self, path: PathBuf, cx: &mut gpui::Context<Self>) {
         if !path.is_dir() {
             return;
         }
-        self.current = path;
+        let current = std::fs::canonicalize(&path).unwrap_or(path);
+        if current == self.current && self.query.is_empty() {
+            return;
+        }
+        self.current = current;
+        self.query = SharedString::default();
         self.selected.clear();
-        self.reload(extensions, locale);
+        self.focused = None;
+        self.anchor = None;
+        self.load(cx, false);
     }
 
-    fn select(&mut self, path: PathBuf, multiple: bool) {
-        if multiple {
-            if let Some(index) = self.selected.iter().position(|selected| selected == &path) {
-                self.selected.remove(index);
-            } else {
-                self.selected.push(path);
-            }
-        } else {
-            self.selected = vec![path];
+    fn go_up(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(parent) = self.current.parent() {
+            self.navigate(parent.to_path_buf(), cx);
         }
+    }
+
+    fn set_query(&mut self, query: SharedString, cx: &mut gpui::Context<Self>) {
+        if self.query == query {
+            return;
+        }
+        self.query = query;
+        self.selected.clear();
+        self.focused = None;
+        self.anchor = None;
+        self.load(cx, true);
+    }
+
+    fn move_focus(&mut self, delta: isize, cx: &mut gpui::Context<Self>) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let next = match self.focused {
+            Some(index) => (index as isize + delta)
+                .clamp(0, self.entries.len().saturating_sub(1) as isize)
+                as usize,
+            None if delta >= 0 => 0,
+            None => self.entries.len() - 1,
+        };
+        self.focused = Some(next);
+        self.scroll.scroll_to_item(next);
+        cx.notify();
+    }
+
+    fn focus_entry(&mut self, index: usize, cx: &mut gpui::Context<Self>) {
+        self.focused = Some(index);
+        self.scroll.scroll_to_item(index);
+        cx.notify();
+    }
+
+    fn toggle_selection(&mut self, index: usize, cx: &mut gpui::Context<Self>) {
+        let Some(entry) = self.entries.get(index) else {
+            return;
+        };
+        if entry.is_dir {
+            self.anchor = Some(index);
+            self.focus_entry(index, cx);
+            return;
+        }
+        if !self.multiple {
+            self.selected.clear();
+            self.selected.insert(entry.path.clone());
+        } else if !self.selected.remove(&entry.path) {
+            self.selected.insert(entry.path.clone());
+        }
+        self.anchor = Some(index);
+        self.focus_entry(index, cx);
+    }
+
+    fn select_range(&mut self, index: usize, cx: &mut gpui::Context<Self>) {
+        let anchor = self.anchor.unwrap_or(index);
+        let (start, end) = if anchor <= index {
+            (anchor, index)
+        } else {
+            (index, anchor)
+        };
+        self.selected.clear();
+        for entry in &self.entries[start..=end.min(self.entries.len() - 1)] {
+            if !entry.is_dir {
+                self.selected.insert(entry.path.clone());
+            }
+        }
+        self.focus_entry(index, cx);
+    }
+
+    fn activate_focused(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let Some(index) = self.focused else {
+            return;
+        };
+        let Some(entry) = self.entries.get(index).cloned() else {
+            return;
+        };
+        if entry.is_dir {
+            self.navigate(entry.path, cx);
+        } else if self.multiple {
+            self.toggle_selection(index, cx);
+        } else {
+            self.selected.clear();
+            self.selected.insert(entry.path);
+            self.confirm(window, cx);
+        }
+    }
+
+    fn confirm(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> bool {
+        let picked = if self.mode == FilePickerMode::Directories {
+            vec![self.current.clone()]
+        } else {
+            self.selected.iter().cloned().collect::<Vec<_>>()
+        };
+        if picked.is_empty() {
+            self.error = Some(Locale::current(cx).file_picker_empty().into());
+            cx.notify();
+            return false;
+        }
+        if let Some(handler) = self.onpick.clone() {
+            handler(picked, window, cx);
+        }
+        true
+    }
+
+    fn handle_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        match key {
+            "up" if modifiers.alt => self.go_up(cx),
+            "up" => self.move_focus(-1, cx),
+            "down" => self.move_focus(1, cx),
+            "home" => {
+                if !self.entries.is_empty() {
+                    self.focused = Some(0);
+                    self.scroll.scroll_to_item(0);
+                    cx.notify();
+                }
+            }
+            "end" => {
+                if !self.entries.is_empty() {
+                    let last = self.entries.len() - 1;
+                    self.focused = Some(last);
+                    self.scroll.scroll_to_item(last);
+                    cx.notify();
+                }
+            }
+            "enter" => self.activate_focused(window, cx),
+            "space" if self.focused.is_some() => {
+                if let Some(index) = self.focused {
+                    self.toggle_selection(index, cx);
+                }
+            }
+            "backspace" if self.query.is_empty() => self.go_up(cx),
+            "backspace" => self.set_query(SharedString::default(), cx),
+            "escape" if !self.query.is_empty() => {
+                self.set_query(SharedString::default(), cx);
+            }
+            // Escape with no query belongs to the dialog window's dismiss path.
+            "escape" => return,
+            _ => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn handle_entry_click(
+        &mut self,
+        index: usize,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(entry) = self.entries.get(index).cloned() else {
+            return;
+        };
+        self.focus.focus(window, cx);
+        if event.click_count() >= 2 {
+            if entry.is_dir {
+                self.navigate(entry.path, cx);
+            } else {
+                self.selected.clear();
+                self.selected.insert(entry.path);
+                self.anchor = Some(index);
+                self.confirm(window, cx);
+            }
+            return;
+        }
+        let modifiers = event.modifiers();
+        if modifiers.shift {
+            self.select_range(index, cx);
+        } else if modifiers.control || modifiers.platform {
+            self.toggle_selection(index, cx);
+        } else {
+            self.selected.clear();
+            if !entry.is_dir {
+                self.selected.insert(entry.path);
+            }
+            self.anchor = Some(index);
+            self.focus_entry(index, cx);
+        }
+    }
+
+    fn render_breadcrumb(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
+        let muted: Hsla = rgb(Theme::current(cx).secondary_text()).into();
+        let text: Hsla = rgb(Theme::current(cx).regular_text()).into();
+        let mut row = div().flex().flex_none().items_center().gap(px(2.));
+        let parts = breadcrumb_parts(&self.current);
+        let last = parts.len().saturating_sub(1);
+        for (index, (label, path)) in parts.into_iter().enumerate() {
+            if index > 0 {
+                row = row.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child("›"),
+                );
+            }
+            let active = index == last;
+            let view = cx.entity();
+            let target = path;
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("file-picker-crumb-{index}")))
+                    .flex_none()
+                    .max_w(px(180.))
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(if active { text } else { muted })
+                    .when(!active, |el| {
+                        el.cursor_pointer()
+                            .hover(move |style| style.text_color(text))
+                    })
+                    .child(label)
+                    .on_click(move |_, _, cx| {
+                        if !active {
+                            view.update(cx, |this, cx| this.navigate(target.clone(), cx));
+                        }
+                    }),
+            );
+        }
+        div()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .child(row)
+            .into_any_element()
+    }
+}
+
+impl Render for FilePickerDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        if self.focus_pending {
+            self.focus_pending = false;
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
+        }
+        let locale = Locale::current(cx);
+        let theme = Theme::current(cx);
+        let accent = theme.colors().brand;
+        let text: Hsla = rgb(theme.regular_text()).into();
+        let muted: Hsla = rgb(theme.secondary_text()).into();
+        let hover: Hsla = rgb(theme.fill(Fill::Light)).into();
+        let selected_bg = accent.opacity(0.12);
+        let focused_border = accent.opacity(0.55);
+
+        let query_input = el_input()
+            .id(ElementId::NamedChild(
+                std::sync::Arc::new(ElementId::Name("file-picker".into())),
+                "search".into(),
+            ))
+            .value(self.query.clone())
+            .placeholder(locale.file_picker_search())
+            .clearable(true)
+            .oninput(cx.processor(|this, value, _, cx| this.set_query(value, cx)));
+        let up = el_button()
+            .id("file-picker-up")
+            .label(locale.file_picker_up())
+            .icon(el_icon("ArrowUp"))
+            .onclick(cx.listener(|this, _, _, cx| this.go_up(cx)));
+
+        let mut sidebar = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(156.))
+            .min_h_0()
+            .gap(px(1.))
+            .pr(px(8.))
+            .border_r_1()
+            .border_color(rgb(theme.border_lighter()))
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(8.))
+                    .pb(px(4.))
+                    .text_size(px(11.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(muted)
+                    .child(locale.file_picker_places()),
+            );
+        for location in self.locations.clone() {
+            let active = location.path == self.current;
+            let view = cx.entity();
+            let path = location.path.clone();
+            sidebar = sidebar.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "file-picker-place-{}",
+                        location.label
+                    )))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(active, |el| el.bg(selected_bg))
+                    .hover(move |style| style.bg(hover))
+                    .child(
+                        el_icon("Folder")
+                            .size(14.)
+                            .color(if active { accent } else { muted }),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(if active { text } else { muted })
+                            .child(location.label.clone()),
+                    )
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |this, cx| this.navigate(path.clone(), cx));
+                    }),
+            );
+        }
+
+        let mut list = div()
+            .id("file-picker-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
+        if self.loading {
+            list = list.child(
+                div()
+                    .py(px(24.))
+                    .text_center()
+                    .text_size(px(12.))
+                    .text_color(muted)
+                    .child(locale.file_picker_loading()),
+            );
+        } else if let Some(error) = &self.error {
+            list = list.child(
+                div()
+                    .py(px(24.))
+                    .text_center()
+                    .text_size(px(12.))
+                    .text_color(theme.colors().danger)
+                    .child(error.clone()),
+            );
+        } else if self.entries.is_empty() {
+            list = list.child(
+                div()
+                    .py(px(24.))
+                    .text_center()
+                    .text_size(px(12.))
+                    .text_color(muted)
+                    .child(locale.file_picker_empty()),
+            );
+        }
+        for (index, entry) in self.entries.iter().cloned().enumerate() {
+            let row_selected = self.selected.contains(&entry.path);
+            let row_focused = self.focused == Some(index);
+            let view = cx.entity();
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("file-picker-row-{index}")))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if row_focused {
+                        focused_border
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .cursor_pointer()
+                    .when(row_selected, |el| el.bg(selected_bg))
+                    .hover(move |style| style.bg(hover))
+                    .child(
+                        el_icon(if entry.is_dir { "Folder" } else { "Document" })
+                            .size(14.)
+                            .color(if entry.is_dir { accent } else { text }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(text)
+                            .child(entry.name.clone()),
+                    )
+                    .when(entry.is_dir, |el| {
+                        el.child(el_icon("ArrowRight").size(12.).color(muted))
+                    })
+                    .on_click(move |event, window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.handle_entry_click(index, event, window, cx);
+                        });
+                    }),
+            );
+        }
+
+        div()
+            .id("file-picker-dialog")
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .track_focus(&self.focus)
+            .focusable()
+            .tab_stop(true)
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.handle_key(event, window, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(query_input)
+                    .child(up),
+            )
+            .child(self.render_breadcrumb(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(8.))
+                    .child(sidebar)
+                    .child(list),
+            )
+    }
+}
+
+struct FilePickerFooter {
+    dialog: Entity<FilePickerDialog>,
+}
+
+impl FilePickerFooter {
+    fn new(dialog: Entity<FilePickerDialog>) -> Self {
+        Self { dialog }
+    }
+}
+
+impl Render for FilePickerFooter {
+    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let locale = Locale::current(cx);
+        let cancel_dialog = self.dialog.clone();
+        let confirm_dialog = self.dialog.clone();
+        let cancel = el_button()
+            .id("file-picker-cancel")
+            .label(locale.file_picker_cancel())
+            .onclick(move |_, window, _| {
+                let _ = &cancel_dialog;
+                window.remove_window();
+            });
+        let confirm = el_button()
+            .id("file-picker-confirm")
+            .primary()
+            .label(locale.file_picker_select())
+            .onclick(move |_, window, cx| {
+                let accepted = confirm_dialog.update(cx, |dialog, cx| dialog.confirm(window, cx));
+                if accepted {
+                    window.remove_window();
+                }
+            });
+        div()
+            .flex()
+            .w_full()
+            .justify_end()
+            .gap(px(8.))
+            .child(cancel)
+            .child(confirm)
     }
 }
 
@@ -160,7 +721,166 @@ fn matches_extension(path: &Path, extensions: &[String]) -> bool {
         .is_some_and(|extension| extensions.iter().any(|allowed| allowed == &extension))
 }
 
-/// A button that opens an in-window file or directory browser.
+fn list_entries(
+    current: &Path,
+    extensions: &[String],
+    directories_only: bool,
+) -> Result<Vec<Entry>, ()> {
+    let read = std::fs::read_dir(current).map_err(|_| ())?;
+    let mut entries = Vec::new();
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let is_dir = path.is_dir();
+        if directories_only && !is_dir {
+            continue;
+        }
+        if !is_dir && !matches_extension(&path, extensions) {
+            continue;
+        }
+        entries.push(Entry { path, name, is_dir });
+    }
+    sort_entries(&mut entries);
+    Ok(entries)
+}
+
+fn search_entries(root: &Path, query: &str, extensions: &[String]) -> Result<Vec<Entry>, ()> {
+    let needle = query.to_ascii_lowercase();
+    if needle.is_empty() {
+        return list_entries(root, extensions, false);
+    }
+    // A bounded breadth-first walk keeps a search over a large tree from
+    // blocking the UI or accumulating an unbounded result list.
+    const MAX_RESULTS: usize = 300;
+    const MAX_DEPTH: usize = 8;
+    const MAX_VISITED: usize = 4_000;
+    let mut results = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut visited = 0usize;
+    while let Some((directory, depth)) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            visited += 1;
+            if visited > MAX_VISITED || results.len() >= MAX_RESULTS {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let is_dir = path.is_dir();
+            let matches = name.to_ascii_lowercase().contains(&needle);
+            if is_dir {
+                if matches || depth == 0 {
+                    results.push(Entry {
+                        name: relative_label(root, &path),
+                        path: path.clone(),
+                        is_dir: true,
+                    });
+                }
+                if depth < MAX_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+            } else if matches && matches_extension(&path, extensions) {
+                results.push(Entry {
+                    name: relative_label(root, &path),
+                    path,
+                    is_dir: false,
+                });
+            }
+        }
+        if results.len() >= MAX_RESULTS {
+            break;
+        }
+    }
+    sort_entries(&mut results);
+    Ok(results)
+}
+
+fn relative_label(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+fn sort_entries(entries: &mut [Entry]) {
+    entries.sort_by(|a, b| {
+        b.is_dir.cmp(&a.is_dir).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
+    });
+}
+
+fn breadcrumb_parts(path: &Path) -> Vec<(SharedString, PathBuf)> {
+    let mut parts: Vec<_> = path
+        .ancestors()
+        .map(|ancestor| {
+            let label = ancestor
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| ancestor.display().to_string());
+            (SharedString::from(label), ancestor.to_path_buf())
+        })
+        .collect();
+    parts.reverse();
+    parts
+}
+
+fn common_locations(locale: Locale) -> Vec<Location> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let mut locations = Vec::new();
+    let mut push = |path: PathBuf, label: &str| {
+        if path.is_dir() && !locations.iter().any(|entry: &Location| entry.path == path) {
+            locations.push(Location {
+                label: SharedString::from(label.to_string()),
+                path,
+            });
+        }
+    };
+    if let Some(home) = home {
+        push(home.clone(), locale.file_picker_home());
+        for (variable, folder, label) in [
+            ("XDG_DESKTOP_DIR", "Desktop", locale.file_picker_desktop()),
+            (
+                "XDG_DOCUMENTS_DIR",
+                "Documents",
+                locale.file_picker_documents(),
+            ),
+            (
+                "XDG_DOWNLOAD_DIR",
+                "Downloads",
+                locale.file_picker_downloads(),
+            ),
+        ] {
+            let path = std::env::var_os(variable)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .unwrap_or_else(|| home.join(folder));
+            push(path, label);
+        }
+        #[cfg(windows)]
+        if let Some(drive) = home.ancestors().last() {
+            push(drive.to_path_buf(), locale.file_picker_computer());
+        }
+    }
+    #[cfg(not(windows))]
+    push(PathBuf::from("/"), locale.file_picker_computer());
+    locations
+}
+
+/// A button that opens a native file or directory browser.
 #[derive(IntoElement)]
 #[must_use]
 pub struct FilePicker {
@@ -198,7 +918,7 @@ impl FilePicker {
             initial_directory: None,
             extensions: Vec::new(),
             multiple: false,
-            width: 560.,
+            width: 760.,
             onpick: None,
         }
     }
@@ -273,253 +993,104 @@ impl FilePicker {
 }
 
 impl RenderOnce for FilePicker {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let locale = Locale::current(cx);
-        let theme = Theme::current(cx);
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| FilePickerState::default());
-        let open = state.read(cx).open;
-        let current = state.read(cx).current.clone();
-        let entries = state.read(cx).entries.clone();
-        let selected = state.read(cx).selected.clone();
-        let error = state.read(cx).error.clone();
-        let mode = self.mode;
-        let multiple = self.multiple;
-        let extensions = self.extensions.clone();
-        let initial = self.initial_directory.clone();
         let label = self.label.unwrap_or_else(|| {
-            if mode == FilePickerMode::Directories {
+            if self.mode == FilePickerMode::Directories {
                 locale.file_picker_open_directory().into()
             } else {
                 locale.file_picker_open_file().into()
             }
         });
         let title = self.title.unwrap_or_else(|| {
-            if mode == FilePickerMode::Directories {
+            if self.mode == FilePickerMode::Directories {
                 locale.file_picker_title_directory().into()
             } else {
                 locale.file_picker_title_file().into()
             }
         });
-        let accent = theme.colors().brand;
-        let text: Hsla = rgb(theme.regular_text()).into();
-        let muted: Hsla = rgb(theme.secondary_text()).into();
-        let hover: Hsla = rgb(theme.fill(Fill::Light)).into();
-        let selected_bg = accent.opacity(0.12);
-
-        let trigger_state = state.clone();
-        let trigger_extensions = extensions.clone();
-        let trigger_initial = initial.clone();
-        let trigger = el_button()
-            .id(ElementId::NamedChild(
-                Arc::new(self.id.clone()),
-                "trigger".into(),
-            ))
+        let spec = DialogSpec {
+            mode: self.mode,
+            initial: self.initial_directory,
+            extensions: self.extensions,
+            multiple: self.multiple,
+            onpick: self.onpick,
+        };
+        let width = self.width;
+        el_button()
+            .id(self.id)
             .label(label)
-            .icon(el_icon(if mode == FilePickerMode::Directories {
+            .icon(el_icon(if self.mode == FilePickerMode::Directories {
                 "Folder"
             } else {
                 "Document"
             }))
             .onclick(move |_, window, cx| {
-                trigger_state.update(cx, |state, _| {
-                    state.open = true;
-                    state.initialize(trigger_initial.as_deref(), &trigger_extensions, locale);
-                });
-                window.refresh();
-            });
-
-        let cancel_state = state.clone();
-        let cancel = el_button()
-            .id(ElementId::NamedChild(
-                Arc::new(self.id.clone()),
-                "cancel".into(),
-            ))
-            .label(locale.file_picker_cancel())
-            .onclick(move |_, window, cx| {
-                cancel_state.update(cx, |state, _| {
-                    state.open = false;
-                    state.selected.clear();
-                });
-                window.refresh();
-            });
-
-        let confirm_state = state.clone();
-        let confirm_pick = self.onpick.clone();
-        let confirm = el_button()
-            .id(ElementId::NamedChild(
-                Arc::new(self.id.clone()),
-                "confirm".into(),
-            ))
-            .primary()
-            .label(locale.file_picker_select())
-            .disabled(mode == FilePickerMode::Files && selected.is_empty())
-            .onclick(move |_, window, cx| {
-                let picked = confirm_state.update(cx, |state, _| {
-                    let picked = if mode == FilePickerMode::Directories {
-                        vec![state.current.clone()]
-                    } else {
-                        state.selected.clone()
-                    };
-                    state.open = false;
-                    state.selected.clear();
-                    picked
-                });
-                if picked.is_empty() {
-                    return;
+                let dialog = cx.new(|cx| FilePickerDialog::new(cx, spec.clone()));
+                let footer = cx.new(|_| FilePickerFooter::new(dialog.clone()));
+                let state = cx.new(|_| DialogWindowState::default());
+                let body_dialog = dialog.clone();
+                let footer_dialog = footer.clone();
+                if let Err(error) = el_dialog_window(state)
+                    .title(title.clone())
+                    .modal(true)
+                    .size(width, 560.)
+                    .body(move |_, _| body_dialog.clone())
+                    .footer(move |_, _| footer_dialog.clone())
+                    .open(cx, window)
+                {
+                    // A picker without an active parent cannot open; keep the
+                    // failure out of the UI but available to the debug log.
+                    eprintln!("file picker could not open: {error}");
                 }
-                if let Some(handler) = &confirm_pick {
-                    handler(picked, window, cx);
-                }
-                window.refresh();
-            });
+            })
+    }
+}
 
-        let close_state = state.clone();
-        let close = move |window: &mut Window, cx: &mut App| {
-            close_state.update(cx, |state, _| {
-                state.open = false;
-                state.selected.clear();
-            });
-            window.refresh();
-        };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        let mut body = div().flex().flex_col().gap(px(8.)).h(px(360.));
-        let parent = current.parent().map(Path::to_path_buf);
-        let up_state = state.clone();
-        let up_extensions = extensions.clone();
-        let up = el_button()
-            .id(ElementId::NamedChild(
-                Arc::new(self.id.clone()),
-                "up".into(),
-            ))
-            .small()
-            .label(locale.file_picker_up())
-            .disabled(parent.is_none())
-            .onclick(move |_, window, cx| {
-                let Some(parent) = parent.clone() else {
-                    return;
-                };
-                up_state.update(cx, |state, _| {
-                    state.navigate(parent, &up_extensions, locale)
-                });
-                window.refresh();
-            });
-        let path_label = div()
-            .flex_1()
-            .min_w_0()
-            .text_size(px(12.))
-            .text_color(muted)
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(current.display().to_string());
-        let header = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .child(up)
-            .child(path_label);
-        body = body.child(header);
+    #[test]
+    fn extensions_are_normalized_and_filter_candidates() {
+        assert_eq!(
+            normalize_extensions([" .PNG ", "jpg", "", "."]),
+            ["png", "jpg"]
+        );
+        assert!(matches_extension(Path::new("a.PNG"), &["png".into()]));
+        assert!(!matches_extension(Path::new("a.txt"), &["png".into()]));
+        assert!(matches_extension(Path::new("a.txt"), &[]));
+    }
 
-        if let Some(error) = error {
-            body = body.child(
-                div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(theme.colors().danger)
-                    .child(error),
-            );
-        }
+    #[test]
+    #[cfg(unix)]
+    fn breadcrumb_starts_at_the_filesystem_root() {
+        let parts = breadcrumb_parts(Path::new("/home/user/project"));
+        assert_eq!(parts[0].1, PathBuf::from("/"));
+        assert_eq!(parts.last().map(|part| part.0.as_ref()), Some("project"));
+    }
 
-        let mut list = div()
-            .id(ElementId::NamedChild(
-                Arc::new(self.id.clone()),
-                "list".into(),
-            ))
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll();
-        if entries.is_empty() {
-            list = list.child(
-                div()
-                    .py(px(24.))
-                    .text_size(px(12.))
-                    .text_color(muted)
-                    .child(locale.file_picker_empty()),
-            );
-        }
-        for (index, entry) in entries.into_iter().enumerate() {
-            let row_state = state.clone();
-            let row_extensions = extensions.clone();
-            let row_selected = selected.iter().any(|path| path == &entry.path);
-            let row_id = ElementId::NamedChild(
-                Arc::new(self.id.clone()),
-                SharedString::from(format!("row-{index}")),
-            );
-            list = list.child(
-                div()
-                    .id(row_id)
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .when(row_selected, |el| el.bg(selected_bg))
-                    .hover(move |style| style.bg(hover))
-                    .child(
-                        el_icon(if entry.is_dir { "Folder" } else { "Document" })
-                            .size(14.)
-                            .color(text),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(12.))
-                            .text_color(text)
-                            .child(entry.name.clone()),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let path = entry.path.clone();
-                        row_state.update(cx, |state, _| {
-                            if entry.is_dir {
-                                state.navigate(path, &row_extensions, locale);
-                            } else {
-                                state.select(path, multiple);
-                            }
-                        });
-                        window.refresh();
-                    }),
-            );
-        }
-        body = body.child(list);
+    #[test]
+    fn list_entries_puts_directories_first_and_honors_filters() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("folder")).unwrap();
+        std::fs::write(temp.path().join("note.txt"), "x").unwrap();
+        std::fs::write(temp.path().join("image.PNG"), "x").unwrap();
+        let entries = list_entries(temp.path(), &["png".into()], false).unwrap();
+        assert_eq!(entries[0].name, "folder");
+        assert!(entries.iter().any(|entry| entry.name == "image.PNG"));
+        assert!(!entries.iter().any(|entry| entry.name == "note.txt"));
+    }
 
-        let footer = div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(8.))
-            .child(cancel)
-            .child(confirm);
-
-        div().child(trigger).child(
-            el_dialog()
-                .id(ElementId::NamedChild(
-                    Arc::new(self.id.clone()),
-                    "dialog".into(),
-                ))
-                .open(open)
-                .title(title)
-                .width(self.width)
-                .child(body)
-                .footer(footer)
-                .onclose(close),
-        )
+    #[test]
+    fn search_finds_nested_files_and_keeps_relative_labels() {
+        let temp = tempfile::tempdir().unwrap();
+        let nested = temp.path().join("src").join("ui");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("main.rs"), "fn main() {}").unwrap();
+        let entries = search_entries(temp.path(), "main", &["rs".into()]).unwrap();
+        let entry = entries.iter().find(|entry| entry.name.ends_with("main.rs"));
+        assert!(entry.is_some_and(|entry| !entry.is_dir));
+        assert!(entry.unwrap().name.contains("src"));
     }
 }
