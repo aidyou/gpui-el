@@ -1630,7 +1630,11 @@ impl RenderOnce for Input {
         } else {
             border
         };
+        // Keep the field lifted off the near-black dark sheet, matching the
+        // desktop's previous native inputs. Light fields stay white.
         let bg = if disabled {
+            rgb(theme.fill(crate::theme::Fill::Lighter))
+        } else if theme.dark {
             rgb(theme.fill(crate::theme::Fill::Light))
         } else {
             rgb(theme.background())
