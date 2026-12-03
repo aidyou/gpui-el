@@ -27,7 +27,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, MouseButton, Pixels, Point,
+    AnyElement, App, Bounds, ElementId, FocusHandle, Hsla, IntoElement, MouseButton, Pixels, Point,
     RenderOnce, SharedString, Window, canvas, deferred, div, point, prelude::*, px, rgb,
 };
 
@@ -76,6 +76,10 @@ pub struct Dialog {
     reserved_right: Option<f32>,
     chrome_inset: Option<f32>,
     backdrop_radius: Option<f32>,
+    background: Option<Hsla>,
+    radius: Option<f32>,
+    border: bool,
+    title_divider: bool,
     fullscreen: bool,
     align_center: bool,
     center: bool,
@@ -120,6 +124,10 @@ impl Default for Dialog {
             reserved_right: None,
             chrome_inset: None,
             backdrop_radius: None,
+            background: None,
+            radius: None,
+            border: false,
+            title_divider: false,
             fullscreen: false,
             align_center: false,
             center: false,
@@ -237,6 +245,31 @@ impl Dialog {
     /// Rounds the backdrop to match a rounded host window surface.
     pub fn backdrop_radius(mut self, radius: f32) -> Self {
         self.backdrop_radius = Some(radius.max(0.));
+        self
+    }
+
+    /// Overrides the dialog surface color.
+    pub fn background(mut self, color: impl Into<Hsla>) -> Self {
+        self.background = Some(color.into());
+        self
+    }
+
+    /// Overrides the floating-card corner radius.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius.max(0.));
+        self
+    }
+
+    /// Draws a hairline around the floating card.
+    pub fn border(mut self, border: bool) -> Self {
+        self.border = border;
+        self
+    }
+
+    /// Draws the title/body divider. Sheets already expose this divider as
+    /// window chrome; the option makes floating cards match them.
+    pub fn title_divider(mut self, divider: bool) -> Self {
+        self.title_divider = divider;
         self
     }
 
@@ -817,18 +850,26 @@ impl RenderOnce for Dialog {
             } else if sheet {
                 px(0.)
             } else {
-                px(tokens::radius::BASE)
+                self.radius
+                    .map(px)
+                    .unwrap_or_else(|| px(tokens::radius::BASE))
             })
             .when(self.fullscreen, |el| el.overflow_hidden())
             .when(sheet, |el| {
                 el.rounded_bl(px(tokens::radius::SHEET))
                     .rounded_br(px(tokens::radius::SHEET))
             })
-            .bg(rgb(if sheet {
-                theme.overlay_background()
-            } else {
-                theme.background()
+            .bg(self.background.unwrap_or_else(|| {
+                rgb(if sheet {
+                    theme.overlay_background()
+                } else {
+                    theme.background()
+                })
+                .into()
             }))
+            .when(self.border, |el| {
+                el.border_1().border_color(rgb(theme.border(false)))
+            })
             .shadow(if sheet {
                 theme.sheet_shadow()
             } else {
@@ -952,7 +993,12 @@ impl RenderOnce for Dialog {
                         .border_color(rgb(theme.border_lighter()))
                 })
                 .when(!sheet, |el| {
-                    el.mx(-padding).px(padding).mb(px(8.).min(padding))
+                    el.mx(-padding)
+                        .px(padding)
+                        .when(self.title_divider, |el| {
+                            el.border_b_1().border_color(rgb(theme.border_lighter()))
+                        })
+                        .when(!self.title_divider, |el| el.mb(px(8.).min(padding)))
                 })
                 .when(draggable && self.open, |el| {
                     let state = state.clone();
@@ -1085,6 +1131,7 @@ impl RenderOnce for Dialog {
                     .child(
                         div()
                             .flex()
+                            .items_center()
                             .justify_end()
                             .when(self.center, |el| el.justify_center())
                             .child(footer),

@@ -1437,25 +1437,7 @@ impl RenderOnce for Select {
             };
             let mut child_index = usize::from(header.is_some());
             let popup_id = ElementId::NamedChild(Arc::new(id.clone()), "popup".into());
-            let mut popup = div()
-                .id(popup_id)
-                .debug_selector(|| "select-popup".into())
-                .role(gpui::Role::ListBox)
-                .flex()
-                .flex_col()
-                .py(px(popup_padding))
-                .min_w(px(160.))
-                .max_w(px(360.))
-                .max_h(max_h)
-                .rounded(px(4.))
-                .border_1()
-                .border_color(rgb(theme.border_lighter()))
-                .bg(rgb(theme.overlay_background()))
-                .shadow(theme.overlay_shadow())
-                .overflow_y_scroll()
-                .track_scroll(&scroll)
-                .occlude()
-                .on_scroll(|_, _, cx| cx.stop_propagation());
+            let mut content = div().flex().flex_col().w_full().py(px(popup_padding));
             // Small and structurally variable lists use GPUI's ordinary scroll layout.
             let virtualize = header.is_none()
                 && footer.is_none()
@@ -1464,10 +1446,10 @@ impl RenderOnce for Select {
                 && create.is_none()
                 && filtered.len() > 64;
             if let Some(header) = header {
-                popup = popup.child(div().px(px(10.)).py(px(8.)).child(header));
+                content = content.child(div().px(px(10.)).py(px(8.)).child(header));
             }
             if loading {
-                popup = popup.child(
+                content = content.child(
                     div()
                         .h(px(34.))
                         .flex()
@@ -1489,7 +1471,7 @@ impl RenderOnce for Select {
                 } else {
                     no_match_text.unwrap_or_else(|| locale.select_no_match().into())
                 };
-                popup = popup.child(
+                content = content.child(
                     div()
                         .h(px(34.))
                         .flex()
@@ -1552,7 +1534,7 @@ impl RenderOnce for Select {
                 let leading_rows =
                     ((f32::from(max_h) - row_height) / (2. * row_height)).round() as usize;
                 if virtualize && first > 0 {
-                    popup = popup.child(div().flex_none().h(px(first as f32 * row_height)));
+                    content = content.child(div().flex_none().h(px(first as f32 * row_height)));
                 }
                 let first_option_child = child_index;
                 let mut last_group = None;
@@ -1568,7 +1550,7 @@ impl RenderOnce for Select {
                     };
                     let group = group_labels.get(&option.value).cloned();
                     if group.is_some() && group != last_group {
-                        popup = popup.child(
+                        content = content.child(
                             div()
                                 .px(px(20.))
                                 .py(px(6.))
@@ -1691,7 +1673,7 @@ impl RenderOnce for Select {
                             .inset_0(),
                         );
                     }
-                    popup = popup.child(row);
+                    content = content.child(row);
                 }
                 if let Some(option) = create {
                     let active_index = filtered.len();
@@ -1751,10 +1733,10 @@ impl RenderOnce for Select {
                                 }
                             });
                     }
-                    popup = popup.child(row);
+                    content = content.child(row);
                 }
                 if virtualize && last < filtered.len() {
-                    popup = popup.child(
+                    content = content.child(
                         div()
                             .flex_none()
                             .h(px((filtered.len() - last) as f32 * row_height)),
@@ -1762,8 +1744,32 @@ impl RenderOnce for Select {
                 }
             }
             if let Some(footer) = footer {
-                popup = popup.child(div().px(px(10.)).py(px(8.)).child(footer));
+                content = content.child(div().px(px(10.)).py(px(8.)).child(footer));
             }
+            let popup = div()
+                .id(popup_id)
+                .debug_selector(|| "select-popup".into())
+                .role(gpui::Role::ListBox)
+                .min_w(px(160.))
+                .max_w(px(360.))
+                .max_h(max_h)
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(theme.border_lighter()))
+                .bg(rgb(theme.overlay_background()))
+                .shadow(theme.overlay_shadow())
+                .occlude()
+                .child(
+                    crate::el_scrollbar()
+                        .id(ElementId::NamedChild(
+                            Arc::new(id.clone()),
+                            "popup-scroll".into(),
+                        ))
+                        .max_height(f32::from(max_h))
+                        .keyboard(false)
+                        .handle(scroll)
+                        .child(content),
+                );
             root = root.child(
                 deferred(
                     anchored()

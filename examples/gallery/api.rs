@@ -1159,10 +1159,10 @@ const SCROLLBAR: &[Row] = &[
         "滚动的正文内容。",
     ),
     (
-        "keyboard focus",
-        "Tab stop · —",
-        "The viewport is one tab stop. Arrow keys scroll 40 px, PageUp/PageDown scroll one viewport, Home/End jump to the start/end, and handled keys do not bubble to an outer scroller.",
-        "视口本身是一个 Tab 停靠点。方向键滚动 40 px，PageUp/PageDown 滚动一屏，Home/End 跳到起点/终点；已处理的按键不会冒泡到外层滚动容器。",
+        "keyboard focus, keyboard",
+        "Tab stop · — / bool · true",
+        "The viewport is one tab stop. Arrow keys scroll 40 px, PageUp/PageDown scroll one viewport, Home/End jump to the start/end, and handled keys do not bubble to an outer scroller. Set keyboard(false) when the scrollbar is only visual chrome inside another keyboard target.",
+        "视口本身是一个 Tab 停靠点。方向键滚动 40 px，PageUp/PageDown 滚动一屏，Home/End 跳到起点/终点；已处理的按键不会冒泡到外层滚动容器。当滚动条仅作为其他键盘目标的视觉装饰时，设置 keyboard(false)。",
     ),
     (
         "height, max_height",
@@ -3891,6 +3891,12 @@ const DIALOG: &[Row] = &[
         "f32 · window shadow gutter / 0 / host chrome / 0",
         "Tell Dialog about the host shadow gutter, reserve a docked surface on the right, set a custom titlebar height, and round the backdrop to match a rounded window surface.",
         "告知 Dialog 宿主阴影 gutter，在右侧为停靠页面留白，设置自定义标题栏高度，并让遮罩圆角匹配圆角窗口表面。",
+    ),
+    (
+        "background, radius, border, title_divider",
+        "Hsla / f32 / bool / bool",
+        "Override the surface, floating-card radius, outer hairline, and title/body divider so a host can match its existing dialog chrome.",
+        "覆盖底色、浮动卡片圆角、外边框和标题/正文分隔线，使宿主沿用既有对话框外观。",
     ),
     (
         "modal, show_backdrop, close_on_click_modal, close_on_press_escape, show_close",

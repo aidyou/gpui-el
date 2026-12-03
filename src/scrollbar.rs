@@ -227,7 +227,7 @@ pub fn el_scrollbar() -> Scrollbar {
 /// or with `always`, without the upstream 340 ms / 120 ms fade, and the wheel
 /// is stopped at the viewport like every other scroll container in this
 /// crate.
-#[derive(Default, IntoElement)]
+#[derive(IntoElement)]
 #[must_use]
 pub struct Scrollbar {
     id: Option<ElementId>,
@@ -236,6 +236,7 @@ pub struct Scrollbar {
     always: bool,
     follow_system_visibility: bool,
     native: bool,
+    keyboard: bool,
     min_size: f32,
     handle: Option<ScrollHandle>,
     children: Vec<AnyElement>,
@@ -244,6 +245,28 @@ pub struct Scrollbar {
     distance: f32,
     inactive_color: Option<gpui::Hsla>,
     active_color: Option<gpui::Hsla>,
+}
+
+impl Default for Scrollbar {
+    fn default() -> Self {
+        Self {
+            id: None,
+            height: None,
+            max_height: None,
+            always: false,
+            follow_system_visibility: false,
+            native: false,
+            keyboard: true,
+            min_size: DEFAULT_MIN_SIZE,
+            handle: None,
+            children: Vec::new(),
+            onscroll: None,
+            onreached: None,
+            distance: 0.,
+            inactive_color: None,
+            active_color: None,
+        }
+    }
 }
 
 impl Scrollbar {
@@ -299,6 +322,14 @@ impl Scrollbar {
     /// Skips the custom thumbs and leaves the plain overflow container.
     pub fn native(mut self, native: bool) -> Self {
         self.native = native;
+        self
+    }
+
+    /// Lets the viewport own scroll keys and focus. Disable this when the
+    /// scrollbar is only visual chrome inside another keyboard target, such
+    /// as a select popup.
+    pub fn keyboard(mut self, keyboard: bool) -> Self {
+        self.keyboard = keyboard;
         self
     }
 
@@ -440,9 +471,9 @@ impl RenderOnce for Scrollbar {
                     .overflow_x_scroll()
                     .overflow_y_scroll()
                     .track_scroll(&handle)
-                    .track_focus(&focus)
-                    .tab_stop(true)
-                    .focusable()
+                    .when(self.keyboard, |el| el.track_focus(&focus))
+                    .tab_stop(self.keyboard)
+                    .when(self.keyboard, |el| el.focusable())
                     .role(gpui::Role::Group)
                     .aria_label(label)
                     .focus_visible(move |style| {
@@ -459,7 +490,11 @@ impl RenderOnce for Scrollbar {
                         let state = state.clone();
                         let handle = handle.clone();
                         let sink = sink.clone();
+                        let keyboard = self.keyboard;
                         move |event: &gpui::KeyDownEvent, window, cx| {
+                            if !keyboard {
+                                return;
+                            }
                             let max = handle.max_offset();
                             let offset = handle.offset();
                             let Some(next) = scroll_from_key(

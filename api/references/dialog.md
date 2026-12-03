@@ -63,6 +63,10 @@ both.
 | `.child(impl IntoElement)` | empty | Scrollable body. |
 | `.footer(impl IntoElement)` | unset | Action row. |
 | `.width(f32)` | sheet 560 / card 50% | Panel width; 160 px floor when the viewport allows, then clamped to the viewport. |
+| `.background(impl Into<Hsla>)` | theme surface | Override the dialog surface color. |
+| `.radius(f32)` | card `tokens::radius::BASE` | Override the floating-card corner radius. |
+| `.border(bool)` | `false` | Draw a hairline around the floating card. |
+| `.title_divider(bool)` | `false` | Draw the title/body hairline on floating cards; sheets already draw it. |
 | `.top(f32)` | card 15% | Top offset; forces the floating card. |
 | `.inset(f32)` | unset | Host client/shadow gutter subtracted from the viewport. |
 | `.reserved_right(f32)` | `0` | Keeps a docked host surface on the right clear of the centered content; the backdrop still covers the window. |

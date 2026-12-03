@@ -34,6 +34,7 @@ Sizing:
 | `height` | `f32` | fill parent | Fixes viewport height; non-finite is ignored. |
 | `max_height` | `f32` | none | Scrolls only after content exceeds this height. |
 | `native` | `bool` | `false` | Skips custom thumbs and leaves the plain overflow viewport. |
+| `keyboard` | `bool` | `true` | Lets the viewport own scroll keys and focus. Set `false` for visual chrome inside another keyboard target, such as a select popup. |
 
 With neither `height` nor `max_height`, the component uses `height: 100%` of
 its parent. With only `max_height`, the root stays content-sized so the clamp

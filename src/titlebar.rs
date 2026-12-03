@@ -306,6 +306,7 @@ struct ControlColors {
     hover_bg: gpui::Hsla,
     active_bg: gpui::Hsla,
     close_text: gpui::Hsla,
+    close_hover_text: gpui::Hsla,
     close_hover_bg: gpui::Hsla,
     close_active_bg: gpui::Hsla,
 }
@@ -397,7 +398,7 @@ fn window_button(
     let is_minimize = button.is_minimize();
     let is_maximize = button.is_maximize();
     let hover_text = if is_close {
-        colors.close_text
+        colors.close_hover_text
     } else {
         colors.hover_text
     };
@@ -411,7 +412,11 @@ fn window_button(
     } else {
         colors.active_bg
     };
-    let text = colors.text;
+    let text = if is_close {
+        colors.close_text
+    } else {
+        colors.text
+    };
     let on_mouse_down = move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
         // Keep the control press out of the titlebar move gesture.
         window.prevent_default();
@@ -481,10 +486,11 @@ impl RenderOnce for TitleBar {
         } else {
             inset
         };
+        let close_inset = px(16.);
         let right_reserve = if show_native_macos {
             px(self.macos_controls_inset)
         } else if show_custom_controls {
-            Self::control_width(show_minimize, show_maximize) + inset
+            Self::control_width(show_minimize, show_maximize) + inset + close_inset
         } else {
             inset
         };
@@ -514,9 +520,10 @@ impl RenderOnce for TitleBar {
             hover_text: colors.text_primary,
             hover_bg: rgb(theme.fill(Fill::Light)).into(),
             active_bg: rgb(theme.fill(Fill::Base)).into(),
-            close_text: colors.on_brand,
-            close_hover_bg: colors.danger,
-            close_active_bg: rgb(crate::theme::DANGER).into(),
+            close_text: colors.text_secondary,
+            close_hover_text: rgb(crate::theme::DANGER).into(),
+            close_hover_bg: gpui::transparent_black(),
+            close_active_bg: gpui::transparent_black(),
         };
         let left = div()
             .when(self.center_flex, |el| el.flex_none())
@@ -551,6 +558,7 @@ impl RenderOnce for TitleBar {
             .h_full()
             .flex()
             .items_center()
+            .pr(close_inset)
             .occlude();
         if show_custom_controls {
             if show_minimize {
