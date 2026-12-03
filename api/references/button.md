@@ -51,7 +51,7 @@ Style:
 | Builder | Type | Default |
 | --- | --- | --- |
 | `kind` / `primary` / `success` / `warning` / `danger` / `info` | `ButtonType` | `Default` |
-| `variant` / `plain` / `dashed` / `text` / `text_with_background` / `link` | `ButtonVariant` | `Solid` |
+| `variant` / `plain` / `dashed` / `text` / `ghost` / `text_with_background` / `link` | `ButtonVariant` | `Solid` |
 | `size` / `small` / `large` | `ButtonSize` | `Default` |
 | `shape` / `round` / `circle` | `ButtonShape` | `Normal` |
 | `font_size` | `f32` | size metric; non-positive/non-finite clears override |
@@ -61,6 +61,26 @@ Style:
 Sizes are 24 px (small), 32 px (default), and 40 px (large), with 11/13/13 px
 text. `circle` uses the button height as both edges. `link` keeps only 2 px
 horizontal padding and a transparent border instead of the normal frame.
+`ghost` keeps the normal insets but paints no frame at rest, only the text and
+hover/press feedback. Use it for icon-only row actions in custom chrome.
+
+## Host style refinement
+
+`Button` implements `Styled`, so a host can refine the frame after the Element
+Plus palette is applied. This is useful when a window has its own control
+metrics but still wants the library's semantic colors, focus ring, loading mask
+and keyboard activation:
+
+```rust
+el_button()
+    .label("Cancel")
+    .h(px(24.))
+    .px(px(8.))
+    .rounded(px(4.));
+```
+
+Only the frame and text properties are refined. The type, variant, size,
+disabled/loading behavior and click wiring stay owned by the component.
 
 Behavior and identity:
 

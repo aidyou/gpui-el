@@ -24,7 +24,7 @@ include = [
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-gpui = { package = "gpui-fast", version = "=0.1.19" }
+gpui = { package = "gpui-fast", version = "=0.1.17" }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 tempfile = "3"
@@ -32,8 +32,8 @@ ttf-parser = "0.25"
 unicode-segmentation = "1"
 
 [dev-dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.19", features = ["test-support"] }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", features = ["x11", "wayland"] }
+gpui = { package = "gpui-fast", version = "=0.1.17", features = ["test-support"] }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.17", features = ["x11", "wayland"] }
 
 [profile.dev.package."*"]
 opt-level = 2

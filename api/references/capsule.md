@@ -45,6 +45,9 @@ let frequency = el_capsule_segments()
 | `font_size` | `f32` | Label size; otherwise derived as `(height * 0.44).clamp(10, 13)`. |
 | `disabled` | `bool` · `false` | Blocks pointer/keyboard activation and removes options from Tab order. |
 | `active_color` | `Hsla` · theme brand | Selected segment color. |
+| `track_color` | `Hsla` · theme fill | Capsule well fill. |
+| `border_color` | `Hsla` · theme border | Track hairline. |
+| `text_color` | `Hsla` · theme text | Unselected label color. |
 | `accessibility_label` | `SharedString` | Names the group; each option uses its label as its accessible name. |
 
 `CapsuleOption::new(value, label)` is the only option constructor; there is no

@@ -50,6 +50,9 @@ pub struct CapsuleSegments {
     disabled: bool,
     accessibility_label: Option<SharedString>,
     active_color: Option<Hsla>,
+    track_color: Option<Hsla>,
+    border_color: Option<Hsla>,
+    text_color: Option<Hsla>,
     onselect: Option<SelectHandler>,
 }
 
@@ -70,6 +73,9 @@ impl Default for CapsuleSegments {
             disabled: false,
             accessibility_label: None,
             active_color: None,
+            track_color: None,
+            border_color: None,
+            text_color: None,
             onselect: None,
         }
     }
@@ -133,6 +139,24 @@ impl CapsuleSegments {
         self
     }
 
+    /// Overrides the capsule well fill.
+    pub fn track_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.track_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the track hairline.
+    pub fn border_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.border_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the unselected label color.
+    pub fn text_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.text_color = Some(color.into());
+        self
+    }
+
     /// Reports every activated option, including an already selected one.
     #[track_caller]
     pub fn onselect(
@@ -155,6 +179,9 @@ impl RenderOnce for CapsuleSegments {
             disabled,
             accessibility_label,
             active_color,
+            track_color,
+            border_color,
+            text_color,
             onselect,
         } = self;
         let state = window.use_keyed_state(id.clone(), cx, |_, _| CapsuleState {
@@ -168,8 +195,9 @@ impl RenderOnce for CapsuleSegments {
         });
         let theme = Theme::current(cx);
         let font_size = font_size.unwrap_or_else(|| (height * 0.44).clamp(10., 13.));
-        let track_border = rgb(theme.border(false));
-        let track_bg = rgb(theme.fill(crate::theme::Fill::Base));
+        let track_border: Hsla = border_color.unwrap_or_else(|| rgb(theme.border(false)).into());
+        let track_bg: Hsla =
+            track_color.unwrap_or_else(|| rgb(theme.fill(crate::theme::Fill::Base)).into());
         let hover_bg = rgb(theme.fill(crate::theme::Fill::Light));
         let mac_inactive = cfg!(target_os = "macos") && !window.is_window_active();
         let primary: Hsla = if mac_inactive {
@@ -182,7 +210,7 @@ impl RenderOnce for CapsuleSegments {
         } else {
             theme.colors().on_brand
         };
-        let regular: Hsla = rgb(theme.regular_text()).into();
+        let regular: Hsla = text_color.unwrap_or_else(|| rgb(theme.regular_text()).into());
         let disabled_color: Hsla = rgb(theme.disabled_text()).into();
         let values: Vec<SharedString> = options.iter().map(|option| option.value.clone()).collect();
         let selected_index = selected

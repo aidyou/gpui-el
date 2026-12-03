@@ -22,6 +22,8 @@ pub enum ButtonVariant {
     Solid,
     Plain,
     Text,
+    /// Text-only treatment that keeps the normal button insets.
+    Ghost,
     TextWithBackground,
     Link,
     Dashed,
@@ -139,14 +141,14 @@ impl Palette {
         let foreground = Theme::contrast_text(base);
         let on_accent = foreground;
         let (normal, hover, pressed, disabled) = match variant {
-            Text | TextWithBackground | Link => {
+            Text | Ghost | TextWithBackground | Link => {
                 let paint = |text, fill| Paint {
                     text,
                     bg: fill,
                     border: None,
                 };
                 let (normal_fill, hover_fill, active_fill) = match variant {
-                    Text => (None, Some(Fill::Light), Some(Fill::Base)),
+                    Text | Ghost => (None, Some(Fill::Light), Some(Fill::Base)),
                     TextWithBackground => (Some(Fill::Light), Some(Fill::Base), Some(Fill::Dark)),
                     _ => (None, None, None),
                 };
@@ -200,7 +202,7 @@ impl Palette {
         let fill = SemanticColors::to_u32(colors.inactive_accent);
         let border = theme.border(false);
         let (normal, hover, active) = match variant {
-            Text | Link => {
+            Text | Ghost | Link => {
                 let paint = Paint {
                     text: secondary,
                     bg: None,
@@ -290,11 +292,11 @@ impl Palette {
             active,
             disabled,
         };
-        if matches!(variant, Text | TextWithBackground | Link) {
+        if matches!(variant, Text | Ghost | TextWithBackground | Link) {
             let text = normal.text;
             let (n, h, a) = match variant {
                 TextWithBackground => (Some(Fill::Light), Some(Fill::Base), Some(Fill::Dark)),
-                Text => (None, Some(Fill::Light), Some(Fill::Base)),
+                Text | Ghost => (None, Some(Fill::Light), Some(Fill::Base)),
                 _ => (None, None, None),
             };
             let paint = |text, fill: Option<Fill>| Paint {

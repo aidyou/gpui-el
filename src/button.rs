@@ -55,6 +55,7 @@ pub struct Button {
     group: Option<(Direction, bool, bool)>,
     explicit_size: bool,
     explicit_kind: bool,
+    style: StyleRefinement,
 }
 
 /// Creates a connected group of buttons with shared size and semantic type.
@@ -207,6 +208,11 @@ impl Button {
     pub fn text(self) -> Self {
         self.variant(ButtonVariant::Text)
     }
+    /// Paints only text and hover feedback while keeping the normal button
+    /// insets. ChatSpeed's native chrome uses this for icon-only row actions.
+    pub fn ghost(self) -> Self {
+        self.variant(ButtonVariant::Ghost)
+    }
     pub fn text_with_background(self) -> Self {
         self.variant(ButtonVariant::TextWithBackground)
     }
@@ -285,6 +291,14 @@ impl Button {
     }
 }
 
+/// Lets a host refine the button's frame without replacing its Element Plus
+/// palette, state colors or interaction wiring.
+impl Styled for Button {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
 fn paint(style: StyleRefinement, colors: Paint) -> StyleRefinement {
     style
         .text_color(rgb(colors.text))
@@ -322,6 +336,7 @@ impl RenderOnce for Button {
             self.variant,
             ButtonVariant::Text | ButtonVariant::TextWithBackground
         );
+        let bordered = padded && self.variant != ButtonVariant::Ghost;
         let icon = if loading {
             Some(
                 self.loading_icon
@@ -388,13 +403,21 @@ impl RenderOnce for Button {
                 2.
             } else if circle {
                 0.
+            } else if self.variant == ButtonVariant::Ghost {
+                // Match the compact icon-action insets the desktop chrome used
+                // before the Element Plus button replaced the kit control.
+                match self.size {
+                    ButtonSize::Small => 8.,
+                    ButtonSize::Default => 10.,
+                    ButtonSize::Large => 12.,
+                }
             } else {
                 metrics.padding_x
             }))
             .when(link, |el| el.py(px(2.)))
             .when(!link, |el| el.h(px(metrics.height)))
             .when(circle, |el| el.w(px(metrics.height)))
-            .when(padded, |el| el.border_1())
+            .when(bordered, |el| el.border_1())
             .when(self.variant == ButtonVariant::Dashed, |el| {
                 el.border_dashed()
             })
@@ -422,6 +445,11 @@ impl RenderOnce for Button {
             disabled && theme.dark && self.kind == ButtonType::Default,
             |el| el.text_color(theme.colors().on_brand.opacity(0.5)),
         );
+        // Hosts refine the frame last, so a custom height, padding or radius
+        // wins while the palette and press feedback above stay intact.
+        let mut root = root;
+        root.style().refine(&self.style);
+        let root = root;
         let id = self.id;
         let Some(id) = id else {
             return root.into_any_element();
