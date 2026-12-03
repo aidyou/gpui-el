@@ -40,6 +40,7 @@ struct Messages {
     form: FormMessages,
     empty: EmptyMessages,
     avatar: AvatarMessages,
+    file_picker: FilePickerMessages,
     badge: BadgeMessages,
     card: CardMessages,
     statistic: StatisticMessages,
@@ -80,6 +81,20 @@ struct NavigationMessages {
 #[serde(deny_unknown_fields)]
 struct EmptyMessages {
     description: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilePickerMessages {
+    open_file: String,
+    open_directory: String,
+    title_file: String,
+    title_directory: String,
+    up: String,
+    select: String,
+    cancel: String,
+    empty: String,
+    error: String,
 }
 
 #[derive(Deserialize)]
@@ -562,6 +577,17 @@ impl Messages {
             empty: EmptyMessages {
                 description: "No data".into(),
             },
+            file_picker: FilePickerMessages {
+                open_file: "Choose file".into(),
+                open_directory: "Choose folder".into(),
+                title_file: "Select a file".into(),
+                title_directory: "Select a folder".into(),
+                up: "Up".into(),
+                select: "Select".into(),
+                cancel: "Cancel".into(),
+                empty: "No matching files".into(),
+                error: "Cannot read this folder".into(),
+            },
             avatar: AvatarMessages {
                 label: "Avatar".into(),
                 group_label: "Avatar group".into(),
@@ -690,6 +716,33 @@ impl Locale {
     }
     pub(crate) fn empty_description(self) -> &'static str {
         &self.messages().empty.description
+    }
+    pub(crate) fn file_picker_open_file(self) -> &'static str {
+        &self.messages().file_picker.open_file
+    }
+    pub(crate) fn file_picker_open_directory(self) -> &'static str {
+        &self.messages().file_picker.open_directory
+    }
+    pub(crate) fn file_picker_title_file(self) -> &'static str {
+        &self.messages().file_picker.title_file
+    }
+    pub(crate) fn file_picker_title_directory(self) -> &'static str {
+        &self.messages().file_picker.title_directory
+    }
+    pub(crate) fn file_picker_up(self) -> &'static str {
+        &self.messages().file_picker.up
+    }
+    pub(crate) fn file_picker_select(self) -> &'static str {
+        &self.messages().file_picker.select
+    }
+    pub(crate) fn file_picker_cancel(self) -> &'static str {
+        &self.messages().file_picker.cancel
+    }
+    pub(crate) fn file_picker_empty(self) -> &'static str {
+        &self.messages().file_picker.empty
+    }
+    pub(crate) fn file_picker_error(self) -> &'static str {
+        &self.messages().file_picker.error
     }
     pub(crate) fn avatar_label(self) -> &'static str {
         &self.messages().avatar.label

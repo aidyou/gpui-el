@@ -245,6 +245,7 @@ mod dropdown;
 mod empty;
 mod error;
 mod feedback;
+mod file_picker;
 mod form;
 mod grid;
 mod icon;
@@ -332,6 +333,7 @@ pub use dropdown::{Dropdown, DropdownItem, DropdownTrigger, el_dropdown};
 pub use empty::{Empty, el_empty};
 pub use error::{Error, Result};
 pub use feedback::{FeedbackEffect, FeedbackType};
+pub use file_picker::{FilePicker, FilePickerMode, el_file_picker};
 pub use form::{
     Form, FormError, FormHandle, FormItem, FormLabelPosition, FormLayout, FormModel, FormRule,
     FormState, FormValidateTrigger, el_form, el_form_item,

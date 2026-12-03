@@ -11,6 +11,16 @@ scrollbar:
   label: 可滚动区域
 empty:
   description: 暂无数据
+file_picker:
+  open_file: 选择文件
+  open_directory: 选择目录
+  title_file: 选择文件
+  title_directory: 选择目录
+  up: 上一级
+  select: 选择
+  cancel: 取消
+  empty: 没有匹配的文件
+  error: 无法读取此目录
 avatar:
   label: 头像
   group_label: 头像组

@@ -11,6 +11,16 @@ scrollbar:
   label: Scrollable area
 empty:
   description: No data
+file_picker:
+  open_file: Choose file
+  open_directory: Choose folder
+  title_file: Select a file
+  title_directory: Select a folder
+  up: Up
+  select: Select
+  cancel: Cancel
+  empty: No matching files
+  error: Cannot read this folder
 avatar:
   label: Avatar
   group_label: Avatar group
