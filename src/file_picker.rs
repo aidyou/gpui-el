@@ -496,6 +496,7 @@ impl Render for FilePickerDialog {
         }
         let locale = Locale::current(cx);
         let theme = Theme::current(cx);
+        let body_height = (f32::from(window.viewport_size().height) - 220.).clamp(280., 520.);
         let accent = theme.colors().brand;
         let text: Hsla = rgb(theme.regular_text()).into();
         let muted: Hsla = rgb(theme.secondary_text()).into();
@@ -699,7 +700,7 @@ impl Render for FilePickerDialog {
         div()
             .id("file-picker-dialog")
             .relative()
-            .h(px(520.))
+            .h(px(body_height))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -1082,7 +1083,9 @@ impl RenderOnce for FilePicker {
             multiple: self.multiple,
             onpick: self.onpick,
         };
-        let width = self.width;
+        let width = self
+            .width
+            .min((f32::from(window.viewport_size().width) - 64.).max(320.));
         let trigger_id = self.id;
         let state = window.use_keyed_state(trigger_id.clone(), cx, |_, cx| {
             FilePickerDialog::new(cx, spec)

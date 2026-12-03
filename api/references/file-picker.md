@@ -9,10 +9,11 @@ cannot express those two requirements; this component opens a modal browser
 inside the host window.
 
 The component renders a button. Clicking it opens the browser; the host owns the
-result through `onpick`. The overlay is modal inside the host window, so the
-workflow stays interactive with the OS while the picker is open. Keeping this
-in-window avoids the compositor-level modal grab and IME focus issues that a
-separate native dialog window can leave behind on KDE/X11 and Wayland.
+result through `onpick`. The overlay is modal inside the host window, centered
+horizontally and vertically, and its width and body height shrink to fit the
+host. Keeping this in-window avoids the compositor-level modal grab and IME
+focus issues that a separate native dialog window can leave behind on KDE/X11
+and Wayland.
 
 ```rust
 use gpui_el::el_file_picker;
@@ -58,7 +59,7 @@ let config = el_file_picker()
 | `initial_directory` | `impl Into<PathBuf>` | Directory used when the dialog opens. A file path uses its parent; a missing path falls back to the process directory. |
 | `extensions` | `IntoIterator<Item = impl Into<String>>` | File-mode allow list. A leading dot is optional; an empty list shows every file. Directories are always shown. |
 | `multiple` | `bool` · `false` | Allows Shift/Ctrl/Cmd multi-select and toggling more than one file. Directory mode always returns one path. |
-| `width` | `f32` · `760` | Dialog width in logical pixels. |
+| `width` | `f32` · `760` | Preferred width in logical pixels; clamped so the centered card stays inside the window. |
 | `onpick` | `Fn(Vec<PathBuf>, &mut Window, &mut App)` | Confirmed paths; the picker closes after the handler accepts. |
 
 ## Browser

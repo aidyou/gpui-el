@@ -3783,10 +3783,16 @@ const TITLEBAR: &[Row] = &[
         "构建自绘窗口标题栏，提供可拖动的左/中插槽与受保护的右侧工具插槽；组件跟随明暗主题。",
     ),
     (
-        "TitleBar::height, show_controls, draggable, window_radius, glass",
+        "TitleBar::height, show_controls, native_controls, draggable, window_radius, glass",
         "f32 / bool / u32 · 28 (macOS) / 32 (Windows) / 40 (other)",
-        "Set the bar height, platform controls, drag behavior, integer top-corner radius (`0` keeps native square corners), and translucent material. Glass needs a blurred window background and transparent host surface behind the bar; macOS ignores the radius.",
-        "设置高度、平台控件、拖动行为、整数顶部圆角（`0` 保留原生方角）与半透明材质。玻璃效果需要模糊窗口背景和标题栏后方的透明宿主表面；macOS 忽略圆角值。",
+        "Set the bar height, platform controls, drag behavior, integer top-corner radius (`0` keeps native square corners), and translucent material. `native_controls(false)` keeps app-drawn buttons on Windows so close can run a host handler such as hide-to-tray. Glass needs a blurred window background.",
+        "设置高度、平台控件、拖动行为、整数顶部圆角（`0` 保留原生方角）与半透明材质。`native_controls(false)` 在 Windows 保留自绘按钮，使关闭可以执行隐藏到托盘等宿主逻辑。玻璃效果需要模糊窗口背景。",
+    ),
+    (
+        "background, border_color, content_inset, center_flex",
+        "Hsla / f32 / bool",
+        "Override the bar surface and divider, set side padding, and let the center slot consume the remaining width.",
+        "覆盖标题栏表面与分隔线，设置侧边距，并让中间插槽占用剩余宽度。",
     ),
     (
         "macos_controls_inset, separator",

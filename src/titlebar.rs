@@ -42,9 +42,9 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, ClickEvent, Decorations, ElementId, IntoElement, MouseButton, Pixels, Point,
-    RenderOnce, TitlebarOptions, Window, WindowControlArea, WindowOptions, div, prelude::*, px,
-    rgb,
+    AnyElement, App, ClickEvent, Decorations, ElementId, Hsla, IntoElement, MouseButton, Pixels,
+    Point, RenderOnce, TitlebarOptions, Window, WindowControlArea, WindowOptions, div, prelude::*,
+    px, rgb,
 };
 
 use crate::{Locale, Theme, theme::Fill, tokens};
@@ -69,9 +69,14 @@ pub struct TitleBar {
     macos_controls_inset: f32,
     separator: bool,
     show_controls: bool,
+    native_controls: bool,
     draggable: bool,
     glass: bool,
     window_radius: u32,
+    background: Option<Hsla>,
+    border_color: Option<Hsla>,
+    content_inset: Option<f32>,
+    center_flex: bool,
     onclose: Option<CloseHandler>,
 }
 
@@ -92,9 +97,14 @@ impl TitleBar {
             macos_controls_inset: tokens::titlebar::MACOS_CONTROLS_INSET,
             separator: !cfg!(target_os = "macos"),
             show_controls: true,
+            native_controls: true,
             draggable: true,
             glass: false,
             window_radius: tokens::radius::WINDOW as u32,
+            background: None,
+            border_color: None,
+            content_inset: None,
+            center_flex: false,
             onclose: None,
         }
     }
@@ -177,6 +187,14 @@ impl TitleBar {
         self
     }
 
+    /// Keeps custom window buttons clickable on Windows instead of relying on
+    /// the native caption hit-test area. Use this when closing must run an app
+    /// handler such as hiding to the tray.
+    pub fn native_controls(mut self, native: bool) -> Self {
+        self.native_controls = native;
+        self
+    }
+
     /// Enables titlebar dragging, double-click zoom, and the window menu.
     /// Dialog windows usually disable this because they are not movable.
     pub fn draggable(mut self, draggable: bool) -> Self {
@@ -198,6 +216,32 @@ impl TitleBar {
     /// compositors.
     pub fn glass(mut self, glass: bool) -> Self {
         self.glass = glass;
+        self
+    }
+
+    /// Overrides the bar surface without changing the theme's text colors.
+    pub fn background(mut self, color: Hsla) -> Self {
+        self.background = Some(color);
+        self
+    }
+
+    /// Overrides the separator color; the separator itself stays controlled by
+    /// [`TitleBar::separator`].
+    pub fn border_color(mut self, color: Hsla) -> Self {
+        self.border_color = Some(color);
+        self
+    }
+
+    /// Side padding between the window edge and the slot content.
+    pub fn content_inset(mut self, inset: f32) -> Self {
+        self.content_inset = Some(inset.max(0.));
+        self
+    }
+
+    /// Lets the center slot consume the remaining width instead of keeping the
+    /// left and center groups balanced.
+    pub fn center_flex(mut self, flex: bool) -> Self {
+        self.center_flex = flex;
         self
     }
 
@@ -419,7 +463,7 @@ impl RenderOnce for TitleBar {
         let locale = Locale::current(cx);
         let colors = theme.colors();
         let is_macos = cfg!(target_os = "macos");
-        let is_windows = cfg!(target_os = "windows");
+        let is_windows = cfg!(target_os = "windows") && self.native_controls;
         let is_linux = cfg!(target_os = "linux");
         let client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
         let supported = window.window_controls();
@@ -428,24 +472,34 @@ impl RenderOnce for TitleBar {
         let show_minimize = show_custom_controls && supported.minimize;
         let show_maximize = show_custom_controls && supported.maximize;
         let show_native_macos = is_macos && self.show_controls && !window.is_fullscreen();
+        let inset = self
+            .content_inset
+            .map(px)
+            .unwrap_or_else(|| px(tokens::titlebar::PADDING_X));
         let left_pad = if show_native_macos {
             px(self.macos_controls_inset)
         } else {
-            px(tokens::titlebar::PADDING_X)
+            inset
         };
         let right_reserve = if show_native_macos {
             px(self.macos_controls_inset)
         } else if show_custom_controls {
-            Self::control_width(show_minimize, show_maximize)
+            Self::control_width(show_minimize, show_maximize) + inset
         } else {
-            px(0.)
+            inset
         };
         let (top_left, top_right) = self.top_radii(window);
-        let background = if self.glass && !theme.high_contrast {
-            gpui::Hsla::from(rgb(theme.background())).opacity(if theme.dark { 0.62 } else { 0.74 })
-        } else {
-            gpui::Hsla::from(rgb(theme.background()))
-        };
+        let background = self.background.unwrap_or_else(|| {
+            if self.glass && !theme.high_contrast {
+                gpui::Hsla::from(rgb(theme.background())).opacity(if theme.dark {
+                    0.62
+                } else {
+                    0.74
+                })
+            } else {
+                gpui::Hsla::from(rgb(theme.background()))
+            }
+        });
         let state = window.use_keyed_state(
             ElementId::NamedChild(Arc::new(self.id.clone()), "drag".into()),
             cx,
@@ -465,14 +519,16 @@ impl RenderOnce for TitleBar {
             close_active_bg: rgb(crate::theme::DANGER).into(),
         };
         let left = div()
-            .flex_1()
+            .when(self.center_flex, |el| el.flex_none())
+            .when(!self.center_flex, |el| el.flex_1())
             .min_w_0()
             .flex()
             .items_center()
             .gap(px(tokens::spacing::SMALL))
             .when_some(self.left, |el, left| el.child(left));
         let center = div()
-            .flex_none()
+            .when(self.center_flex, |el| el.flex_1())
+            .when(!self.center_flex, |el| el.flex_none())
             .min_w_0()
             .flex()
             .items_center()
@@ -547,7 +603,8 @@ impl RenderOnce for TitleBar {
             .bg(background)
             .text_color(rgb(theme.primary_text()))
             .when(self.separator, |el| {
-                el.border_b_1().border_color(colors.border_light)
+                el.border_b_1()
+                    .border_color(self.border_color.unwrap_or(colors.border_light))
             })
             .child(
                 div()
@@ -613,7 +670,7 @@ impl RenderOnce for TitleBar {
                     })
                     .child(left)
                     .child(center)
-                    .child(div().flex_1())
+                    .when(!self.center_flex, |el| el.child(div().flex_1()))
                     .child(right),
             )
             .when(show_custom_controls, |el| el.child(controls))

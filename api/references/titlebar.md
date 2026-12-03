@@ -48,6 +48,11 @@ than hand-writing `TitlebarOptions`.
 | `.show_controls(bool)` | `true` | Draws the controls the component owns. On macOS `false` does not hide the native traffic lights; it only stops reserving their inset. |
 | `.draggable(bool)` | `true` | Drag, double-click zoom, and window menu. |
 | `.glass(bool)` | `false` | Translucent material; ignored in high-contrast themes and requires a blurred/transparent window background. |
+| `.background(Hsla)` | theme background | Overrides the bar surface while keeping theme text colors. |
+| `.border_color(Hsla)` | theme border | Overrides the separator color. |
+| `.content_inset(f32)` | platform padding | Side padding before the slots and before reserved window controls. |
+| `.center_flex(bool)` | `false` | Lets the center slot consume the remaining width instead of balancing the side slots. |
+| `.native_controls(bool)` | `true` | On Windows, keeps custom buttons instead of the native caption hit-test area when closing must run a host handler. |
 | `.window_radius(u32)` | `tokens::radius::WINDOW` | Integer top-corner radius; `0` leaves the platform shape. |
 | `.onclose(impl Fn(&ClickEvent, &mut Window, &mut App))` | unset | Replaces the close action where the component draws it. |
 
@@ -63,7 +68,9 @@ than hand-writing `TitlebarOptions`.
   `window_radius`; `separator` defaults off. `show_controls(false)` cannot hide
   the system lights; it only removes the reserved inset.
 - **Windows** uses the platform caption hit-test area and native
-  `WindowControlArea` buttons on the right.
+  `WindowControlArea` buttons on the right by default. `native_controls(false)`
+  keeps app-drawn buttons, which is required when the close action hides to the
+  tray instead of closing the native window.
 - **Linux** draws Windows-style controls only for client-decorated windows;
   right-click opens the window menu when the compositor supports it.
 - All three slots are draggable. Interactive children must own their press;
