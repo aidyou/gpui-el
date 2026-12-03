@@ -648,13 +648,11 @@ impl FilePickerFooter {
 impl Render for FilePickerFooter {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let locale = Locale::current(cx);
-        let cancel_dialog = self.dialog.clone();
         let confirm_dialog = self.dialog.clone();
         let cancel = el_button()
             .id("file-picker-cancel")
             .label(locale.file_picker_cancel())
             .onclick(move |_, window, _| {
-                let _ = &cancel_dialog;
                 window.remove_window();
             });
         let confirm = el_button()
@@ -1031,12 +1029,23 @@ impl RenderOnce for FilePicker {
                 let state = cx.new(|_| DialogWindowState::default());
                 let body_dialog = dialog.clone();
                 let footer_dialog = footer.clone();
+                let confirm_dialog = dialog;
                 if let Err(error) = el_dialog_window(state)
                     .title(title.clone())
                     .modal(true)
+                    .auto_close(false)
                     .size(width, 560.)
                     .body(move |_, _| body_dialog.clone())
                     .footer(move |_, _| footer_dialog.clone())
+                    .onconfirm(move |window, cx| {
+                        let accepted =
+                            confirm_dialog.update(cx, |dialog, cx| dialog.confirm(window, cx));
+                        if accepted {
+                            window.remove_window();
+                        }
+                    })
+                    .oncancel(move |window, _| window.remove_window())
+                    .ondismiss(move |window, _| window.remove_window())
                     .open(cx, window)
                 {
                     // A picker without an active parent cannot open; keep the
