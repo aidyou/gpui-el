@@ -2511,7 +2511,10 @@ fn render_panel(
                     .debug_selector(move || format!("date-picker-{}-day-{index}", side.name()));
                     row_view = row_view.child(cell.on_hover({
                         let state = state.clone();
-                        move |_, window, cx| {
+                        move |hovered, window, cx| {
+                            if !hovered {
+                                return;
+                            }
                             let selecting = state.read(cx).selecting_end;
                             let changed = state.read(cx).range_hover != Some(cell_date);
                             if selecting && changed {
