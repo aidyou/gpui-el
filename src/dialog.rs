@@ -990,13 +990,13 @@ impl RenderOnce for Dialog {
                 .when(sheet, |el| {
                     el.px(horizontal_inset)
                         .border_b_1()
-                        .border_color(rgb(theme.border_lighter()))
+                        .border_color(rgb(theme.border(false)))
                 })
                 .when(!sheet, |el| {
                     el.mx(-padding)
                         .px(padding)
                         .when(self.title_divider, |el| {
-                            el.border_b_1().border_color(rgb(theme.border_lighter()))
+                            el.border_b_1().border_color(rgb(theme.border(false)))
                         })
                         .when(!self.title_divider, |el| el.mb(px(8.).min(padding)))
                 })

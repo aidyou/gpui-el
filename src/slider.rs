@@ -555,14 +555,15 @@ mod geometry {
     pub const RUNWAY: f32 = 6.;
     /// `$slider-border-radius`.
     pub const RADIUS: f32 = 3.;
-    /// `$slider-button-size`.
-    pub const HANDLE: f32 = 20.;
-    /// The upstream 1.2× hover and drag scale, as a size.
-    pub const HANDLE_ACTIVE: f32 = 24.;
+    /// `$slider-button-size`, reduced from the web default so the knob does
+    /// not crowd the adjacent label.
+    pub const HANDLE: f32 = 14.;
+    /// The hover and drag enlargement, as a size.
+    pub const HANDLE_ACTIVE: f32 = 18.;
     /// `$slider-button-wrapper-size`.
-    pub const HANDLE_AREA: f32 = 36.;
-    /// `$slider-button-wrapper-offset`.
-    pub const HANDLE_OFFSET: f32 = 15.;
+    pub const HANDLE_AREA: f32 = 30.;
+    /// `$slider-button-wrapper-offset`; keeps the wrapper centered on the runway.
+    pub const HANDLE_OFFSET: f32 = 12.;
 }
 
 impl RenderOnce for Slider {
@@ -623,6 +624,12 @@ impl RenderOnce for Slider {
             focus_color.unwrap_or(bar_color)
         };
         let stop = rgb(theme.background());
+        let handle_fill: Hsla = if disabled {
+            rgb(theme.background()).into()
+        } else {
+            rgb(0xffffff).into()
+        };
+        let handle_glow = bar_color.opacity(0.28);
         let info = rgb(theme.secondary_text());
         let span = max - min;
         let low = range.map(|(low, _)| low).unwrap_or(min);
@@ -849,7 +856,7 @@ impl RenderOnce for Slider {
                                 let Some(bounds) = state.read(cx).bounds.get() else {
                                     return;
                                 };
-                                // Preserve the grab point: the 36 px handle is
+                                // Preserve the grab point: the handle wrapper is
                                 // much larger than the 6 px runway, and its
                                 // outer area must drag without jumping.
                                 let offset =
@@ -915,21 +922,37 @@ impl RenderOnce for Slider {
                                 .rounded(px(geometry::HANDLE / 2.))
                                 .border_2()
                                 .border_color(handle_border)
-                                .bg(stop)
+                                .bg(handle_fill)
                                 .w(px(geometry::HANDLE))
                                 .h(px(geometry::HANDLE))
-                                // GPUI cannot scale on hover; the upstream
-                                // 1.2× hover and drag enlargement is a size
-                                // change instead.
+                                // GPUI cannot scale on hover; the knob grows
+                                // slightly and gains an outer glow instead.
                                 .when(!disabled, |el| {
-                                    el.hover(|style| {
+                                    let glow = || {
+                                        vec![gpui::BoxShadow {
+                                            color: handle_glow,
+                                            offset: gpui::point(px(0.), px(0.)),
+                                            blur_radius: px(4.),
+                                            spread_radius: px(2.),
+                                            inset: false,
+                                        }]
+                                    };
+                                    el.hover(move |style| {
                                         style
                                             .w(px(geometry::HANDLE_ACTIVE))
                                             .h(px(geometry::HANDLE_ACTIVE))
+                                            .shadow(glow())
                                     })
-                                    .when(active, |el| {
+                                    .when(active, move |el| {
                                         el.w(px(geometry::HANDLE_ACTIVE))
                                             .h(px(geometry::HANDLE_ACTIVE))
+                                            .shadow(vec![gpui::BoxShadow {
+                                                color: handle_glow,
+                                                offset: gpui::point(px(0.), px(0.)),
+                                                blur_radius: px(4.),
+                                                spread_radius: px(2.),
+                                                inset: false,
+                                            }])
                                     })
                                 }),
                         )
