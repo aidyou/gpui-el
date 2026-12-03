@@ -39,7 +39,7 @@ Enter.
 | `value` | `SharedString` · `""` | Controlled text. |
 | `placeholder` | `SharedString` · `""` | Hint shown while empty. |
 | `size`, `large`, `small` | `InputSize::Default` | Outer heights 40/32/24 px and font sizes 14/14/12 px. |
-| `radius`, `radius_off`, `radius_small`, `radius_large`, `round` | `InputRadius::Default` | Native profiles: 0/4/8/12 px or a capsule. The default is 8 px, not upstream's 4 px. |
+| `radius`, `radius_off`, `radius_small`, `radius_large`, `round` | `InputRadius::Default` | Native profiles: 0/4/8/12 px or a capsule. The default is 8 px, while small fields resolve to 4 px. |
 | `textarea` | `bool` · `false` | Switch to a multi-line field. |
 | `rows` | `usize` · `2` | Visible rows for a textarea. |
 | `autosize`, `autosize_rows(min, max)` | off | Grow/shrink with content; `max == 0` means unbounded. |

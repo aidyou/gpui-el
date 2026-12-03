@@ -107,6 +107,14 @@ impl InputRadius {
             InputRadius::Round => tokens::radius::capsule(height, height),
         }
     }
+
+    fn pixels_for(self, size: InputSize, height: f32) -> f32 {
+        if self == InputRadius::Default && size == InputSize::Small {
+            InputRadius::Small.pixels(height)
+        } else {
+            self.pixels(height)
+        }
+    }
 }
 
 /// Per-render props and handlers, kept where the focus and blur subscriptions
@@ -1654,7 +1662,7 @@ impl RenderOnce for Input {
         } else {
             size.height()
         };
-        let corner_radius = radius.pixels(root_height);
+        let corner_radius = radius.pixels_for(size, root_height);
 
         // The text itself: laid out by the child, measured for the caret and
         // hit testing through the shared layout.
@@ -2735,6 +2743,9 @@ mod tests {
         assert_eq!(InputRadius::Large.pixels(32.), 12.);
         assert_eq!(InputRadius::Round.pixels(32.), 16.);
         assert_eq!(InputRadius::Round.pixels(54.), 27.);
+        assert_eq!(InputRadius::Default.pixels_for(InputSize::Small, 24.), 4.);
+        assert_eq!(InputRadius::Default.pixels_for(InputSize::Default, 32.), 8.);
+        assert_eq!(InputRadius::Large.pixels_for(InputSize::Small, 24.), 12.);
     }
 
     #[test]
