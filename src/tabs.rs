@@ -245,6 +245,9 @@ pub struct Tabs {
     closable: bool,
     addable: bool,
     editable: bool,
+    /// Render only the tab strip. Use this when the host owns the panel body
+    /// below a shared header, such as a configuration dialog.
+    header_only: bool,
     active_color: Option<Hsla>,
     inactive_color: Option<Hsla>,
     active_background: Option<Hsla>,
@@ -277,6 +280,7 @@ impl Default for Tabs {
             closable: false,
             addable: false,
             editable: false,
+            header_only: false,
             active_color: None,
             inactive_color: None,
             active_background: None,
@@ -344,6 +348,12 @@ impl Tabs {
 
     pub fn editable(mut self, editable: bool) -> Self {
         self.editable = editable;
+        self
+    }
+
+    /// Render only the tab strip and let the host place the panel body.
+    pub fn header_only(mut self, header_only: bool) -> Self {
+        self.header_only = header_only;
         self
     }
 
@@ -1175,6 +1185,7 @@ impl RenderOnce for Tabs {
             .relative()
             .flex()
             .items_center()
+            .when(self.header_only, |el| el.w_full())
             .when(vertical, |el| el.flex_col().h_full())
             .when(
                 self.position == TabsPosition::Top && self.kind != TabsType::BorderCard,
@@ -1444,6 +1455,21 @@ impl RenderOnce for Tabs {
             }
             .bg(header_background);
         }
+        let mut root = div()
+            .id(self.id.clone())
+            .debug_selector(|| "tabs".into())
+            .flex()
+            .when(vertical, |el| el.flex_row())
+            .when(!vertical, |el| el.flex_col())
+            .when(self.kind == TabsType::BorderCard, |el| {
+                el.rounded(px(6.))
+                    .border_1()
+                    .border_color(container_border)
+                    .bg(content_background)
+            });
+        if self.header_only {
+            return root.child(header).into_any_element();
+        }
         let mut content = div()
             .id(ElementId::NamedChild(
                 Arc::new(self.id.clone()),
@@ -1479,18 +1505,6 @@ impl RenderOnce for Tabs {
                     .child(pane.content),
             );
         }
-        let mut root = div()
-            .id(self.id)
-            .debug_selector(|| "tabs".into())
-            .flex()
-            .when(vertical, |el| el.flex_row())
-            .when(!vertical, |el| el.flex_col())
-            .when(self.kind == TabsType::BorderCard, |el| {
-                el.rounded(px(6.))
-                    .border_1()
-                    .border_color(container_border)
-                    .bg(content_background)
-            });
         if matches!(self.position, TabsPosition::Bottom | TabsPosition::Right) {
             root = root.child(content).child(header);
         } else {

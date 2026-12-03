@@ -49,6 +49,7 @@ el_tabs()
 | `.closable(bool)` | `false` | Close control on every pane. |
 | `.addable(bool)` | `false` | Add button after the last tab. |
 | `.editable(bool)` | `false` | Element Plus editable shortcut (close + add controls). |
+| `.header_only(bool)` | `false` | Render only the animated tab strip; the host places the body itself. |
 | `.active_color`, `.inactive_color`, `.active_background`, `.header_background`, `.content_background`, `.border_color` | theme | Palette overrides. |
 | `.before_leave(impl Fn(TabValue, TabValue) -> bool)` | unset | `(next, current)`; return `true` to allow the activation. |
 | `.ontabclick`, `.onchange`, `.onremove`, `.onadd` | unset | Events below. |
