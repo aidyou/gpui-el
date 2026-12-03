@@ -77,6 +77,9 @@ the returned `WindowHandle<DialogWindowView>`.
 | `title(text)` | `SharedString` / localized confirm label | Sets the window/sheet title. The fallback is the same localized confirm string used by Popconfirm, not a separate "dialog" message. |
 | `message(text)` | `SharedString` / empty | Sets the text body. |
 | `body(render)` | `Fn(&mut Window, &mut App) -> impl IntoElement` / none | Replaces the text body with custom content while keeping the scrollable body area and standard action row. |
+| `footer(render)` | `Fn(&mut Window, &mut App) -> impl IntoElement` / none | Replaces the standard Cancel/Confirm row with host content; the sheet padding, top border and surface remain. |
+| `auto_close(bool)` | `true` | When `false`, Confirm, Cancel and dismissal still run their handlers but leave the window open; the host closes it explicitly. |
+| `dismissible(bool)` | `true` | When `false`, Escape and the titlebar close control are ignored. |
 | `confirm_text(text)` | `SharedString` / localized "Confirm" | Sets the primary action label. |
 | `cancel_text(text)` | `SharedString` / localized "Cancel" | Sets the secondary action label. |
 | `show_cancel(show)` | `bool` / `true` | Shows or hides the Cancel button. Escape still reports cancellation. |
@@ -110,6 +113,13 @@ The confirm button receives initial focus through a deferred focus call. Both
 action buttons are tab stops. Plain Enter/Space activate the focused button
 through GPUI's native button behavior; modified Enter and Escape are handled by
 the dialog itself.
+
+With `auto_close(false)` the state stays `Pending` and the window stays mounted
+after Confirm, Cancel or dismissal. The host can then show progress or errors,
+run retry/alternate actions, and close the window explicitly with
+`window.remove_window()`. A custom `footer` typically pairs with this mode
+because the standard action buttons are replaced; focus stays with the host
+content instead of the library confirm button.
 
 ## Keyboard and focus
 

@@ -38,6 +38,7 @@ use crate::{
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type Body = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type Footer = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// The result reported by a [`DialogWindow`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -74,9 +75,12 @@ pub struct DialogWindow {
     title: Option<SharedString>,
     message: SharedString,
     body: Option<Body>,
+    footer: Option<Footer>,
     confirm_text: Option<SharedString>,
     cancel_text: Option<SharedString>,
     show_cancel: bool,
+    auto_close: bool,
+    dismissible: bool,
     custom_titlebar: bool,
     modal: bool,
     width: f32,
@@ -93,9 +97,12 @@ impl DialogWindow {
             title: None,
             message: SharedString::default(),
             body: None,
+            footer: None,
             confirm_text: None,
             cancel_text: None,
             show_cancel: true,
+            auto_close: true,
+            dismissible: true,
             custom_titlebar: true,
             modal: true,
             width: 460.,
@@ -126,6 +133,32 @@ impl DialogWindow {
         self.body = Some(Rc::new(move |window, cx| {
             render(window, cx).into_any_element()
         }));
+        self
+    }
+
+    /// Replaces the standard Cancel/Confirm row with host-rendered content.
+    /// The footer keeps the sheet padding, top border and background.
+    pub fn footer<E: IntoElement>(
+        mut self,
+        render: impl Fn(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.footer = Some(Rc::new(move |window, cx| {
+            render(window, cx).into_any_element()
+        }));
+        self
+    }
+
+    /// Whether a confirm/cancel/dismiss also resolves the state and closes the
+    /// window. Set `false` for asynchronous actions that keep the dialog open
+    /// while the host shows progress, errors or retry controls.
+    pub fn auto_close(mut self, auto_close: bool) -> Self {
+        self.auto_close = auto_close;
+        self
+    }
+
+    /// Whether Escape and the titlebar close control request dismissal.
+    pub fn dismissible(mut self, dismissible: bool) -> Self {
+        self.dismissible = dismissible;
         self
     }
 
@@ -269,9 +302,12 @@ pub struct DialogWindowView {
     title: SharedString,
     message: SharedString,
     body: Option<Body>,
+    footer: Option<Footer>,
     confirm_text: SharedString,
     cancel_text: SharedString,
     show_cancel: bool,
+    auto_close: bool,
+    dismissible: bool,
     custom_titlebar: bool,
     movable: bool,
     onconfirm: Option<Handler>,
@@ -295,6 +331,7 @@ impl DialogWindowView {
             title,
             message: window.message,
             body: window.body,
+            footer: window.footer,
             confirm_text: window
                 .confirm_text
                 .unwrap_or_else(|| locale.popconfirm_confirm().into()),
@@ -302,6 +339,8 @@ impl DialogWindowView {
                 .cancel_text
                 .unwrap_or_else(|| locale.popconfirm_cancel().into()),
             show_cancel: window.show_cancel,
+            auto_close: window.auto_close,
+            dismissible: window.dismissible,
             custom_titlebar: window.custom_titlebar,
             movable,
             onconfirm: window.onconfirm,
@@ -323,12 +362,23 @@ impl DialogWindowView {
         if self.state.read(cx).result != DialogWindowResult::Pending {
             return;
         }
-        self.state.update(cx, |state, _| state.result = result);
+        if matches!(cause, FinishCause::Dismiss) && !self.dismissible {
+            return;
+        }
         let handler = match cause {
             FinishCause::Confirm => self.onconfirm.clone(),
             FinishCause::Cancel => self.oncancel.clone(),
             FinishCause::Dismiss => self.ondismiss.clone().or_else(|| self.oncancel.clone()),
         };
+        if !self.auto_close {
+            // The host owns the follow-up: it may run async cleanup, show an
+            // error, or close the window explicitly.
+            if let Some(handler) = handler {
+                handler(window, cx);
+            }
+            return;
+        }
+        self.state.update(cx, |state, _| state.result = result);
         if let Some(handler) = handler {
             handler(window, cx);
         }
@@ -348,8 +398,10 @@ impl Render for DialogWindowView {
         let view = cx.entity();
         if self.focus_pending {
             self.focus_pending = false;
-            let focus = self.confirm_focus.clone();
-            window.defer(cx, move |window, cx| focus.focus(window, cx));
+            if self.footer.is_none() {
+                let focus = self.confirm_focus.clone();
+                window.defer(cx, move |window, cx| focus.focus(window, cx));
+            }
         }
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
@@ -358,6 +410,7 @@ impl Render for DialogWindowView {
             || self.message.clone().into_any_element(),
             |render| render(window, cx),
         );
+        let custom_footer = self.footer.as_ref().map(|render| render(window, cx));
         let confirm_text = self.confirm_text.clone();
         let cancel_text = self.cancel_text.clone();
         let show_cancel = self.show_cancel;
@@ -462,7 +515,16 @@ impl Render for DialogWindowView {
                     .whitespace_normal()
                     .child(body),
             )
-            .child(
+            .child(if let Some(custom) = custom_footer {
+                div()
+                    .id("dialog-window-footer")
+                    .flex_none()
+                    .px(px(tokens::sheet::PADDING_X))
+                    .py(px(tokens::sheet::FOOTER_PADDING_Y))
+                    .border_t_1()
+                    .border_color(border)
+                    .child(custom)
+            } else {
                 div()
                     .id("dialog-window-footer")
                     .flex()
@@ -507,8 +569,8 @@ impl Render for DialogWindowView {
                                     )
                                 });
                             }),
-                    ),
-            );
+                    )
+            });
         el_window_frame().child(dialog)
     }
 }
@@ -533,9 +595,19 @@ mod tests {
         assert_eq!(builder.message.as_ref(), "Body");
         assert!(builder.custom_titlebar);
         assert!(builder.modal);
+        assert!(builder.auto_close);
+        assert!(builder.dismissible);
+        assert!(builder.footer.is_none());
         assert_eq!(positive(builder.width, 460.), 460.);
         assert_eq!(positive(builder.height, 220.), 160.);
         assert!(!builder.titlebar(false).custom_titlebar);
+        let builder = builder
+            .auto_close(false)
+            .dismissible(false)
+            .footer(|_, _| div().child("custom"));
+        assert!(!builder.auto_close);
+        assert!(!builder.dismissible);
+        assert!(builder.footer.is_some());
     }
 
     struct Harness {
