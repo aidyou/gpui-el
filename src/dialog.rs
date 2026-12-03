@@ -73,6 +73,7 @@ pub struct Dialog {
     width: Option<f32>,
     top: Option<f32>,
     inset: Option<f32>,
+    reserved_right: Option<f32>,
     chrome_inset: Option<f32>,
     backdrop_radius: Option<f32>,
     fullscreen: bool,
@@ -116,6 +117,7 @@ impl Default for Dialog {
             width: None,
             top: None,
             inset: None,
+            reserved_right: None,
             chrome_inset: None,
             backdrop_radius: None,
             fullscreen: false,
@@ -222,6 +224,13 @@ impl Dialog {
     /// Floating cards and fullscreen dialogs ignore it.
     pub fn chrome_inset(mut self, inset: f32) -> Self {
         self.chrome_inset = Some(inset.max(0.));
+        self
+    }
+
+    /// Keeps a docked host surface on the right clear of the centered dialog.
+    /// The backdrop still covers the full window; only the content area shrinks.
+    pub fn reserved_right(mut self, width: f32) -> Self {
+        self.reserved_right = Some(width.max(0.));
         self
     }
 
@@ -711,7 +720,9 @@ impl RenderOnce for Dialog {
         let fill_parent = self.inset.is_some();
         let content_left = if fill_parent { px(0.) } else { inset };
         let content_top = if fill_parent { px(0.) } else { inset };
-        let available_width = (viewport.width - inset * 2.).max(px(0.));
+        let available_width =
+            (viewport.width - inset * 2. - px(self.reserved_right.unwrap_or(0.).max(0.)))
+                .max(px(0.));
         let available_height = (viewport.height - inset * 2.).max(px(0.));
         let gutter = px(16.)
             .min(available_width * 0.06)

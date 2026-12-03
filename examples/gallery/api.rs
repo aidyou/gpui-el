@@ -3875,10 +3875,10 @@ const DIALOG: &[Row] = &[
         "控制几何与页眉/页脚对齐。sheet 默认 560 px；浮动卡片保留 Element Plus 的 50% 宽度与顶部偏移。",
     ),
     (
-        "inset, chrome_inset, backdrop_radius",
-        "f32 · window shadow gutter / host chrome / 0",
-        "Tell Dialog about the host shadow gutter and custom titlebar height, and round the backdrop to match a rounded window surface.",
-        "告知 Dialog 宿主阴影 gutter 与自定义标题栏高度，并让遮罩圆角匹配圆角窗口表面。",
+        "inset, reserved_right, chrome_inset, backdrop_radius",
+        "f32 · window shadow gutter / 0 / host chrome / 0",
+        "Tell Dialog about the host shadow gutter, reserve a docked surface on the right, set a custom titlebar height, and round the backdrop to match a rounded window surface.",
+        "告知 Dialog 宿主阴影 gutter，在右侧为停靠页面留白，设置自定义标题栏高度，并让遮罩圆角匹配圆角窗口表面。",
     ),
     (
         "modal, show_backdrop, close_on_click_modal, close_on_press_escape, show_close",

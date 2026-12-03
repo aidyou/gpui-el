@@ -65,6 +65,7 @@ both.
 | `.width(f32)` | sheet 560 / card 50% | Panel width; 160 px floor when the viewport allows, then clamped to the viewport. |
 | `.top(f32)` | card 15% | Top offset; forces the floating card. |
 | `.inset(f32)` | unset | Host client/shadow gutter subtracted from the viewport. |
+| `.reserved_right(f32)` | `0` | Keeps a docked host surface on the right clear of the centered content; the backdrop still covers the window. |
 | `.chrome_inset(f32)` | unset | Height of host chrome above a sheet; floating cards and fullscreen ignore it. |
 | `.backdrop_radius(f32)` | `0` | Rounds the backdrop to match a rounded window. |
 | `.fullscreen(bool)` | `false` | Full-window panel. |
