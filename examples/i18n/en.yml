@@ -779,7 +779,7 @@ rate_fair: Fair
 rate_good: Good
 rate_excellent: Excellent
 
-file_picker_intro: Native modal file and directory picker with places, a clickable breadcrumb, recursive search, multi-select and keyboard navigation.
+file_picker_intro: In-window file and directory picker with places, a clickable breadcrumb, icon-triggered recursive search, multi-select and keyboard navigation.
 file_picker_page: FilePicker
 file_picker_directory: Directory picker
 file_picker_file: File picker with extensions

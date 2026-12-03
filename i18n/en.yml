@@ -27,6 +27,9 @@ file_picker:
   desktop: Desktop
   documents: Documents
   downloads: Downloads
+  pictures: Pictures
+  music: Music
+  videos: Videos
   computer: Computer
   loading: Loading…
 avatar:

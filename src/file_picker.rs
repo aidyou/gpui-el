@@ -2,8 +2,8 @@
 //!
 //! GPUI's platform prompt only exposes files/directories/multiple/prompt, so it
 //! cannot start in a caller directory or restrict file types. This component
-//! opens a native modal dialog window with a file browser: places, a clickable
-//! breadcrumb, search, keyboard navigation and modifier-assisted multi-select.
+//! opens an in-window modal browser with places, a clickable breadcrumb, an
+//! icon-triggered search field, keyboard navigation and multi-select.
 
 use std::{
     collections::BTreeSet,
@@ -13,13 +13,11 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, Hsla, IntoElement, KeyDownEvent,
-    Render, RenderOnce, ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, IntoElement, KeyDownEvent, Render,
+    RenderOnce, ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{
-    DialogWindowState, Locale, Theme, el_button, el_dialog_window, el_icon, el_input, theme::Fill,
-};
+use crate::{Locale, Theme, el_button, el_dialog, el_icon, el_input, theme::Fill};
 
 /// What the picker returns when the user confirms.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -59,6 +57,7 @@ struct DialogSpec {
 }
 
 struct FilePickerDialog {
+    open: bool,
     mode: FilePickerMode,
     extensions: Vec<String>,
     multiple: bool,
@@ -69,6 +68,9 @@ struct FilePickerDialog {
     focused: Option<usize>,
     anchor: Option<usize>,
     query: SharedString,
+    search_open: bool,
+    search_focused: bool,
+    search_generation: u64,
     loading: bool,
     error: Option<SharedString>,
     generation: u64,
@@ -83,7 +85,8 @@ impl FilePickerDialog {
     fn new(cx: &mut gpui::Context<Self>, spec: DialogSpec) -> Self {
         let current = resolve_initial(spec.initial.as_deref());
         let locations = common_locations(Locale::current(cx));
-        let mut this = Self {
+        Self {
+            open: false,
             mode: spec.mode,
             extensions: spec.extensions,
             multiple: spec.multiple,
@@ -94,7 +97,10 @@ impl FilePickerDialog {
             focused: None,
             anchor: None,
             query: SharedString::default(),
-            loading: true,
+            search_open: false,
+            search_focused: false,
+            search_generation: 0,
+            loading: false,
             error: None,
             generation: 0,
             task: None,
@@ -102,9 +108,53 @@ impl FilePickerDialog {
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             focus_pending: true,
-        };
-        this.load(cx, false);
-        this
+        }
+    }
+
+    fn open_picker(&mut self, cx: &mut gpui::Context<Self>) {
+        self.open = true;
+        self.focus_pending = true;
+        self.search_open = false;
+        self.search_focused = false;
+        self.query = SharedString::default();
+        self.selected.clear();
+        self.load(cx, false);
+    }
+
+    fn close_picker(&mut self, cx: &mut gpui::Context<Self>) {
+        self.open = false;
+        self.search_open = false;
+        self.search_focused = false;
+        self.query = SharedString::default();
+        self.selected.clear();
+        self.loading = false;
+        self.task = None;
+        cx.notify();
+    }
+
+    fn toggle_search(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.search_open {
+            self.close_search(cx);
+        } else {
+            self.search_open = true;
+            self.search_focused = false;
+            self.search_generation = self.search_generation.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    fn close_search(&mut self, cx: &mut gpui::Context<Self>) {
+        self.search_open = false;
+        self.search_focused = false;
+        if !self.query.is_empty() {
+            self.query = SharedString::default();
+            self.selected.clear();
+            self.focused = None;
+            self.anchor = None;
+            self.load(cx, false);
+        } else {
+            cx.notify();
+        }
     }
 
     /// Drops the previous read so a slow directory or search cannot replace a
@@ -303,7 +353,20 @@ impl FilePickerDialog {
     ) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        // Input owns every editing key while the search field has focus. In
+        // particular, intercepting Space or Enter here would break IME
+        // candidate commits and make the field look unresponsive.
+        if self.search_focused {
+            if key == "escape" {
+                self.close_search(cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         match key {
+            "f" if modifiers.control || modifiers.platform => self.toggle_search(cx),
             "up" if modifiers.alt => self.go_up(cx),
             "up" => self.move_focus(-1, cx),
             "down" => self.move_focus(1, cx),
@@ -330,11 +393,8 @@ impl FilePickerDialog {
             }
             "backspace" if self.query.is_empty() => self.go_up(cx),
             "backspace" => self.set_query(SharedString::default(), cx),
-            "escape" if !self.query.is_empty() => {
-                self.set_query(SharedString::default(), cx);
-            }
-            // Escape with no query belongs to the dialog window's dismiss path.
-            "escape" => return,
+            "escape" if self.search_open => self.close_search(cx),
+            "escape" => self.close_picker(cx),
             _ => return,
         }
         window.prevent_default();
@@ -443,20 +503,54 @@ impl Render for FilePickerDialog {
         let selected_bg = accent.opacity(0.12);
         let focused_border = accent.opacity(0.55);
 
-        let query_input = el_input()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(ElementId::Name("file-picker".into())),
-                "search".into(),
-            ))
-            .value(self.query.clone())
-            .placeholder(locale.file_picker_search())
-            .clearable(true)
-            .oninput(cx.processor(|this, value, _, cx| this.set_query(value, cx)));
         let up = el_button()
             .id("file-picker-up")
-            .label(locale.file_picker_up())
+            .text()
+            .circle()
             .icon(el_icon("ArrowUp"))
+            .accessibility_label(locale.file_picker_up())
             .onclick(cx.listener(|this, _, _, cx| this.go_up(cx)));
+        let search = el_button()
+            .id("file-picker-search-button")
+            .text()
+            .circle()
+            .when(self.search_open, |button| button.primary())
+            .icon(el_icon("Search"))
+            .accessibility_label(locale.file_picker_search())
+            .onclick(cx.listener(|this, _, _, cx| this.toggle_search(cx)));
+        let search_panel = self.search_open.then(|| {
+            let focus_view = cx.entity();
+            let blur_view = cx.entity();
+            let input = el_input()
+                .id(SharedString::from(format!(
+                    "file-picker-search-{}",
+                    self.search_generation
+                )))
+                .value(self.query.clone())
+                .placeholder(locale.file_picker_search())
+                .autofocus(true)
+                .clearable(true)
+                .oninput(cx.processor(|this, value, _, cx| this.set_query(value, cx)))
+                .onfocus(move |_, cx| {
+                    focus_view.update(cx, |this, _| this.search_focused = true);
+                })
+                .onblur(move |_, cx| {
+                    blur_view.update(cx, |this, _| this.search_focused = false);
+                });
+            div()
+                .absolute()
+                .top(px(36.))
+                .right(px(0.))
+                .w(px(320.))
+                .p_2()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(theme.border_lighter()))
+                .bg(rgb(theme.background()))
+                .shadow_md()
+                .child(input)
+                .into_any_element()
+        });
 
         let mut sidebar = div()
             .flex()
@@ -604,7 +698,8 @@ impl Render for FilePickerDialog {
 
         div()
             .id("file-picker-dialog")
-            .size_full()
+            .relative()
+            .h(px(520.))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -618,11 +713,11 @@ impl Render for FilePickerDialog {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(query_input)
-                    .child(up),
+                    .gap(px(6.))
+                    .child(up)
+                    .child(search)
+                    .child(div().flex_1().min_w_0().child(self.render_breadcrumb(cx))),
             )
-            .child(self.render_breadcrumb(cx))
             .child(
                 div()
                     .flex()
@@ -632,46 +727,7 @@ impl Render for FilePickerDialog {
                     .child(sidebar)
                     .child(list),
             )
-    }
-}
-
-struct FilePickerFooter {
-    dialog: Entity<FilePickerDialog>,
-}
-
-impl FilePickerFooter {
-    fn new(dialog: Entity<FilePickerDialog>) -> Self {
-        Self { dialog }
-    }
-}
-
-impl Render for FilePickerFooter {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let locale = Locale::current(cx);
-        let confirm_dialog = self.dialog.clone();
-        let cancel = el_button()
-            .id("file-picker-cancel")
-            .label(locale.file_picker_cancel())
-            .onclick(move |_, window, _| {
-                window.remove_window();
-            });
-        let confirm = el_button()
-            .id("file-picker-confirm")
-            .primary()
-            .label(locale.file_picker_select())
-            .onclick(move |_, window, cx| {
-                let accepted = confirm_dialog.update(cx, |dialog, cx| dialog.confirm(window, cx));
-                if accepted {
-                    window.remove_window();
-                }
-            });
-        div()
-            .flex()
-            .w_full()
-            .justify_end()
-            .gap(px(8.))
-            .child(cancel)
-            .child(confirm)
+            .when_some(search_panel, |el, panel| el.child(panel))
     }
 }
 
@@ -849,6 +905,11 @@ fn common_locations(locale: Locale) -> Vec<Location> {
     };
     if let Some(home) = home {
         push(home.clone(), locale.file_picker_home());
+        let videos_folder = if cfg!(target_os = "macos") {
+            "Movies"
+        } else {
+            "Videos"
+        };
         for (variable, folder, label) in [
             ("XDG_DESKTOP_DIR", "Desktop", locale.file_picker_desktop()),
             (
@@ -861,6 +922,13 @@ fn common_locations(locale: Locale) -> Vec<Location> {
                 "Downloads",
                 locale.file_picker_downloads(),
             ),
+            (
+                "XDG_PICTURES_DIR",
+                "Pictures",
+                locale.file_picker_pictures(),
+            ),
+            ("XDG_MUSIC_DIR", "Music", locale.file_picker_music()),
+            ("XDG_VIDEOS_DIR", videos_folder, locale.file_picker_videos()),
         ] {
             let path = std::env::var_os(variable)
                 .map(PathBuf::from)
@@ -878,7 +946,7 @@ fn common_locations(locale: Locale) -> Vec<Location> {
     locations
 }
 
-/// A button that opens a native file or directory browser.
+/// A button that opens an in-window file or directory browser.
 #[derive(IntoElement)]
 #[must_use]
 pub struct FilePicker {
@@ -991,7 +1059,7 @@ impl FilePicker {
 }
 
 impl RenderOnce for FilePicker {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let locale = Locale::current(cx);
         let label = self.label.unwrap_or_else(|| {
             if self.mode == FilePickerMode::Directories {
@@ -1015,44 +1083,74 @@ impl RenderOnce for FilePicker {
             onpick: self.onpick,
         };
         let width = self.width;
-        el_button()
-            .id(self.id)
+        let trigger_id = self.id;
+        let state = window.use_keyed_state(trigger_id.clone(), cx, |_, cx| {
+            FilePickerDialog::new(cx, spec)
+        });
+        let open = state.read(cx).open;
+        let trigger_state = state.clone();
+        let trigger = el_button()
+            .id(trigger_id.clone())
             .label(label)
             .icon(el_icon(if self.mode == FilePickerMode::Directories {
                 "Folder"
             } else {
                 "Document"
             }))
-            .onclick(move |_, window, cx| {
-                let dialog = cx.new(|cx| FilePickerDialog::new(cx, spec.clone()));
-                let footer = cx.new(|_| FilePickerFooter::new(dialog.clone()));
-                let state = cx.new(|_| DialogWindowState::default());
-                let body_dialog = dialog.clone();
-                let footer_dialog = footer.clone();
-                let confirm_dialog = dialog;
-                if let Err(error) = el_dialog_window(state)
-                    .title(title.clone())
-                    .modal(true)
-                    .auto_close(false)
-                    .size(width, 560.)
-                    .body(move |_, _| body_dialog.clone())
-                    .footer(move |_, _| footer_dialog.clone())
-                    .onconfirm(move |window, cx| {
+            .onclick(move |_, _, cx| {
+                let _ = trigger_state.update(cx, |state, cx| state.open_picker(cx));
+            });
+        let footer_state = state.clone();
+        let close_state = state.clone();
+        let footer_locale = Locale::current(cx);
+        let cancel_state = footer_state.clone();
+        let confirm_state = footer_state;
+        let footer = div()
+            .flex()
+            .w_full()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                el_button()
+                    .id("file-picker-cancel")
+                    .label(footer_locale.file_picker_cancel())
+                    .onclick(move |_, _, cx| {
+                        let _ = cancel_state.update(cx, |dialog, cx| dialog.close_picker(cx));
+                    }),
+            )
+            .child(
+                el_button()
+                    .id("file-picker-confirm")
+                    .primary()
+                    .label(footer_locale.file_picker_select())
+                    .onclick(move |_, window, cx| {
                         let accepted =
-                            confirm_dialog.update(cx, |dialog, cx| dialog.confirm(window, cx));
+                            confirm_state.update(cx, |dialog, cx| dialog.confirm(window, cx));
                         if accepted {
-                            window.remove_window();
+                            let _ = confirm_state.update(cx, |dialog, cx| dialog.close_picker(cx));
                         }
-                    })
-                    .oncancel(move |window, _| window.remove_window())
-                    .ondismiss(move |window, _| window.remove_window())
-                    .open(cx, window)
-                {
-                    // A picker without an active parent cannot open; keep the
-                    // failure out of the UI but available to the debug log.
-                    eprintln!("file picker could not open: {error}");
-                }
-            })
+                    }),
+            );
+        div().child(trigger).child(
+            el_dialog()
+                .id(ElementId::NamedChild(
+                    std::sync::Arc::new(trigger_id),
+                    "dialog".into(),
+                ))
+                .open(open)
+                .modal(true)
+                .floating()
+                .align_center(true)
+                .inset(0.)
+                .width(width)
+                .title(title)
+                .close_on_press_escape(false)
+                .child(state)
+                .footer(footer)
+                .onclose(move |_, cx| {
+                    let _ = close_state.update(cx, |dialog, cx| dialog.close_picker(cx));
+                }),
+        )
     }
 }
 

@@ -101,6 +101,9 @@ struct FilePickerMessages {
     desktop: String,
     documents: String,
     downloads: String,
+    pictures: String,
+    music: String,
+    videos: String,
     computer: String,
     loading: String,
 }
@@ -601,6 +604,9 @@ impl Messages {
                 desktop: "Desktop".into(),
                 documents: "Documents".into(),
                 downloads: "Downloads".into(),
+                pictures: "Pictures".into(),
+                music: "Music".into(),
+                videos: "Videos".into(),
                 computer: "Computer".into(),
                 loading: "Loading…".into(),
             },
@@ -777,6 +783,15 @@ impl Locale {
     }
     pub(crate) fn file_picker_downloads(self) -> &'static str {
         &self.messages().file_picker.downloads
+    }
+    pub(crate) fn file_picker_pictures(self) -> &'static str {
+        &self.messages().file_picker.pictures
+    }
+    pub(crate) fn file_picker_music(self) -> &'static str {
+        &self.messages().file_picker.music
+    }
+    pub(crate) fn file_picker_videos(self) -> &'static str {
+        &self.messages().file_picker.videos
     }
     pub(crate) fn file_picker_computer(self) -> &'static str {
         &self.messages().file_picker.computer

@@ -5,12 +5,14 @@
 Use `el_file_picker` when a form action needs to choose a file or directory and
 must start in a caller directory or restrict file extensions. The platform
 prompt used by GPUI only accepts files/directories, multiple and a prompt, so it
-cannot express those two requirements; this component opens a native modal
-dialog window with a file browser.
+cannot express those two requirements; this component opens a modal browser
+inside the host window.
 
 The component renders a button. Clicking it opens the browser; the host owns the
-result through `onpick`. The modal dialog owns the parent interaction, so the
-window behind it cannot be edited while the picker is open.
+result through `onpick`. The overlay is modal inside the host window, so the
+workflow stays interactive with the OS while the picker is open. Keeping this
+in-window avoids the compositor-level modal grab and IME focus issues that a
+separate native dialog window can leave behind on KDE/X11 and Wayland.
 
 ```rust
 use gpui_el::el_file_picker;
@@ -49,7 +51,7 @@ let config = el_file_picker()
 | Builder | Type / default | Behavior |
 | --- | --- | --- |
 | `el_file_picker()`, `FilePicker::new()` | — | Creates the trigger button. Set `.id()` when more than one renders. |
-| `id` | `ElementId` | Trigger button identity. Each open creates its own browser state. |
+| `id` | `ElementId` | Trigger button identity. The browser state is kept per trigger and reused across opens. |
 | `label` | `SharedString` | Trigger text; defaults to the localized "Choose file/folder". |
 | `title` | `SharedString` | Dialog title; defaults to the localized "Select a file/folder". |
 | `mode` / `files()` / `directories()` | `FilePickerMode::Files` | Files returns selected files; directories returns the directory currently open. |
@@ -61,19 +63,21 @@ let config = el_file_picker()
 
 ## Browser
 
-- **Places** lists Home, Desktop, Documents, Downloads and the filesystem root
-  when those directories exist. `XDG_*` values are used on Linux when present.
+- **Places** lists Home, Desktop, Documents, Downloads, Pictures, Music, Videos
+  and the filesystem root in platform order when those directories exist.
+  `XDG_*` values are used on Linux when present.
 - The **breadcrumb** shows every ancestor; click one to navigate there.
-- **Search** filters recursively below the current directory, with a bounded
-  depth/result count. Clearing the field returns to the current directory.
+- **Search** is a toolbar icon that opens a floating field. It filters
+  recursively below the current directory, with a bounded depth/result count.
+  Clearing the field returns to the current directory.
 - **Double-click** a directory to enter it; double-click a file to select and
   confirm it. A single click focuses/selects without leaving the directory.
 - **Shift+click** extends a range from the last anchor. **Ctrl+click** on
   Windows/Linux and **Cmd+click** on macOS toggles one file.
 - Keyboard: Up/Down move the focused row, Home/End jump, Enter enters a
   directory or confirms a file, Space toggles selection, Backspace goes up (or
-  clears a search), Alt+Up goes up, and Escape clears a search before the
-  dialog's own dismiss path runs.
+  clears a search), Alt+Up goes up, Ctrl/Cmd+F opens search, and Escape closes
+  search before closing the picker.
 - Hidden dotfiles and dot-directories are omitted.
 - Directory reads and recursive searches run on GPUI's background executor. A
   navigation or query change invalidates the previous read, so a slow folder

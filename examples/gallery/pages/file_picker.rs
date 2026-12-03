@@ -62,7 +62,7 @@ impl Gallery {
                 "file-picker-directory",
                 &s.file_picker_directory,
                 || {
-                    "el_file_picker().directories()\n    .initial_directory(\"/home/me/projects\")\n    .onpick(|paths, _, _| { /* paths */ });\n// Native modal: places, breadcrumb, search, double-click and keyboard.".into()
+                    "el_file_picker().directories()\n    .initial_directory(\"/home/me/projects\")\n    .onpick(|paths, _, _| { /* paths */ });\n// In-window modal: places, breadcrumb, search, double-click and keyboard.".into()
                 },
                 stack(8.)
                     .child(row().child(directory))

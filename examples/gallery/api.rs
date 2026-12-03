@@ -3009,8 +3009,8 @@ const FILE_PICKER: &[Row] = &[
     (
         "el_file_picker(), FilePicker::new, id, label",
         "ElementId / SharedString · call site / localized",
-        "Create a picker button that opens a native modal browser. `label` is the trigger text; `title` names the window.",
-        "创建选择器按钮，点击打开原生模态浏览器。`label` 是按钮文字，`title` 是窗口标题。",
+        "Create a picker button that opens an in-window modal browser. `label` is the trigger text; `title` names the panel.",
+        "创建选择器按钮，点击打开窗口内模态浏览器。`label` 是按钮文字，`title` 是面板标题。",
     ),
     (
         "files, directories, mode",
@@ -3033,8 +3033,8 @@ const FILE_PICKER: &[Row] = &[
     (
         "width",
         "f32 · 760",
-        "Request the window width; the browser keeps a fixed 560 px content height.",
-        "请求窗口宽度；浏览器内容高度固定为 560 px。",
+        "Request the overlay width; the browser keeps a fixed 520 px content height.",
+        "请求浮层宽度；浏览器内容高度固定为 520 px。",
     ),
     (
         "browser",
