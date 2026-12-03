@@ -44,6 +44,7 @@ let choices = el_checkbox_group()
 | `indeterminate` | `bool` · `false` | Partial state, e.g. a check-all parent. Activating reports `!checked`, so an indeterminate unchecked box reports `true`. |
 | `button` | `bool` · `false` | Filled checkbox-button presentation. |
 | `size`, `large`, `small` | `CheckboxSize::Default` | 40/32/24 px rows; the box is 14/14/12 px, or 14/12/12 px with `border`. |
+| `font_size` | `f32` | Overrides the label size without changing the box or row metrics. |
 | `border` | `bool` · `false` | Draw the surrounding border. |
 | `disabled` | `bool` · `false` | Blocks activation and leaves the Tab order. |
 | `active_color`, `inactive_color`, `mark_color` | `Hsla` | Checked/indeterminate fill, unchecked outline, and mark color. |

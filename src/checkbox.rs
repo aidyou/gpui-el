@@ -126,6 +126,8 @@ pub struct Checkbox {
     explicit_disabled: bool,
     size: CheckboxSize,
     border: bool,
+    /// Overrides the label size without changing the box or row metrics.
+    font_size: Option<f32>,
     /// Whether `border` was set explicitly, so a group cannot override it.
     explicit_border: bool,
     active_color: Option<Hsla>,
@@ -218,6 +220,12 @@ impl Checkbox {
         self.size(CheckboxSize::Small)
     }
 
+    /// Overrides the label size without changing the box or row metrics.
+    pub fn font_size(mut self, size: f32) -> Self {
+        self.font_size = (size.is_finite() && size > 0.).then_some(size);
+        self
+    }
+
     /// Draws the surrounding border of the `border` attribute.
     pub fn border(mut self, border: bool) -> Self {
         self.border = border;
@@ -277,6 +285,7 @@ impl RenderOnce for Checkbox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let metrics = self.size.metrics();
+        let font_size = self.font_size.unwrap_or(metrics.font_size);
         let box_size = if self.border {
             metrics.bordered_box
         } else {
@@ -344,7 +353,7 @@ impl RenderOnce for Checkbox {
                 .justify_center()
                 .h(px(metrics.height))
                 .px(px(metrics.padding_left + metrics.padding_right))
-                .text_size(px(metrics.font_size))
+                .text_size(px(font_size))
                 .bg(if active {
                     active_color
                 } else {
@@ -381,7 +390,7 @@ impl RenderOnce for Checkbox {
                 .flex_none()
                 .items_center()
                 .h(px(metrics.height))
-                .text_size(px(metrics.font_size))
+                .text_size(px(font_size))
                 .text_color(label_color)
                 .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
                 .when(self.border, |el| {
