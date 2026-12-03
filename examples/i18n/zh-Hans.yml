@@ -117,6 +117,7 @@ steps_done: 完成
 steps_done_desc: 检查并完成
 tabs_overflow: 溢出标签页
 tabs_basic: 基本标签页
+tabs_header_only: 仅标签条
 tabs_card: 卡片标签页
 tabs_border_card: 边框卡片标签页
 tabs_pill: 胶囊标签页
@@ -261,6 +262,7 @@ statistic_custom: 前后缀、颜色与卡片组合
 skeleton_basic: 默认行数与重复模板
 skeleton_animated: 动画微光
 skeleton_custom: 自定义骨架项变体
+skeleton_sized: 宿主尺寸占位
 skeleton_chat: 聊天记录骨架屏
 skeleton_loading: 切换骨架屏与真实内容
 timeline_basic: 时间戳与语义节点
@@ -555,6 +557,7 @@ capsule_intro: 用于紧凑表单的连通单选胶囊，参考 ChatSpeed 自动
 capsule_page: Capsule 胶囊选项
 capsule_basic: 执行频率
 capsule_sizes: 高度
+capsule_colors: 宿主配色
 capsule_disabled: 禁用
 capsule_wrapped: 窄表单中的换行
 capsule_frequency: 执行频率
@@ -705,6 +708,8 @@ dialog_cancel: 取消
 dialog_confirm: 确定
 dialog_native_window: 原生对话框窗口
 dialog_open_native: 打开原生窗口
+dialog_open_native_controlled: 自定义 footer
+dialog_native_controlled_body: "auto_close(false) 保持原生窗口打开；由自定义 footer 控制关闭。"
 dialog_native_result: "上次结果："
 dialog_native_body: "这是由平台拥有的真正 WindowKind::Dialog 窗口，不是窗口内浮层。"
 drawer_basic: 四个方向
@@ -773,3 +778,5 @@ rate_poor: 较差
 rate_fair: 一般
 rate_good: 满意
 rate_excellent: 惊喜
+
+file_picker_intro: 原生窗口内文件/目录选择器，支持初始目录与文件扩展名过滤。\nfile_picker_page: FilePicker 文件选择\nfile_picker_directory: 目录选择\nfile_picker_file: 带扩展名过滤的文件选择\nfile_picker_result: "已选择：{value}"\n

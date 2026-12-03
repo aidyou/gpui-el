@@ -6,7 +6,7 @@
 
 - **Usability first.** Preserve the main operations, then refine the presentation. Where appropriate, components support keyboard navigation, focus, disabled states, IME input, contained scrolling and native popups. The [desktop parity audit](ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md) records supported behavior and what still needs platform testing.
 - **Port useful components, not every upstream page.** Border, Color and Typography are design references, not standalone components. **Descriptions** was removed: compose `Card` + `Row`/`Col` + `Text` for read-only key/value details, or use `Table` for comparing, sorting or copying multiple records. See the [exclusion list](COMPONENT_EXCLUSIONS.md).
-- **Add practical desktop controls.** `CapsuleSegments` presents a small set of mutually exclusive options. `SettingsList` arranges titles, descriptions, trailing controls and expandable details, with optional host-managed reordering. `Tree` can hide its caret and toggle branches on a whole-row click, for example in a file sidebar.
+- **Add practical desktop controls.** `CapsuleSegments` presents a small set of mutually exclusive options. `SettingsList` arranges titles, descriptions, trailing controls and expandable details, with optional host-managed reordering. `Tree` can hide its caret and toggle branches on a whole-row click, for example in a file sidebar. `FilePicker` provides in-window native file and directory selection with an initial directory, extension filters and multi-select.
 
 ## Use in a Rust application
 
@@ -50,7 +50,7 @@ The bilingual gallery has interactive demos, copyable Rust snippets and API/even
 
 - [Component index](api/references/index.md): find the Markdown reference for the component you need.
 - [Skill entry point](api/SKILL.md): read this first, then load only the relevant files under `references/`. To install it in a client that supports local Agent Skills, follow that client's instructions; if it requires a directory matching the skill name, copy `api/` as `gpui-el/` with its structure intact. The same Markdown works without a skill loader.
-- [Public Rust exports](src/lib.rs) are the starting point for exact signatures and defaults. Useful references: [application setup](api/references/application.md), [CapsuleSegments](api/references/capsule.md), [SettingsList](api/references/settings-list.md), and [Tree](api/references/tree.md).
+- [Public Rust exports](src/lib.rs) are the starting point for exact signatures and defaults. Useful references: [application setup](api/references/application.md), [CapsuleSegments](api/references/capsule.md), [SettingsList](api/references/settings-list.md), [Tree](api/references/tree.md), and [FilePicker](api/references/file-picker.md).
 
 ### Integrating with ChatSpeed GPUI
 

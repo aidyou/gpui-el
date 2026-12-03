@@ -6,7 +6,7 @@
 
 - **先保证可用，再优化体验。** 以 Element Plus 的组件能力与默认主题为参考；根据原生窗口的需要，处理键盘操作、焦点、禁用、输入法、内部滚动和浮层。对应能力与平台验收状态见[对照审计](ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md)。
 - **不为凑齐上游目录而移植。** Border、Color、Typography 等是样式规范，不是独立组件；样式值仍可通过主题或 GPUI 使用。已移除 **Descriptions（描述列表）**：只读键值信息用 `Card` + `Row/Col` + `Text`，多条记录的比较、排序或复制用 `Table`。完整取舍见[组件排除清单](COMPONENT_EXCLUSIONS.md)。
-- **补充常用的桌面组件。** `CapsuleSegments` 适合少量互斥选项（如视图或执行频率）；`SettingsList` 适合将标题、说明、右侧控件和可展开详情排成设置行，并可接入宿主排序。`Tree` 可隐藏三角形并改为整行展开/收起，适合文件侧栏。
+- **补充常用的桌面组件。** `CapsuleSegments` 适合少量互斥选项（如视图或执行频率）；`SettingsList` 适合将标题、说明、右侧控件和可展开详情排成设置行，并可接入宿主排序。`Tree` 可隐藏三角形并改为整行展开/收起，适合文件侧栏；`FilePicker` 提供窗口内原生文件与目录选择，支持初始目录、扩展名过滤和多选。
 
 ## 接入 Rust 应用
 
@@ -50,7 +50,7 @@ cargo run --example gallery
 
 - [组件索引](api/references/index.md)：按类别寻找组件，并直接进入对应的 Markdown 参考页。
 - [Skill 入口](api/SKILL.md)：让 AI 从 `SKILL.md` 开始，仅加载当前任务所需的 `references/` 文件。支持本地 Agent Skills 的客户端可按其规则安装整个目录（如要求目录名与 `name` 相同，将 `api/` 复制为 `gpui-el/`，保留目录结构）；不支持 Skill 的工具也能直接读这些 Markdown。
-- [公开 Rust 导出](src/lib.rs) 是签名和默认值的最终依据。常用入口：[应用初始化](api/references/application.md)、[胶囊选项](api/references/capsule.md)、[设置列表](api/references/settings-list.md)、[树](api/references/tree.md)。
+- [公开 Rust 导出](src/lib.rs) 是签名和默认值的最终依据。常用入口：[应用初始化](api/references/application.md)、[胶囊选项](api/references/capsule.md)、[设置列表](api/references/settings-list.md)、[树](api/references/tree.md)、[文件选择](api/references/file-picker.md)。
 
 ### ChatSpeed GPUI 接入
 

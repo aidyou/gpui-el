@@ -117,30 +117,39 @@ impl Gallery {
                             })
                     }),
             );
-        let sizes = row().children(self.checkbox.sized.iter().enumerate().map(|(i, &checked)| {
-            let view = view.clone();
-            let size = [
-                CheckboxSize::Large,
-                CheckboxSize::Default,
-                CheckboxSize::Small,
-            ]
-            .get(i)
-            .copied()
-            .unwrap_or_default();
-            el_checkbox()
-                .id(("checkbox-size", i as u32))
-                .label(s.checkbox_option.as_str())
-                .size(size)
-                .checked(checked)
-                .onchange(move |checked, _, cx| {
-                    view.update(cx, |this, cx| {
-                        if let Some(slot) = this.checkbox.sized.get_mut(i) {
-                            *slot = checked;
-                            cx.notify();
-                        }
+        let sizes = row()
+            .children(self.checkbox.sized.iter().enumerate().map(|(i, &checked)| {
+                let view = view.clone();
+                let size = [
+                    CheckboxSize::Large,
+                    CheckboxSize::Default,
+                    CheckboxSize::Small,
+                ]
+                .get(i)
+                .copied()
+                .unwrap_or_default();
+                el_checkbox()
+                    .id(("checkbox-size", i as u32))
+                    .label(s.checkbox_option.as_str())
+                    .size(size)
+                    .checked(checked)
+                    .onchange(move |checked, _, cx| {
+                        view.update(cx, |this, cx| {
+                            if let Some(slot) = this.checkbox.sized.get_mut(i) {
+                                *slot = checked;
+                                cx.notify();
+                            }
+                        })
                     })
-                })
-        }));
+            }))
+            .child(
+                el_checkbox()
+                    .id("checkbox-font-size")
+                    .label("10 px")
+                    .small()
+                    .font_size(10.)
+                    .checked(true),
+            );
         let bordered = row().children(self.checkbox.bordered.iter().enumerate().map(
             |(i, &checked)| {
                 let view = view.clone();
@@ -260,7 +269,8 @@ el_checkbox().label("All").checked(all).indeterminate(some)
                 &s.checkbox_sizes,
                 r#"el_checkbox().large().label("Option");
 el_checkbox().label("Option");
-el_checkbox().small().label("Option");"#,
+el_checkbox().small().label("Option");
+el_checkbox().small().font_size(10.).label("10 px");"#,
                 sizes.into_any_element(),
             ))
             .child(section(

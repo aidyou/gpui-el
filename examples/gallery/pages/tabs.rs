@@ -99,6 +99,18 @@ impl Gallery {
             ))
             .child(self.section(
                 cx,
+                "tabs-header-only",
+                &s.tabs_header_only,
+                || "el_tabs().active(0).header_only(true)\n    .pane(TabPane::new(0, \"Overview\"))\n    .pane(TabPane::new(1, \"Settings\"));\n// The body is rendered by the host below the strip.".into(),
+                el_tabs()
+                    .id("tabs-header-only-demo")
+                    .active(0)
+                    .header_only(true)
+                    .pane(TabPane::new(0, "Overview"))
+                    .pane(TabPane::new(1, "Settings")),
+            ))
+            .child(self.section(
+                cx,
                 "tabs-overflow",
                 &s.tabs_overflow,
                 || "el_tabs() // overflow scrolls with prev/next buttons".into(),

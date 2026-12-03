@@ -69,6 +69,24 @@ el_skeleton().rows(1).count(2);"#,
                 })),
             ))
             .child(section(
+                "skeleton-sized",
+                &s.skeleton_sized,
+                r#"el_skeleton_item().variant(SkeletonVariant::Rect)
+    .width(0.72).max_width(240.)
+    .height(12.).radius(4.);"#,
+                stack(0.).child(
+                    div().w(px(240.)).child(
+                        el_skeleton_item()
+                            .id("skeleton-sized")
+                            .variant(SkeletonVariant::Rect)
+                            .width(0.72)
+                            .max_width(240.)
+                            .height(12.)
+                            .radius(4.),
+                    ),
+                ),
+            ))
+            .child(section(
                 "skeleton-chat",
                 &s.skeleton_chat,
                 r#"el_skeleton().template(|_| {

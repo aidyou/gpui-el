@@ -147,6 +147,14 @@ impl Gallery {
                                         .onclick(cx.listener(move |this, _, window, cx| {
                                             this.open_native_dialog(false, s, window, cx)
                                         })),
+                                )
+                                .child(
+                                    el_button()
+                                        .id("dialog-open-native-controlled")
+                                        .label(s.dialog_open_native_controlled.as_str())
+                                        .onclick(cx.listener(move |this, _, window, cx| {
+                                            this.open_native_controlled(s, window, cx)
+                                        })),
                                 ),
                         )
                         .when_some(self.dialog.native_result, |el, result| {
@@ -207,6 +215,47 @@ impl Gallery {
                     this.dialog.native_result = Some(result);
                     cx.notify();
                 });
+            })
+            .open(cx, window);
+        if let Err(error) = result {
+            self.dialog.native_error = Some(format!("{error}").into());
+            cx.notify();
+        }
+    }
+
+    fn open_native_controlled(
+        &mut self,
+        s: &'static Copy,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog.native_error = None;
+        let state = cx.new(|_| DialogWindowState::default());
+        let footer_state = state.clone();
+        let gallery = cx.entity();
+        let footer_gallery = gallery;
+        let result = el_dialog_window(state)
+            .title(s.dialog_title.as_str())
+            .message(s.dialog_native_controlled_body.as_str())
+            .auto_close(false)
+            .dismissible(false)
+            .footer(move |_, _cx| {
+                let footer_state = footer_state.clone();
+                let footer_gallery = footer_gallery.clone();
+                el_button()
+                    .id("dialog-controlled-close")
+                    .primary()
+                    .label(s.dialog_confirm.as_str())
+                    .onclick(move |_, window, cx| {
+                        footer_state.update(cx, |state, _| {
+                            state.result = DialogWindowResult::Confirmed;
+                        });
+                        footer_gallery.update(cx, |this, cx| {
+                            this.dialog.native_result = Some(DialogWindowResult::Confirmed);
+                            cx.notify();
+                        });
+                        window.remove_window();
+                    })
             })
             .open(cx, window);
         if let Err(error) = result {

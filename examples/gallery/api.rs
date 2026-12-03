@@ -95,8 +95,14 @@ const BUTTON: &[Row] = &[
     (
         "variant",
         "ButtonVariant · Solid",
-        "plain, dashed, text, text_with_background and link select variants.",
-        "用 plain、dashed、text、text_with_background、link 选择变体。",
+        "plain, dashed, text, ghost, text_with_background and link select variants.",
+        "用 plain、dashed、text、ghost、text_with_background、link 选择变体。",
+    ),
+    (
+        "Styled refinement",
+        "h, px, py, rounded, text_size, …",
+        "Implement Styled on the host side. Frame and text properties are applied after the Element Plus palette, so custom control metrics keep the library colors, focus ring and click wiring.",
+        "宿主可直接链式调用 h、px、py、rounded、text_size 等样式。样式在 Element Plus 配色之后应用，自定义尺寸仍保留库的配色、焦点环与点击处理。",
     ),
     (
         "size, small, large",
@@ -455,6 +461,12 @@ const SKELETON: &[Row] = &[
         "SkeletonVariant / f32 · Text / —",
         "Create a circle, rect, heading, text, caption, paragraph, image, or button placeholder.",
         "创建圆形、矩形、标题、文本、说明、段落、图像或按钮占位。",
+    ),
+    (
+        "SkeletonItem::width, max_width, height, radius, fill",
+        "f32 / f32 / f32 / f32 / Hsla",
+        "Size a host-defined placeholder: relative width, pixel cap, height and radius overrides, plus a custom fill. The pulse and reduced-motion behavior stay unchanged.",
+        "为宿主定义的占位设置相对宽度、像素上限、高度、圆角覆盖与自定义填充；脉冲与减少动效行为不变。",
     ),
     (
         "accessibility_label",
@@ -2003,6 +2015,12 @@ const CAPSULE: &[Row] = &[
         "覆盖选中段的颜色。",
     ),
     (
+        "track_color, border_color, text_color",
+        "Hsla · theme fill / border / text",
+        "Override the capsule well, its hairline, and the unselected label color for host palettes.",
+        "为宿主配色覆盖胶囊底色、描边与未选中标签颜色。",
+    ),
+    (
         "disabled",
         "bool · false",
         "Block pointer and keyboard activation and remove options from the Tab order.",
@@ -2987,6 +3005,45 @@ const SCENARIOS_EVENTS: &[Row] = &[(
     "Submit runs the shared form validation; selection reports stable row keys.",
     "提交执行共享表单校验；选择报告稳定行键。",
 )];
+const FILE_PICKER: &[Row] = &[
+    (
+        "el_file_picker(), FilePicker::new, id, label",
+        "ElementId / SharedString · call site / localized",
+        "Create a picker button. `label` is the trigger text; `title` names the dialog.",
+        "创建选择器按钮。`label` 是按钮文字，`title` 是对话框标题。",
+    ),
+    (
+        "files, directories, mode",
+        "FilePickerMode · Files",
+        "Choose file or directory selection; `files`/`directories` are shortcuts for `mode`.",
+        "选择文件或目录模式；`files`/`directories` 是 `mode` 的快捷方式。",
+    ),
+    (
+        "initial_directory",
+        "Into<PathBuf> · current directory",
+        "Set the directory opened on the first pick. A file path uses its parent.",
+        "设置首次打开时的目录；传入文件路径时使用其父目录。",
+    ),
+    (
+        "extensions, multiple",
+        "IntoIterator<Item = impl Into<String>> / bool · [] / false",
+        "Filter files by extension (case-insensitive, without dots) and allow multi-selection. Directory mode ignores extensions.",
+        "按扩展名过滤文件（不区分大小写、无需点号），并允许复选。目录模式忽略扩展名。",
+    ),
+    (
+        "width",
+        "f32 · 560",
+        "Request the dialog width; the height follows the picker layout.",
+        "请求对话框宽度；高度随选择器布局调整。",
+    ),
+    (
+        "onpick",
+        "Fn(Vec<PathBuf>, &mut Window, &mut App)",
+        "Runs with the selected paths after confirmation; the host stores them and closes its own flow.",
+        "确认后以选中路径触发；由宿主保存结果并关闭自身流程。",
+    ),
+];
+const FILE_PICKER_EVENTS: &[Row] = &[];
 const FORM: &[Row] = &[
     (
         "FormState::new, el_form, Form::new",
@@ -3205,6 +3262,12 @@ const CHECKBOX: &[Row] = &[
         "CheckboxSize · Default (32 px)",
         "Large is 40 px, Small is 24 px; the box is 14 px, or 12 px with a border.",
         "Large 为 40 px，Small 为 24 px；方框为 14 px，带边框时为 12 px。",
+    ),
+    (
+        "font_size",
+        "f32 · by size",
+        "Override the label size without changing the box or row metrics.",
+        "覆盖标签字号，不改变方框与行高。",
     ),
     (
         "border",
@@ -3776,6 +3839,12 @@ const DIALOG: &[Row] = &[
         "用自定义可滚动正文替换文字消息，保留标准对话框操作。",
     ),
     (
+        "DialogWindow::footer, auto_close, dismissible",
+        "Fn -> IntoElement / bool · true / bool · true",
+        "Replace the standard action row with host buttons, keep the window open for async busy/error states, and optionally block Escape/close while work runs.",
+        "用宿主按钮替换标准操作栏；异步 busy/error 状态下保持窗口打开；可阻止 Esc/关闭按钮。",
+    ),
+    (
         "DialogWindow::titlebar, modal, onconfirm, oncancel, ondismiss, open",
         "bool · true / Fn(&mut Window, &mut App) / &mut App, &Window",
         "Choose the custom TitleBar (default) or the platform titlebar, choose modal (`WindowKind::Dialog`) or modeless (`WindowKind::Floating`), register result callbacks, and open from an active parent.",
@@ -4133,6 +4202,12 @@ const TABS: &[Row] = &[
         "选择受控/默认选中、线条/卡片/边框卡片/胶囊、四向与拉伸。",
     ),
     (
+        "header_only",
+        "bool · false",
+        "Render only the animated tab strip and let the host place the body, useful for a shared configuration header.",
+        "仅渲染带动画的标签条，由宿主放置正文；适合共享配置页眉。",
+    ),
+    (
         "active_color",
         "Hsla · primary",
         "Override the active tab text, indicator, and hover color.",
@@ -4423,6 +4498,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Space {
         Page::Transfer => (TRANSFER, TRANSFER_EVENTS),
         Page::MessageBox => (MESSAGE_BOX, MESSAGE_BOX_EVENTS),
         Page::Form => (FORM, FORM_EVENTS),
+        Page::FilePicker => (FILE_PICKER, FILE_PICKER_EVENTS),
         Page::ScenarioForm | Page::ScenarioTable => (SCENARIOS, SCENARIOS_EVENTS),
     };
     let table = |key: &'static str, headers: [&'static str; 3], rows: &[Row]| {
@@ -4493,6 +4569,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Space {
         .when(!events.is_empty(), |el| el.child(table("api-events", if zh { ["事件", "参数", "触发条件"] } else { ["Event", "Parameters", "When it fires"] }, events)))
         .when(page == Page::Pagination, |el| el.child(if zh { "原生差异：layout 按逗号解析，sizes 使用原生 Select，jumper 支持失焦提交与 Go 按钮；page-count 直传、popper 配置与命令式 exposes 未映射。" } else { "Native differences: layout is comma-parsed, sizes uses the native Select, and jumper commits on blur or through Go. Direct page-count, popper configuration, and imperative exposes are not mapped." }))
         .when(page == Page::Form, |el| el.child(if zh { "原生差异：使用共享 FormState 句柄与字符串/数值模型，支持 change/blur 触发校验、可取消异步校验、首错聚焦与行内错误；未移植嵌套属性路径、自动字段注册与命令式 focus/blur。InputNumber 可用 form_field 直接绑定。" } else { "Native differences: a shared FormState handle and string/numeric model support change/blur validation, cancellable async checks, first-error focus, and inline errors; nested paths, automatic field registration, and imperative focus/blur are not mapped. InputNumber binds directly through form_field." }))
+        .when(page == Page::FilePicker, |el| el.child(if zh { "这是窗口内原生选择器，直接读取宿主文件系统；确认后由 onpick 返回 Vec<PathBuf>，不打开系统文件对话框。" } else { "This is an in-window native picker that reads the host filesystem directly; confirmation returns Vec<PathBuf> through onpick without opening a system file dialog." }))
         .when(page == Page::Transfer, |el| el.child(if zh { "原生差异：支持静态数据、文本标签、自定义页脚与空态；未移植属性别名、自定义项目渲染、虚拟滚动与命令式 panel/query exposes。" } else { "Native differences: static data, text labels, custom footers, and empty states are supported; prop aliases, custom item rendering, virtual scrolling, and imperative panel/query exposes are not mapped." }))
         .when(page == Page::Tree, |el| el.child(if zh { "原生差异：勾选支持父子级联与半选；懒加载为同步 load 回调；拖拽只上报有效移动，由宿主更新数据；未移植异步节点加载、拖拽排序与命令式 exposes。" } else { "Native differences: checkboxes cascade with indeterminate parents; lazy loading uses a synchronous load callback; drag/drop reports valid moves for the host to apply. Async node loading, drag sorting, and imperative exposes are not mapped." }))
         .when(page == Page::TreeSelect, |el| el.child(if zh { "原生差异：支持静态/懒加载树、节点键值、option_render 与可见行虚拟化；未移植 cache-data、命令式 tree/select exposes 与自定义 popper 配置。" } else { "Native differences: static/lazy trees, node-key values, option_render, and viewport-only rows are supported; cache-data, imperative tree/select exposes, and custom popper configuration are not mapped." }))

@@ -117,6 +117,7 @@ steps_done: Done
 steps_done_desc: Review and finish
 tabs_overflow: Overflowing tabs
 tabs_basic: Basic tabs
+tabs_header_only: Header only
 tabs_card: Card tabs
 tabs_border_card: Border card tabs
 tabs_pill: Pill tabs
@@ -261,6 +262,7 @@ statistic_custom: Prefix, suffix, color, and card composition
 skeleton_basic: Default rows and repeated templates
 skeleton_animated: Animated shimmer
 skeleton_custom: Custom item variants
+skeleton_sized: Host-sized placeholder
 skeleton_chat: Chat transcript placeholder
 skeleton_loading: Toggle skeleton and real content
 timeline_basic: Timestamps and semantic nodes
@@ -555,6 +557,7 @@ capsule_intro: A connected single-selection capsule for compact forms, adapted f
 capsule_page: Capsule
 capsule_basic: Execution frequency
 capsule_sizes: Heights
+capsule_colors: Host palette
 capsule_disabled: Disabled
 capsule_wrapped: Wrapping in a narrow form
 capsule_frequency: Execution frequency
@@ -705,6 +708,8 @@ dialog_cancel: Cancel
 dialog_confirm: Confirm
 dialog_native_window: Native dialog window
 dialog_open_native: Open native window
+dialog_open_native_controlled: Custom footer
+dialog_native_controlled_body: "auto_close(false) keeps the native window open; a custom footer owns the close action."
 dialog_native_result: "Last result:"
 dialog_native_body: "This is a real WindowKind::Dialog owned by the platform, not an in-window overlay."
 drawer_basic: Four directions
@@ -773,3 +778,5 @@ rate_poor: Poor
 rate_fair: Fair
 rate_good: Good
 rate_excellent: Excellent
+
+file_picker_intro: Native in-window file and directory picker with an initial directory and file extension filtering.\nfile_picker_page: FilePicker\nfile_picker_directory: Directory picker\nfile_picker_file: File picker with extensions\nfile_picker_result: "Selected: {value}"\n

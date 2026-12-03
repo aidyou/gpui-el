@@ -19,6 +19,7 @@ Use [the component index](references/index.md) to choose a reference. Read only 
 
 - [SettingsList](references/settings-list.md) · setting descriptions, trailing controls, details, reordering
 - [CapsuleSegments](references/capsule.md) · compact exclusive options
+- [FilePicker](references/file-picker.md) · in-window file/directory selection, filters, multi-select
 - [Tree](references/tree.md) · file sidebars, no caret, branch activation, lazy children
 - [Table](references/table.md) · large data, row keys, text copy, sorting and disclosure
 - [Form](references/form.md) · form model, validation, binding inputs

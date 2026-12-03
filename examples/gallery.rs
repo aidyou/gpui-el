@@ -76,6 +76,7 @@ struct Gallery {
     scenario: pages::scenario::State,
     transfer: pages::transfer::State,
     form: pages::form::State,
+    file_picker: pages::file_picker::State,
     radio: pages::radio::State,
     rate: pages::rate::State,
     slider: pages::slider::State,
@@ -183,12 +184,13 @@ enum Page {
     Transfer,
     MessageBox,
     Form,
+    FilePicker,
     ScenarioForm,
     ScenarioTable,
 }
 
 impl Page {
-    const ALL: [Self; 65] = [
+    const ALL: [Self; 66] = [
         Self::Init,
         Self::Button,
         Self::Calendar,
@@ -252,6 +254,7 @@ impl Page {
         Self::Transfer,
         Self::MessageBox,
         Self::Form,
+        Self::FilePicker,
         Self::ScenarioForm,
         Self::ScenarioTable,
     ];
@@ -323,6 +326,7 @@ impl Page {
             Self::TreeSelect => &s.tree_select_intro,
             Self::Transfer => &s.transfer_intro,
             Self::Form => &s.form_intro,
+            Self::FilePicker => &s.file_picker_intro,
         }
     }
 
@@ -393,6 +397,7 @@ impl Page {
             Self::TreeSelect => "tree-select",
             Self::Transfer => "transfer",
             Self::Form => "form",
+            Self::FilePicker => "file-picker",
         }
     }
 
@@ -463,6 +468,7 @@ impl Page {
             Self::TreeSelect => &s.tree_select_page,
             Self::Transfer => &s.transfer_page,
             Self::Form => &s.form_page,
+            Self::FilePicker => &s.file_picker_page,
         }
     }
 
@@ -544,6 +550,7 @@ impl Page {
             Self::TreeSelect => &["el-tree-select"],
             Self::Transfer => &["el-transfer"],
             Self::Form => &["el-form", "el-form-item"],
+            Self::FilePicker => &[],
         }
     }
 }
@@ -692,6 +699,7 @@ impl Render for Gallery {
                                         .entry(item(Page::TreeSelect))
                                         .entry(item(Page::Transfer))
                                         .entry(item(Page::Form))
+                                        .entry(item(Page::FilePicker))
                                         .entry(item(Page::ScenarioForm))
                                         .entry(item(Page::ScenarioTable)),
                                 ),
@@ -766,6 +774,7 @@ impl Render for Gallery {
             Page::Transfer => self.transfers(s, cx).into_any_element(),
             Page::MessageBox => self.message_boxes(s, cx).into_any_element(),
             Page::Form => self.forms(s, cx).into_any_element(),
+            Page::FilePicker => self.file_pickers(s, cx).into_any_element(),
             Page::ScenarioForm => self.scenario_form(s, cx).into_any_element(),
             Page::ScenarioTable => self.scenario_table(s, cx).into_any_element(),
         };

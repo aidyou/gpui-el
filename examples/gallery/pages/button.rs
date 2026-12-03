@@ -1,4 +1,4 @@
-use gpui::{Context, prelude::*, rgb};
+use gpui::{Context, prelude::*, px, rgb};
 use gpui_el::{ButtonType, ButtonVariant, Direction, Space, el_button, el_button_group, el_icon};
 
 use crate::{
@@ -76,6 +76,22 @@ impl Gallery {
                     .label(s.link.as_str())
                     .primary()
                     .link(),
+            )
+            .child(
+                el_button()
+                    .id("ghost")
+                    .label(s.add.as_str())
+                    .primary()
+                    .ghost(),
+            )
+            .child(
+                el_button()
+                    .id("styled-frame")
+                    .label(s.primary.as_str())
+                    .primary()
+                    .h(px(24.))
+                    .px(px(8.))
+                    .rounded(px(4.)),
             );
         let sizes = row()
             .child(el_button().id("large").label(s.large.as_str()).large())
@@ -140,7 +156,10 @@ impl Gallery {
                 &s.text_title,
                 r#"el_button().primary().text().label("Text button");
 el_button().primary().text_with_background().label("With background");
-el_button().primary().link().label("View details");"#,
+el_button().primary().link().label("View details");
+el_button().primary().ghost().label("Ghost");
+el_button().primary().h(px(24.)).px(px(8.)).rounded(px(4.))
+    .label("Host frame");"#,
                 text,
             ))
             .child(section(

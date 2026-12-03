@@ -1,4 +1,4 @@
-use gpui::{Context, div, prelude::*, px};
+use gpui::{Context, div, prelude::*, px, rgb};
 use gpui_el::{CapsuleOption, Space, el_button, el_capsule_segments, el_icon};
 
 use crate::{
@@ -81,6 +81,18 @@ impl Gallery {
                     ("once", s.capsule_once.as_str()),
                 ])),
         );
+        let colored = row().child(
+            field(0, "capsule-colored".into(), &self.capsule.frequency)
+                .track_color(rgb(0xe8f4ff))
+                .border_color(rgb(0xb3d8ff))
+                .text_color(rgb(0x1f6feb))
+                .active_color(rgb(0x0969da))
+                .options(options([
+                    ("daily", s.capsule_daily.as_str()),
+                    ("interval", s.capsule_interval.as_str()),
+                    ("once", s.capsule_once.as_str()),
+                ])),
+        );
         let wrapped = row().child(div().w(px(240.)).max_w_full().child(
             field(3, "capsule-wrapped".into(), &self.capsule.wrapped).options(options([
                 ("daily", s.capsule_daily.as_str()),
@@ -105,6 +117,13 @@ impl Gallery {
                 &s.capsule_sizes,
                 || "el_capsule_segments().height(36.);\nel_capsule_segments();\nel_capsule_segments().height(24.);".into(),
                 sizes.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "capsule-colors",
+                &s.capsule_colors,
+                || "el_capsule_segments()\n    .track_color(rgb(0xe8f4ff))\n    .border_color(rgb(0xb3d8ff))\n    .text_color(rgb(0x1f6feb))\n    .active_color(rgb(0x0969da));".into(),
+                colored.into_any_element(),
             ))
             .child(self.section(
                 cx,

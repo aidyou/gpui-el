@@ -18,6 +18,7 @@ pub(super) mod dialog;
 pub(super) mod drawer;
 pub(super) mod dropdown;
 pub(super) mod empty;
+pub(super) mod file_picker;
 pub(super) mod form;
 pub(super) mod icon;
 pub(super) mod image;
