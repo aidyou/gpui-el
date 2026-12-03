@@ -1841,6 +1841,12 @@ const INPUT_EVENTS: &[Row] = &[
         "失焦或清空时报告提交值，对应 Web 的 change 事件；Enter 不提交。",
     ),
     (
+        "onkeydown",
+        "&KeyDownEvent, &mut Window, &mut App -> bool",
+        "Intercepts editing keys before the field handles them; return true to consume the key, such as Enter-to-submit.",
+        "在内置编辑逻辑前拦截按键；返回 true 表示已消费该按键，例如回车提交。",
+    ),
+    (
         "onfocus, onblur",
         "&mut Window, &mut App",
         "The field gained or lost focus.",

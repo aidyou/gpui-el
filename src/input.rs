@@ -585,6 +585,16 @@ impl Input {
         self
     }
 
+    /// Intercepts editing keys before the field's built-in handling. Return
+    /// `true` when the key was consumed, for example to submit on Enter.
+    pub fn onkeydown(
+        mut self,
+        handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.onkeydown = Some(Rc::new(handler));
+        self
+    }
+
     pub(crate) fn on_mouse_down_filter(
         mut self,
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) -> bool + 'static,

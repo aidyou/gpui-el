@@ -63,6 +63,7 @@ Enter.
 | --- | --- | --- |
 | `oninput` | `SharedString, &mut Window, &mut App` | Every edit and committed IME step. |
 | `onchange` | `SharedString, &mut Window, &mut App` | Every blur (changed or not) and the clear button, with the field's current text. |
+| `onkeydown` | `&KeyDownEvent, &mut Window, &mut App` → `bool` | Runs before built-in editing keys; return `true` to consume the key, for example to submit on Enter. |
 | `onclear` | `SharedString, &mut Window, &mut App` | Clear control; payload is the emptied text. |
 | `onfocus`, `onblur` | `&mut Window, &mut App` | Inner field focus changes. |
 | `oncompositionstart` | `&mut Window, &mut App` | IME composition begins. |
