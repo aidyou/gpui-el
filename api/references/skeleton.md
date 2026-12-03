@@ -31,6 +31,11 @@ or `Button`. `margin_top` clamps to 0. Its `animated` flag defaults to `false`
 and is independent of the parent skeleton, so custom templates must set
 `animated(true)` on their items.
 
+For host-sized placeholders, `width` takes a relative fraction (`0.5` is half
+the parent), `max_width` caps it in logical pixels, and `height` / `radius`
+override the variant metrics. `fill` replaces the theme fill while keeping the
+same pulse animation.
+
 The pulse animation stops under reduced motion or in an inactive window. This is
 display-only: no load or completion events are emitted, and the host must set
 `loading(false)`. Do not rely on the pulse to signal loading state.

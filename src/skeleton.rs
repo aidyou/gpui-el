@@ -8,8 +8,8 @@
 use std::{rc::Rc, time::Instant};
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    relative, rgb,
+    AnyElement, App, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, relative, rgb,
 };
 
 use crate::{Locale, Theme, el_icon, tokens};
@@ -196,6 +196,12 @@ pub struct SkeletonItem {
     first: bool,
     last: bool,
     margin_top: Option<f32>,
+    /// Relative width, matching [`relative`], for host-sized placeholders.
+    width: Option<f32>,
+    max_width: Option<f32>,
+    height: Option<f32>,
+    radius: Option<f32>,
+    fill: Option<Hsla>,
 }
 
 impl Default for SkeletonItem {
@@ -215,6 +221,11 @@ impl SkeletonItem {
             first: false,
             last: false,
             margin_top: None,
+            width: None,
+            max_width: None,
+            height: None,
+            radius: None,
+            fill: None,
         }
     }
 
@@ -245,6 +256,36 @@ impl SkeletonItem {
 
     pub fn margin_top(mut self, margin: f32) -> Self {
         self.margin_top = Some(margin.max(0.));
+        self
+    }
+
+    /// Sets a relative width, like [`relative`] (`0.5` is half the parent).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = (width.is_finite() && width > 0.).then_some(width);
+        self
+    }
+
+    /// Caps the placeholder width in logical pixels.
+    pub fn max_width(mut self, max_width: f32) -> Self {
+        self.max_width = (max_width.is_finite() && max_width > 0.).then_some(max_width);
+        self
+    }
+
+    /// Overrides the variant height in logical pixels.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = (height.is_finite() && height > 0.).then_some(height);
+        self
+    }
+
+    /// Overrides the variant corner radius in logical pixels.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = (radius.is_finite() && radius >= 0.).then_some(radius);
+        self
+    }
+
+    /// Overrides the placeholder fill.
+    pub fn fill(mut self, color: impl Into<Hsla>) -> Self {
+        self.fill = Some(color.into());
         self
     }
 
@@ -282,7 +323,11 @@ impl RenderOnce for SkeletonItem {
         let theme = Theme::current(cx);
         let base: gpui::Hsla = rgb(theme.fill(crate::theme::Fill::Base)).into();
         let highlight = rgb(theme.fill(crate::theme::Fill::Dark));
-        let (width, height, radius) = self.metrics();
+        let (metric_width, metric_height, metric_radius) = self.metrics();
+        let width = self.width.or(metric_width);
+        let height = self.height.unwrap_or(metric_height);
+        let radius = self.radius.unwrap_or(metric_radius);
+        let base = self.fill.unwrap_or(base);
         let animate = self.animated && !Theme::motion_reduced(cx) && window.is_window_active();
         let phase = animate.then(|| {
             let state =
@@ -303,6 +348,7 @@ impl RenderOnce for SkeletonItem {
             .bg(base)
             .when_some(width, |el, width| el.w(relative(width)))
             .when(width.is_none(), |el| el.w_full())
+            .when_some(self.max_width, |el, max_width| el.max_w(px(max_width)))
             .when_some(self.margin_top, |el, margin| el.mt(px(margin)));
         if let Some(phase) = phase {
             root = root.child(
