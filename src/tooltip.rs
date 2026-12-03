@@ -285,6 +285,15 @@ impl Tooltip {
     }
 }
 
+/// Closes a click or menu popover by its element id, for content rows that
+/// perform an action and then dismiss the surface.
+pub fn dismiss_popover(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
+    let state = window.use_keyed_state(id.into(), cx, |_, _| TooltipState::default());
+    apply_open(state.clone(), false, Duration::ZERO, None, None, cx);
+    state.update(cx, |_, cx| cx.notify());
+    window.refresh();
+}
+
 #[derive(Default)]
 struct TooltipState {
     open: bool,

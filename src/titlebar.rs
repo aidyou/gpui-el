@@ -654,7 +654,8 @@ impl RenderOnce for TitleBar {
                                     return;
                                 };
                                 let delta = event.position - origin;
-                                if f32::from(delta.x).abs() > 4. || f32::from(delta.y).abs() > 4. {
+                                if f32::from(delta.x).abs() >= 1. || f32::from(delta.y).abs() >= 1.
+                                {
                                     move_state.update(cx, |state, _| state.origin = None);
                                     // Windows uses the native caption hit-test
                                     // (`WindowControlArea::Drag`). Starting our

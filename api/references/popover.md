@@ -90,3 +90,11 @@ hover; hover panels are still enterable by default.
   previous focus on close. Hover popovers do not take focus.
 - Enter/Space on a focused trigger opens the panel.
 - Body text uses 14 px (unlike the 12 px tooltip hint).
+
+
+## Dismissing from content
+
+Content rows can close their popover with
+`gpui_el::dismiss_popover(id, window, cx)`. This targets the same keyed popup
+state as the trigger, so focus returns to the trigger and outside-click/Escape
+behavior stays consistent.

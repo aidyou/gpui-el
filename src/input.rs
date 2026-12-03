@@ -44,7 +44,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, ElementId, FocusHandle, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, RenderOnce, ScrollHandle, SharedString,
-    Subscription, TextLayout, UnderlineStyle, Window, div, point, prelude::*, px, rgb,
+    StyleRefinement, Styled, Subscription, TextLayout, UnderlineStyle, Window, div, point,
+    prelude::*, px, rgb,
 };
 
 use crate::{Theme, el_icon, motion, tokens};
@@ -135,6 +136,7 @@ struct InputHandlers {
     onclear: Option<InputHandler>,
     onkeydown: Option<InputKeyHandler>,
     onmousedown: Option<InputMouseDownHandler>,
+    onpaste: Option<PasteHandler>,
     oncompositionstart: Option<FocusHandler>,
     oncompositionupdate: Option<InputHandler>,
     oncompositionend: Option<InputHandler>,
@@ -144,10 +146,13 @@ struct InputHandlers {
 /// caret and anchor are UTF-8 byte offsets into the value; the anchor is where
 /// a selection started, so the two together describe both a bare caret and a
 /// drag selection.
-struct InputState {
+pub struct InputState {
     focus: FocusHandle,
     caret: usize,
     anchor: usize,
+    /// Placeholder used when the element does not supply one. Hosts that keep
+    /// the state themselves can update it when the interface language changes.
+    placeholder: SharedString,
     /// The IME composing range, UTF-8 bytes.
     marked: Option<Range<usize>>,
     /// Shared with the text child, which fills it in at paint; the caret and
@@ -175,7 +180,7 @@ struct InputState {
 }
 
 impl InputState {
-    fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let state = cx.entity();
         let props = Rc::new(RefCell::new(InputProps {
@@ -231,6 +236,7 @@ impl InputState {
             focus,
             caret: 0,
             anchor: 0,
+            placeholder: SharedString::default(),
             marked: None,
             layout: RefCell::new(TextLayout::default()),
             ime_bounds: RefCell::new(None),
@@ -246,6 +252,92 @@ impl InputState {
             handlers,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The current text, for hosts that drive the field through this state.
+    pub fn value(&self) -> SharedString {
+        self.props.borrow().value.clone()
+    }
+
+    /// Seeds the fallback placeholder at construction time.
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    /// The ordered byte selection.
+    pub fn selected_range(&self) -> Range<usize> {
+        self.selection()
+    }
+
+    /// The caret's byte offset.
+    pub fn cursor(&self) -> usize {
+        self.caret
+    }
+
+    /// Focuses the field, matching the host-facing API of the previous input.
+    pub fn focus(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.focus.focus(window, cx);
+    }
+
+    /// Replaces a UTF-16 range, or the current selection when `range` is
+    /// `None`, used by completion and path-picker inserts.
+    pub fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let value = self.props.borrow().value.clone();
+        let range = range_utf16
+            .map(|range| utf16_to_utf8(&value, range.start)..utf16_to_utf8(&value, range.end))
+            .unwrap_or_else(|| self.selection());
+        replace_range(&cx.entity(), range, text, window, cx);
+    }
+
+    /// Replaces the text and places the caret after it.
+    pub fn set_value(
+        &mut self,
+        value: impl Into<SharedString>,
+        _window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let value = value.into();
+        self.props.borrow_mut().value = value.clone();
+        self.caret = value.len();
+        self.anchor = self.caret;
+        self.marked = None;
+        self.invalidate_suggestions();
+        cx.notify();
+    }
+
+    /// The focus handle a host can target when switching drafts or sessions.
+    pub fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// Updates the fallback placeholder used by [`Input::state`].
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        _window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
+    /// Inserts text at the selection, used by hosts for shortcuts such as Tab
+    /// indentation that are not part of the field's own key handling.
+    pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let range = self.selection();
+        replace_range(&cx.entity(), range, text, window, cx);
+    }
+
+    /// Whether an IME composition currently owns the field.
+    pub fn is_composing(&self) -> bool {
+        self.marked.is_some()
     }
 
     fn invalidate_suggestions(&self) {
@@ -272,6 +364,7 @@ impl InputState {
 /// An Element Plus input field.
 type InputHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type InputKeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) -> bool>;
+type PasteHandler = Rc<dyn Fn(&ClipboardItem, &mut Window, &mut App) -> bool>;
 type InputMouseDownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) -> bool>;
 type FocusHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type TextSuggestions = Rc<dyn Fn(&str, crate::Locale) -> Vec<SharedString>>;
@@ -287,6 +380,10 @@ struct SuggestionPolicy {
 #[must_use]
 pub struct Input {
     id: Option<ElementId>,
+    /// Host-owned editing state. Without it the field keeps its state keyed by
+    /// the element id.
+    state: Option<gpui::Entity<InputState>>,
+    style: StyleRefinement,
     value: SharedString,
     placeholder: SharedString,
     size: InputSize,
@@ -321,6 +418,7 @@ pub struct Input {
     onclear: Option<InputHandler>,
     onkeydown: Option<InputKeyHandler>,
     onmousedown: Option<InputMouseDownHandler>,
+    onpaste: Option<PasteHandler>,
     oncompositionstart: Option<FocusHandler>,
     oncompositionupdate: Option<InputHandler>,
     oncompositionend: Option<InputHandler>,
@@ -332,10 +430,20 @@ pub fn el_input() -> Input {
     Input::new()
 }
 
+/// Lets a host refine the field frame without replacing its Element Plus
+/// colors, border, focus ring, or editing behavior.
+impl Styled for Input {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
 impl Default for Input {
     fn default() -> Self {
         Self {
             id: None,
+            state: None,
+            style: StyleRefinement::default(),
             value: "".into(),
             placeholder: "".into(),
             size: InputSize::Default,
@@ -369,6 +477,7 @@ impl Default for Input {
             onclear: None,
             onkeydown: None,
             onmousedown: None,
+            onpaste: None,
             oncompositionstart: None,
             oncompositionupdate: None,
             oncompositionend: None,
@@ -387,6 +496,14 @@ impl Input {
     /// site, since caret, selection, and focus state are keyed by it.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    /// Uses host-owned editing state, like `v-model` plus a component ref.
+    /// The field reads and writes [`InputState`] instead of keeping its own
+    /// keyed state, so callers can read, replace, and focus the value.
+    pub fn state(mut self, state: &gpui::Entity<InputState>) -> Self {
+        self.state = Some(state.clone());
         self
     }
 
@@ -600,6 +717,16 @@ impl Input {
         handler: impl Fn(&KeyDownEvent, &mut Window, &mut App) -> bool + 'static,
     ) -> Self {
         self.onkeydown = Some(Rc::new(handler));
+        self
+    }
+
+    /// Intercepts a paste before the field inserts text. Return `true` when
+    /// the host handled the clipboard itself, such as an image attachment.
+    pub fn on_paste(
+        mut self,
+        handler: impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.onpaste = Some(Rc::new(handler));
         self
     }
 
@@ -1504,6 +1631,8 @@ impl RenderOnce for Input {
         let locale = crate::Locale::current(cx);
         let Input {
             id,
+            state: supplied_state,
+            style,
             value: prop_value,
             placeholder,
             size,
@@ -1537,15 +1666,23 @@ impl RenderOnce for Input {
             onclear,
             onkeydown,
             onmousedown,
+            onpaste,
             oncompositionstart,
             oncompositionupdate,
             oncompositionend,
         } = self;
         let theme = Theme::current(cx);
+        let id = id.or_else(|| {
+            supplied_state
+                .as_ref()
+                .map(|state| ElementId::View(state.entity_id()))
+        });
         let Some(id) = id else {
             return div().into_any_element();
         };
-        let state = window.use_keyed_state(id.clone(), cx, InputState::new);
+        let external_state = supplied_state.is_some();
+        let state = supplied_state
+            .unwrap_or_else(|| window.use_keyed_state(id.clone(), cx, InputState::new));
         if autofocus && !disabled && !state.read(cx).autofocused {
             state.update(cx, |state, _| state.autofocused = true);
             let focus = state.read(cx).focus.clone();
@@ -1558,7 +1695,7 @@ impl RenderOnce for Input {
         // with the last committed prop value.
         {
             let state = state.read(cx);
-            let value = if state.marked.is_some() {
+            let value = if external_state || state.marked.is_some() {
                 state.props.borrow().value.clone()
             } else {
                 prop_value.clone()
@@ -1590,16 +1727,23 @@ impl RenderOnce for Input {
                 onclear,
                 onkeydown,
                 onmousedown,
+                onpaste,
                 oncompositionstart,
                 oncompositionupdate,
                 oncompositionend,
             }));
         }
-        let value = prop_value;
-        let value = if state.read(cx).marked.is_some() {
+        let value = if external_state {
+            state.read(cx).props.borrow().value.clone()
+        } else if state.read(cx).marked.is_some() {
             state.read(cx).props.borrow().value.clone()
         } else {
-            value
+            prop_value.clone()
+        };
+        let placeholder = if placeholder.is_empty() {
+            state.read(cx).placeholder.clone()
+        } else {
+            placeholder
         };
 
         let focused = state.read(cx).focus.is_focused(window);
@@ -1835,7 +1979,7 @@ impl RenderOnce for Input {
         state.update(cx, |state, _| {
             crate::sync_tab_stop(&mut state.focus, tab_stop);
         });
-        let root = div()
+        let mut root = div()
             .id(id.clone())
             .track_focus(&state.read(cx).focus)
             .tab_stop(tab_stop)
@@ -2162,17 +2306,25 @@ impl RenderOnce for Input {
                             true
                         }
                         "v" if primary && editable => {
-                            if let Some(item) = cx.read_from_clipboard()
-                                && let Some(text) = item.text()
-                            {
-                                // `<input>` drops line breaks on paste; a
-                                // textarea keeps them.
-                                let text = if textarea {
-                                    text
-                                } else {
-                                    text.replace(['\r', '\n'], "")
-                                };
-                                replace_range(&state, selection, &text, window, cx);
+                            if let Some(item) = cx.read_from_clipboard() {
+                                let custom = state
+                                    .read(cx)
+                                    .handlers
+                                    .borrow()
+                                    .as_ref()
+                                    .and_then(|handlers| handlers.onpaste.clone());
+                                if !custom.is_some_and(|paste| paste(&item, window, cx)) {
+                                    if let Some(text) = item.text() {
+                                        // `<input>` drops line breaks on paste; a
+                                        // textarea keeps them.
+                                        let text = if textarea {
+                                            text
+                                        } else {
+                                            text.replace(['\r', '\n'], "")
+                                        };
+                                        replace_range(&state, selection, &text, window, cx);
+                                    }
+                                }
                             }
                             true
                         }
@@ -2388,6 +2540,7 @@ impl RenderOnce for Input {
                 .absolute()
                 .inset_0(),
             );
+        root.style().refine(&style);
 
         if disabled || state.read(cx).marked.is_some() || combo_expanded.is_some() {
             return root.into_any_element();
@@ -2893,6 +3046,7 @@ mod tests {
                         onclear: None,
                         onkeydown: None,
                         onmousedown: None,
+                        onpaste: None,
                         oncompositionstart: Some(Rc::new({
                             let events = events_for_handler.clone();
                             move |_, _| {

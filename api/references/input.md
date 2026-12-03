@@ -38,6 +38,8 @@ Enter.
 | `id` | `ElementId` | Stable key for caret, selection, focus, and textarea scroll state. Required unless a handler assigns a call-site ID; a field with neither renders nothing. |
 | `value` | `SharedString` · `""` | Controlled text. |
 | `placeholder` | `SharedString` · `""` | Hint shown while empty. |
+| `state` | `&Entity<InputState>` | Host-owned editing state for reading, replacing, and focusing the value. Without it the field keeps keyed state. |
+| styled methods | `StyleRefinement` | `Input` implements `Styled`, so a host can size or tint the frame without replacing the Element Plus behavior. |
 | `size`, `large`, `small` | `InputSize::Default` | Outer heights 40/32/24 px and font sizes 14/14/12 px. |
 | `radius`, `radius_off`, `radius_small`, `radius_large`, `round` | `InputRadius::Default` | Native profiles: 0/4/8/12 px or a capsule. The default is 8 px, while small fields resolve to 4 px. |
 | `textarea` | `bool` · `false` | Switch to a multi-line field. |
@@ -56,6 +58,15 @@ Enter.
 | `text_color` | `Rgba` · theme text | Set text and caret color. |
 | `accessibility_label` | `SharedString` | Name a field whose label is drawn by the host. |
 | `text_suggestions` | `Fn(&str, Locale) -> Vec<SharedString>` | Native spelling/replacement suggestions; runs synchronously. |
+| `on_paste` | `Fn(&ClipboardItem, &mut Window, &mut App) -> bool` | Intercept a paste, for example to turn images into attachments; return `true` when handled. |
+
+## Host state
+
+`InputState::new(window, cx)` creates the host-owned state used by `Input::state`.
+It exposes `value()`, `set_value()`, `focus_handle()`, `focus()`,
+`set_placeholder()`, `selected_range()`, `cursor()`, `is_composing()`,
+`insert_text()`, and `replace_text_in_range()`. The field keeps caret,
+selection, IME, and undo state inside that entity.
 
 ## Events
 

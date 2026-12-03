@@ -342,7 +342,7 @@ pub use grid::{Col, ColSpec, Row, RowAlign, RowJustify, el_col, el_row};
 pub use icon::{Icon, IconPack, el_icon, register_icon_font};
 pub use image::{Image, ImageFit, el_image};
 pub use infinite_scroll::{InfiniteScroll, el_infinite_scroll};
-pub use input::{Input, InputRadius, InputSize, el_input};
+pub use input::{Input, InputRadius, InputSize, InputState, el_input};
 pub use input_number::{InputNumber, InputNumberAlign, InputNumberValueOnClear, el_input_number};
 pub use layers::has_active_modal;
 pub use layout::{
@@ -402,7 +402,7 @@ pub use timeline::{
     TimelineTimestampPlacement, el_timeline, el_timeline_item,
 };
 pub use titlebar::{TitleBar, el_titlebar};
-pub use tooltip::{Tooltip, TooltipEffect, TooltipTrigger, el_tooltip};
+pub use tooltip::{Tooltip, TooltipEffect, TooltipTrigger, dismiss_popover, el_tooltip};
 pub use tour::{Tour, TourStep, TourType, el_tour, el_tour_step};
 pub use transfer::{Transfer, TransferDirection, TransferItem, TransferTargetOrder, el_transfer};
 pub use transition::{Transition, TransitionEffect, el_transition};
