@@ -42,7 +42,8 @@ impl Default for State {
             limited: "Type up to ten characters".into(),
             clearing: "Hover or focus to clear".into(),
             password: "secret".into(),
-            textarea: "First line\nSecond line\nThird line".into(),
+            textarea: "First line\nSecond line\nThird line\nFourth line\nFifth line\nSixth line\nSeventh line"
+                .into(),
             styled: "Custom focus, outline, and text color".into(),
             prefixed: String::new(),
             radius: [

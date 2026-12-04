@@ -50,6 +50,8 @@ Enter.
 | `clearable` | `bool` · `false` | Adds the clear control. |
 | `password`, `show_password` | `bool` · `false` | Mask text and optionally add a reveal toggle. |
 | `maxlength`, `show_word_limit` | `usize` / `bool` | Cap input and show `length / maxlength`. |
+| `scrollbar_color` | `Hsla` · theme | Textarea overlay thumb color. Defaults to `#666666` in light and `#999999` in dark themes. |
+| `scrollbar_track_color` | `Hsla` · thumb @ 0.05 | Textarea track color. Hovering the scrollbar strip raises its alpha by 0.05 (the default `0.05 → 0.1`). |
 | `autofocus` | `bool` · `false` | Focus on first render. |
 | `prefix`, `suffix` | `IntoElement` | Leading/trailing content inside the field. |
 | `active_color` | `Hsla` · theme brand | Focused border color. |
@@ -88,6 +90,18 @@ selection, IME, and undo state inside that entity.
   scrolling and caret state live in that key, so repeated fields at one call
   site need distinct IDs.
 - Editing keys follow the platform (Command on macOS, Control elsewhere).
+- Single-line fields scroll horizontally so the caret stays visible after an
+  edit, paste, or IME commit. Textareas follow the caret on edits, paste,
+  navigation, and focus; wheel and scrollbar scrolling stay where the user put
+  them until the caret moves again.
+- Textareas keep a transparent, full-height hover strip on the right edge.
+  Hovering that strip reveals the track and thumb; scrolling also reveals them
+  and restarts the idle timer. After about 1.5 s without scrolling, the bar
+  fades out instead of disappearing abruptly. The thumb can be dragged. The
+  native scrollbar gutter is suppressed so the transient bar is the only one
+  visible.
+- The selection fill follows the host primary accent at 28% alpha, matching the
+  kit's selection color.
 - The caret does not blink. With `clearable`, the clear control is drawn
   whenever the field has text; only the password reveal toggle fades while the
   field is empty and unfocused.
