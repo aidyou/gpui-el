@@ -3039,8 +3039,14 @@ const FILE_PICKER: &[Row] = &[
     (
         "width",
         "f32 · 760",
-        "Request the overlay width; the browser keeps a fixed 520 px content height.",
-        "请求浮层宽度；浏览器内容高度固定为 520 px。",
+        "Request the browser width. The in-window modal is constrained to the parent viewport.",
+        "请求浏览器宽度；内嵌弹窗限制在父窗口客户区内。",
+    ),
+    (
+        "native_window",
+        "bool · false",
+        "Open the same browser in a separate native dialog window, with an in-window fallback.",
+        "使用独立原生窗口打开同一浏览器；打开失败时退回内嵌弹窗。",
     ),
     (
         "browser",

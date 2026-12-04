@@ -27,9 +27,9 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, FocusHandle, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point, RenderOnce,
-    SharedString, Window, canvas, div, point, prelude::*, px, rgb,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, FocusHandle, GlobalElementId,
+    Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point, RenderOnce,
+    SharedString, Window, canvas, div, point, prelude::*, px, rgb, size,
 };
 
 use crate::{Locale, Theme, el_icon, layers, motion, tokens};
@@ -218,12 +218,8 @@ impl Dialog {
         self
     }
 
-    /// Sets the window shadow/client gutter used by the host.
-    ///
-    /// When set, the overlay fills its parent content area and this gutter is
-    /// subtracted from the window viewport. Pass [`crate::WINDOW_SHADOW_SIZE`]
-    /// when the dialog is mounted inside a [`crate::WindowFrame`]; pass `0`
-    /// when the host already fills the window.
+    /// Sets the window shadow/client gutter used by the host. The overlay is
+    /// positioned relative to the window, not the invoking element.
     pub fn inset(mut self, inset: f32) -> Self {
         self.inset = Some(inset.max(0.));
         self
@@ -615,7 +611,7 @@ fn window_deferred(child: impl IntoElement, priority: usize) -> WindowDeferred {
 }
 
 impl Element for WindowDeferred {
-    type RequestLayoutState = ();
+    type RequestLayoutState = Option<LayoutId>;
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
@@ -633,8 +629,13 @@ impl Element for WindowDeferred {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let layout = self.child.as_mut().unwrap().request_layout(window, cx);
-        (layout, ())
+        let style = gpui::Style {
+            position: gpui::Position::Absolute,
+            size: size(px(0.).into(), px(0.).into()),
+            ..Default::default()
+        };
+        let overlay = self.child.as_mut().map(|child| child.request_layout(window, cx));
+        (window.request_layout(style, [], cx), overlay)
     }
 
     fn prepaint(
@@ -642,12 +643,19 @@ impl Element for WindowDeferred {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
-        _layout: &mut Self::RequestLayoutState,
+        layout: &mut Self::RequestLayoutState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
-        let child = self.child.take().unwrap();
-        window.defer_draw(child, Point::default(), self.priority, None);
+        if let (Some(child), Some(layout)) = (self.child.take(), *layout) {
+            let viewport = window.viewport_size();
+            window.compute_layout(
+                layout,
+                size(AvailableSpace::Definite(viewport.width), AvailableSpace::Definite(viewport.height)),
+                cx,
+            );
+            window.defer_draw(child, Point::default(), self.priority, None);
+        }
     }
 
     fn paint(
@@ -811,13 +819,8 @@ impl RenderOnce for Dialog {
             .unwrap_or_else(|| window.client_inset().unwrap_or_default())
             .max(px(0.))
             .min(viewport.width.min(viewport.height) * 0.5);
-        // When the host already wraps content in a frame, this overlay lives
-        // inside the frame's inset content area. Fill that parent and subtract
-        // the shadow gutter from the viewport instead of applying the inset
-        // a second time.
-        let fill_parent = self.inset.is_some();
-        let content_left = if fill_parent { px(0.) } else { inset };
-        let content_top = if fill_parent { px(0.) } else { inset };
+        let content_left = inset;
+        let content_top = inset;
         let available_width =
             (viewport.width - inset * 2. - px(self.reserved_right.unwrap_or(0.).max(0.)))
                 .max(px(0.));
@@ -944,7 +947,7 @@ impl RenderOnce for Dialog {
             .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .opacity(progress)
             .left(offset.x)
-            .top(offset.y - enter_offset * (1. - progress))
+            .top(offset.y - enter_offset.min(gutter) * (1. - progress))
             .track_focus(&focus)
             .tab_index(isize::MAX)
             .tab_group()
@@ -1242,23 +1245,17 @@ impl RenderOnce for Dialog {
         let overlay = div()
             .id(child_id("overlay"))
             .debug_selector(|| "dialog-overlay".into())
-            .absolute()
-            .left_0()
-            .top_0()
-            .when(fill_parent, |el| el.size_full())
-            .when(!fill_parent, |el| el.w(viewport.width).h(viewport.height))
+            .w(viewport.width)
+            .h(viewport.height)
             .when(self.modal, |overlay| {
                 overlay.child(
                     div()
                         .id(child_id("backdrop"))
                         .absolute()
-                        .when(fill_parent, |el| el.inset_0())
-                        .when(!fill_parent, |el| {
-                            el.left(inset)
-                                .top(inset)
-                                .w((viewport.width - inset * 2.).max(px(0.)))
-                                .h((viewport.height - inset * 2.).max(px(0.)))
-                        })
+                        .left(inset)
+                        .top(inset)
+                        .w((viewport.width - inset * 2.).max(px(0.)))
+                        .h(available_height)
                         .when_some(self.backdrop_radius, |el, radius| el.rounded(px(radius)))
                         .occlude()
                         .on_scroll(|_, _, cx| cx.stop_propagation())
@@ -1421,6 +1418,13 @@ mod tests {
         let panel = view.debug_bounds("dialog-panel").unwrap();
         assert!((panel.center().x - px(400.)).abs() < px(2.));
         assert!((panel.center().y - px(300.)).abs() < px(2.));
+        view.simulate_resize(gpui::size(px(240.), px(200.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = view.debug_bounds("dialog-panel").unwrap();
+        assert!((panel.center().x - px(120.)).abs() < px(2.));
+        assert!((panel.center().y - px(100.)).abs() < px(2.));
+        assert!(panel.left() >= px(0.) && panel.right() <= px(240.));
+        assert!(panel.top() >= px(0.) && panel.bottom() <= px(200.));
     }
 
     #[gpui::test]

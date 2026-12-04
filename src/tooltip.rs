@@ -9,15 +9,16 @@
 //! for wrappers that cannot provide a handle.
 
 use std::{
+    collections::HashMap,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent,
-    MouseButton, Pixels, RenderOnce, SharedString, Size, Window, anchored, canvas, deferred, div,
-    prelude::*, px, rgb, size,
+    Anchor, AnyElement, App, Bounds, ElementId, Entity, FocusHandle, Global, IntoElement,
+    KeyDownEvent, MouseButton, Pixels, RenderOnce, SharedString, Size, Subscription, WeakEntity,
+    Window, WindowId, anchored, canvas, deferred, div, prelude::*, px, rgb, size,
 };
 
 use crate::{
@@ -289,13 +290,72 @@ impl Tooltip {
     }
 }
 
-/// Closes a click or menu popover by its element id, for content rows that
-/// perform an action and then dismiss the surface.
+#[derive(Default)]
+struct OpenPopovers {
+    windows: HashMap<WindowId, HashMap<ElementId, WeakEntity<TooltipState>>>,
+    _on_close: Option<Subscription>,
+}
+
+impl Global for OpenPopovers {}
+
+fn track_open_popover(
+    id: &ElementId,
+    state: &Entity<TooltipState>,
+    open: bool,
+    window: &Window,
+    cx: &mut App,
+) {
+    let window_id = window.window_handle().window_id();
+    if !cx.has_global::<OpenPopovers>() {
+        if !open {
+            return;
+        }
+        let on_close = cx.on_window_closed(|cx, id| {
+            if cx.has_global::<OpenPopovers>() {
+                cx.update_global::<OpenPopovers, _>(|popovers, _| {
+                    popovers.windows.remove(&id);
+                });
+            }
+        });
+        cx.set_global(OpenPopovers {
+            _on_close: Some(on_close),
+            ..OpenPopovers::default()
+        });
+    }
+    cx.update_global::<OpenPopovers, _>(|popovers, _| {
+        if open {
+            let entries = popovers.windows.entry(window_id).or_default();
+            entries.retain(|_, entry| entry.upgrade().is_some());
+            entries.insert(id.clone(), state.downgrade());
+        } else if let Some(entries) = popovers.windows.get_mut(&window_id)
+            && entries
+                .get(id)
+                .is_some_and(|entry| entry.entity_id() == state.entity_id())
+        {
+            entries.remove(id);
+        }
+    });
+}
+
+/// Closes an open click or context-menu popover from an event callback.
+/// Use a unique element id within the window. If no such popover is open,
+/// the request is ignored.
 pub fn dismiss_popover(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
-    let state = window.use_keyed_state(id.into(), cx, |_, _| TooltipState::default());
-    apply_open(state.clone(), false, Duration::ZERO, None, None, cx);
-    state.update(cx, |_, cx| cx.notify());
-    window.refresh();
+    // Events run outside the draw phase where GPUI exposes keyed element state.
+    let window_id = window.window_handle().window_id();
+    let Some(state) = cx
+        .try_global::<OpenPopovers>()
+        .and_then(|popovers| popovers.windows.get(&window_id))
+        .and_then(|entries| entries.get(&id.into()))
+        .and_then(WeakEntity::upgrade)
+    else {
+        return;
+    };
+    if state.read(cx).open {
+        apply_open(state.clone(), false, Duration::ZERO, None, None, cx);
+        state.update(cx, |_, cx| cx.notify());
+        window.refresh();
+    }
 }
 
 #[derive(Default)]
@@ -453,6 +513,12 @@ impl RenderOnce for Tooltip {
             );
         let last_open = state.read(cx).last_open;
         if open != last_open {
+            if matches!(
+                self.trigger,
+                TooltipTrigger::Click | TooltipTrigger::ContextMenu
+            ) {
+                track_open_popover(&self.id, &state, open, window, cx);
+            }
             if open {
                 let previous = if should_focus_content {
                     window.focused(cx).map(|focus| focus.downgrade())
@@ -820,6 +886,7 @@ impl RenderOnce for Tooltip {
                 .on_hover({
                     let state = state.clone();
                     let enterable = self.enterable;
+                    let hover_trigger = self.trigger == TooltipTrigger::Hover;
                     let hide_after = self.hide_after;
                     let onshow = self.onshow.clone();
                     let onhide = self.onhide.clone();
@@ -832,7 +899,7 @@ impl RenderOnce for Tooltip {
                                 state.hide_task.take();
                                 state.auto_task.take();
                             });
-                        } else if !*hovered && enterable {
+                        } else if enterable && hover_trigger {
                             schedule_hide(
                                 state.clone(),
                                 hide_after,

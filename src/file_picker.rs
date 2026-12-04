@@ -6,18 +6,24 @@
 //! icon-triggered search field, keyboard navigation and multi-select.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
 };
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, IntoElement, KeyDownEvent, Render,
-    RenderOnce, ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
+    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, Hsla, IntoElement, KeyDownEvent,
+    Render, RenderOnce, ScrollHandle, SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{Locale, Theme, el_button, el_dialog, el_icon, el_input, theme::Fill};
+use crate::{
+    DialogWindowState, Locale, Theme, el_button, el_dialog, el_dialog_window, el_icon, el_input,
+    theme::Fill,
+};
+
+const PICKER_HEIGHT: f32 = 640.;
+const PICKER_CHROME: f32 = 144.;
 
 /// What the picker returns when the user confirms.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -26,7 +32,7 @@ pub enum FilePickerMode {
     /// Select one or more files.
     #[default]
     Files,
-    /// Select the directory currently open in the dialog.
+    /// Select the current directory, or a selected directory search result.
     Directories,
 }
 
@@ -58,6 +64,7 @@ struct DialogSpec {
 
 struct FilePickerDialog {
     open: bool,
+    native_window: bool,
     mode: FilePickerMode,
     extensions: Vec<String>,
     multiple: bool,
@@ -87,6 +94,7 @@ impl FilePickerDialog {
         let locations = common_locations(Locale::current(cx));
         Self {
             open: false,
+            native_window: false,
             mode: spec.mode,
             extensions: spec.extensions,
             multiple: spec.multiple,
@@ -132,6 +140,13 @@ impl FilePickerDialog {
         cx.notify();
     }
 
+    fn finish_picker(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.close_picker(cx);
+        if self.native_window {
+            window.remove_window();
+        }
+    }
+
     fn toggle_search(&mut self, cx: &mut gpui::Context<Self>) {
         if self.search_open {
             self.close_search(cx);
@@ -168,6 +183,7 @@ impl FilePickerDialog {
         let mode = self.mode;
         let locale = Locale::current(cx);
         self.loading = true;
+        self.entries.clear();
         self.error = None;
         let task = cx.spawn(async move |this, cx| {
             if debounce {
@@ -178,12 +194,10 @@ impl FilePickerDialog {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    match mode {
-                        FilePickerMode::Directories => list_entries(&current, &extensions, true),
-                        FilePickerMode::Files if query.is_empty() => {
-                            list_entries(&current, &extensions, false)
-                        }
-                        FilePickerMode::Files => search_entries(&current, &query, &extensions),
+                    if query.is_empty() {
+                        list_entries(&current, &extensions, mode == FilePickerMode::Directories)
+                    } else {
+                        search_entries(&current, &query, &extensions, mode)
                     }
                 })
                 .await;
@@ -280,6 +294,10 @@ impl FilePickerDialog {
             return;
         };
         if entry.is_dir {
+            if self.mode == FilePickerMode::Directories && !self.query.trim().is_empty() {
+                self.selected.clear();
+                self.selected.insert(entry.path.clone());
+            }
             self.anchor = Some(index);
             self.focus_entry(index, cx);
             return;
@@ -324,13 +342,20 @@ impl FilePickerDialog {
         } else {
             self.selected.clear();
             self.selected.insert(entry.path);
-            self.confirm(window, cx);
+            if self.confirm(window, cx) {
+                self.finish_picker(window, cx);
+            }
         }
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> bool {
         let picked = if self.mode == FilePickerMode::Directories {
-            vec![self.current.clone()]
+            let selected = self.selected.iter().next().cloned();
+            if self.query.trim().is_empty() {
+                vec![self.current.clone()]
+            } else {
+                selected.into_iter().collect()
+            }
         } else {
             self.selected.iter().cloned().collect::<Vec<_>>()
         };
@@ -394,7 +419,7 @@ impl FilePickerDialog {
             "backspace" if self.query.is_empty() => self.go_up(cx),
             "backspace" => self.set_query(SharedString::default(), cx),
             "escape" if self.search_open => self.close_search(cx),
-            "escape" => self.close_picker(cx),
+            "escape" => self.finish_picker(window, cx),
             _ => return,
         }
         window.prevent_default();
@@ -420,12 +445,18 @@ impl FilePickerDialog {
                 self.selected.clear();
                 self.selected.insert(entry.path);
                 self.anchor = Some(index);
-                self.confirm(window, cx);
+                if self.confirm(window, cx) {
+                    self.finish_picker(window, cx);
+                }
             }
             return;
         }
         let modifiers = event.modifiers();
-        if modifiers.shift {
+        if self.mode == FilePickerMode::Directories && !self.query.trim().is_empty() {
+            self.selected.clear();
+            self.selected.insert(entry.path);
+            self.focus_entry(index, cx);
+        } else if modifiers.shift {
             self.select_range(index, cx);
         } else if modifiers.control || modifiers.platform {
             self.toggle_selection(index, cx);
@@ -496,7 +527,8 @@ impl Render for FilePickerDialog {
         }
         let locale = Locale::current(cx);
         let theme = Theme::current(cx);
-        let body_height = (f32::from(window.viewport_size().height) - 220.).clamp(280., 520.);
+        let body_height = (f32::from(window.viewport_size().height) - PICKER_CHROME)
+            .clamp(0., PICKER_HEIGHT - PICKER_CHROME);
         let accent = theme.colors().brand;
         let text: Hsla = rgb(theme.regular_text()).into();
         let muted: Hsla = rgb(theme.secondary_text()).into();
@@ -539,16 +571,9 @@ impl Render for FilePickerDialog {
                     blur_view.update(cx, |this, _| this.search_focused = false);
                 });
             div()
-                .absolute()
-                .top(px(36.))
-                .right(px(0.))
-                .w(px(320.))
-                .p_2()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(theme.border_lighter()))
-                .bg(rgb(theme.overlay_background()))
-                .shadow_md()
+                .flex_none()
+                .w_full()
+                .min_w_0()
                 .child(input)
                 .into_any_element()
         });
@@ -719,16 +744,16 @@ impl Render for FilePickerDialog {
                     .child(up)
                     .child(div().flex_1().min_w_0().child(self.render_breadcrumb(cx))),
             )
+            .when_some(search_panel, |el, panel| el.child(panel))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .gap(px(8.))
-                    .child(sidebar)
+                    .when(window.viewport_size().width >= px(420.), |el| el.child(sidebar))
                     .child(list),
             )
-            .when_some(search_panel, |el, panel| el.child(panel))
     }
 }
 
@@ -802,56 +827,53 @@ fn list_entries(
     Ok(entries)
 }
 
-fn search_entries(root: &Path, query: &str, extensions: &[String]) -> Result<Vec<Entry>, ()> {
-    let needle = query.to_ascii_lowercase();
+fn search_entries(
+    root: &Path,
+    query: &str,
+    extensions: &[String],
+    mode: FilePickerMode,
+) -> Result<Vec<Entry>, ()> {
+    let needle = query.to_lowercase();
     if needle.is_empty() {
-        return list_entries(root, extensions, false);
+        return list_entries(root, extensions, mode == FilePickerMode::Directories);
     }
-    // A bounded breadth-first walk keeps a search over a large tree from
-    // blocking the UI or accumulating an unbounded result list.
     const MAX_RESULTS: usize = 300;
     const MAX_DEPTH: usize = 8;
     const MAX_VISITED: usize = 4_000;
     let mut results = Vec::new();
-    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut pending = VecDeque::from([(root.to_path_buf(), 0usize)]);
     let mut visited = 0usize;
-    while let Some((directory, depth)) = stack.pop() {
-        let Ok(read) = std::fs::read_dir(&directory) else {
-            continue;
+    'walk: while let Some((directory, depth)) = pending.pop_front() {
+        let read = match std::fs::read_dir(&directory) {
+            Ok(read) => read,
+            Err(_) if depth == 0 => return Err(()),
+            Err(_) => continue,
         };
         for entry in read.flatten() {
-            visited += 1;
-            if visited > MAX_VISITED || results.len() >= MAX_RESULTS {
-                break;
+            if visited >= MAX_VISITED || results.len() >= MAX_RESULTS {
+                break 'walk;
             }
+            visited += 1;
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with('.') {
                 continue;
             }
             let path = entry.path();
-            let is_dir = path.is_dir();
-            let matches = name.to_ascii_lowercase().contains(&needle);
-            if is_dir {
-                if matches || depth == 0 {
-                    results.push(Entry {
-                        name: relative_label(root, &path),
-                        path: path.clone(),
-                        is_dir: true,
-                    });
-                }
-                if depth < MAX_DEPTH {
-                    stack.push((path, depth + 1));
-                }
-            } else if matches && matches_extension(&path, extensions) {
+            let Ok(kind) = entry.file_type() else { continue };
+            let is_dir = kind.is_dir() || (kind.is_symlink() && path.is_dir());
+            // Do not recurse through symlinks: they can leave the search root or loop.
+            if kind.is_dir() && depth < MAX_DEPTH {
+                pending.push_back((path.clone(), depth + 1));
+            }
+            if name.to_lowercase().contains(&needle)
+                && (is_dir || (mode == FilePickerMode::Files && matches_extension(&path, extensions)))
+            {
                 results.push(Entry {
                     name: relative_label(root, &path),
                     path,
-                    is_dir: false,
+                    is_dir,
                 });
             }
-        }
-        if results.len() >= MAX_RESULTS {
-            break;
         }
     }
     sort_entries(&mut results);
@@ -959,6 +981,7 @@ pub struct FilePicker {
     extensions: Vec<String>,
     multiple: bool,
     width: f32,
+    native_window: bool,
     onpick: Option<PickHandler>,
 }
 
@@ -986,6 +1009,7 @@ impl FilePicker {
             extensions: Vec::new(),
             multiple: false,
             width: 760.,
+            native_window: false,
             onpick: None,
         }
     }
@@ -1050,6 +1074,13 @@ impl FilePicker {
         self
     }
 
+    /// Opens the same browser in a separate native dialog window. The default
+    /// is an in-window modal; a native window that fails to open falls back to it.
+    pub fn native_window(mut self, native: bool) -> Self {
+        self.native_window = native;
+        self
+    }
+
     pub fn onpick(
         mut self,
         handler: impl Fn(Vec<PathBuf>, &mut Window, &mut App) + 'static,
@@ -1083,9 +1114,10 @@ impl RenderOnce for FilePicker {
             multiple: self.multiple,
             onpick: self.onpick,
         };
-        let width = self
-            .width
-            .min((f32::from(window.viewport_size().width) - 64.).max(320.));
+        let width = self.width;
+        let native = self.native_window;
+        let native_spec = spec.clone();
+        let native_title = title.clone();
         let trigger_id = self.id;
         let state = window.use_keyed_state(trigger_id.clone(), cx, |_, cx| {
             FilePickerDialog::new(cx, spec)
@@ -1100,40 +1132,14 @@ impl RenderOnce for FilePicker {
             } else {
                 "Document"
             }))
-            .onclick(move |_, _, cx| {
-                let _ = trigger_state.update(cx, |state, cx| state.open_picker(cx));
+            .onclick(move |_, window, cx| {
+                if native && open_native_picker(native_spec.clone(), native_title.clone(), width, window, cx) {
+                    return;
+                }
+                trigger_state.update(cx, |state, cx| state.open_picker(cx));
             });
-        let footer_state = state.clone();
+        let footer = picker_footer(state.clone(), cx);
         let close_state = state.clone();
-        let footer_locale = Locale::current(cx);
-        let cancel_state = footer_state.clone();
-        let confirm_state = footer_state;
-        let footer = div()
-            .flex()
-            .w_full()
-            .justify_end()
-            .gap(px(8.))
-            .child(
-                el_button()
-                    .id("file-picker-cancel")
-                    .label(footer_locale.file_picker_cancel())
-                    .onclick(move |_, _, cx| {
-                        let _ = cancel_state.update(cx, |dialog, cx| dialog.close_picker(cx));
-                    }),
-            )
-            .child(
-                el_button()
-                    .id("file-picker-confirm")
-                    .primary()
-                    .label(footer_locale.file_picker_select())
-                    .onclick(move |_, window, cx| {
-                        let accepted =
-                            confirm_state.update(cx, |dialog, cx| dialog.confirm(window, cx));
-                        if accepted {
-                            let _ = confirm_state.update(cx, |dialog, cx| dialog.close_picker(cx));
-                        }
-                    }),
-            );
         div().child(trigger).child(
             el_dialog()
                 .id(ElementId::NamedChild(
@@ -1154,6 +1160,90 @@ impl RenderOnce for FilePicker {
                 }),
         )
     }
+}
+
+fn picker_footer(state: Entity<FilePickerDialog>, cx: &App) -> impl IntoElement + use<> {
+    let locale = Locale::current(cx);
+    let cancel = state.clone();
+    div()
+        .flex()
+        .flex_wrap()
+        .w_full()
+        .justify_end()
+        .gap(px(8.))
+        .child(
+            el_button()
+                .id("file-picker-cancel")
+                .label(locale.file_picker_cancel())
+                .onclick(move |_, window, cx| {
+                    cancel.update(cx, |dialog, cx| dialog.finish_picker(window, cx));
+                }),
+        )
+        .child(
+            el_button()
+                .id("file-picker-confirm")
+                .primary()
+                .label(locale.file_picker_select())
+                .onclick(move |_, window, cx| {
+                    state.update(cx, |dialog, cx| {
+                        if dialog.confirm(window, cx) {
+                            dialog.finish_picker(window, cx);
+                        }
+                    });
+                }),
+        )
+}
+
+fn open_native_picker(
+    mut spec: DialogSpec,
+    title: SharedString,
+    width: f32,
+    parent: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let parent_handle = parent.window_handle();
+    spec.onpick = spec.onpick.map(|handler| {
+        Rc::new(move |paths, _: &mut Window, cx: &mut App| {
+            cx.defer({
+                let handler = handler.clone();
+                move |cx| {
+                    let _ = parent_handle.update(cx, |_, window, cx| handler(paths, window, cx));
+                }
+            });
+        }) as PickHandler
+    });
+    let state = cx.new(|cx| {
+        let mut picker = FilePickerDialog::new(cx, spec);
+        picker.native_window = true;
+        picker.open_picker(cx);
+        picker
+    });
+    let body = state.clone();
+    let dismiss = state.clone();
+    let confirm = state.clone();
+    let dialog = cx.new(|_| DialogWindowState::default());
+    let (width, height) = parent.display(cx).map_or((width, PICKER_HEIGHT), |display| {
+        let size = display.visible_bounds().size;
+        (width.min(f32::from(size.width)), PICKER_HEIGHT.min(f32::from(size.height)))
+    });
+    el_dialog_window(dialog)
+        .title(title)
+        .size(width, height)
+        .auto_close(false)
+        .body(move |_, _| body.clone())
+        .footer(move |_, cx| picker_footer(state.clone(), cx))
+        .ondismiss(move |window, cx| {
+            dismiss.update(cx, |picker, cx| picker.finish_picker(window, cx));
+        })
+        .onconfirm(move |window, cx| {
+            confirm.update(cx, |picker, cx| {
+                if picker.confirm(window, cx) {
+                    picker.finish_picker(window, cx);
+                }
+            });
+        })
+        .open(cx, parent)
+        .is_ok()
 }
 
 #[cfg(test)]
@@ -1197,9 +1287,54 @@ mod tests {
         let nested = temp.path().join("src").join("ui");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(nested.join("main.rs"), "fn main() {}").unwrap();
-        let entries = search_entries(temp.path(), "main", &["rs".into()]).unwrap();
+        let entries = search_entries(temp.path(), "main", &["rs".into()], FilePickerMode::Files).unwrap();
         let entry = entries.iter().find(|entry| entry.name.ends_with("main.rs"));
         assert!(entry.is_some_and(|entry| !entry.is_dir));
         assert!(entry.unwrap().name.contains("src"));
+        assert_eq!(entries.len(), 1, "unmatched top-level folders are not results");
+    }
+
+    #[gpui::test]
+    fn typing_in_the_picker_runs_directory_search(cx: &mut gpui::TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("project").join("needle");
+        std::fs::create_dir_all(&target).unwrap();
+        let spec = DialogSpec {
+            mode: FilePickerMode::Directories,
+            initial: Some(temp.path().to_path_buf()),
+            extensions: Vec::new(),
+            multiple: false,
+            onpick: None,
+        };
+        let executor = cx.executor();
+        let (picker, view) = cx.add_window_view(|_, cx| {
+            let mut picker = FilePickerDialog::new(cx, spec);
+            picker.open_picker(cx);
+            picker
+        });
+        view.simulate_resize(gpui::size(px(320.), px(240.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        picker.update(view, |picker, cx| picker.toggle_search(cx));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_input("needle");
+        executor.advance_clock(Duration::from_millis(150));
+        view.run_until_parked();
+        picker.read_with(view, |picker, _| {
+            assert_eq!(picker.query.as_ref(), "needle");
+            assert_eq!(picker.entries.len(), 1);
+            assert_eq!(picker.entries[0].path, target);
+        });
+    }
+
+    #[test]
+    fn directory_search_returns_only_matching_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("projects").join("自动化");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(temp.path().join("自动化.txt"), "x").unwrap();
+        let entries = search_entries(temp.path(), "自动化", &[], FilePickerMode::Directories).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, target);
+        assert!(entries[0].is_dir);
     }
 }

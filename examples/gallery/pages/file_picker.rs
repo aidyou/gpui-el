@@ -35,6 +35,7 @@ impl Gallery {
         let files = el_file_picker()
             .id("gallery-file-picker")
             .files()
+            .native_window(true)
             .multiple(true)
             .extensions(["toml", "json", "rs"])
             .label(s.file_picker_file.as_str())
@@ -83,7 +84,7 @@ impl Gallery {
                 "file-picker-files",
                 &s.file_picker_file,
                 || {
-                    "el_file_picker().files().multiple(true)\n    .extensions([\"toml\", \"json\", \"rs\"])\n    .initial_directory(\"/home/me/projects\");".into()
+                    "el_file_picker().files().native_window(true).multiple(true)\n    .extensions([\"toml\", \"json\", \"rs\"])\n    .initial_directory(\"/home/me/projects\");".into()
                 },
                 stack(8.)
                     .child(row().child(files))

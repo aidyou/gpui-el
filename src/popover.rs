@@ -381,6 +381,82 @@ mod tests {
     }
 
     #[gpui::test]
+    fn click_popover_stays_open_when_pointer_does_not_enter_content(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_popover()
+                        .id("persistent-click-popover")
+                        .trigger(TooltipTrigger::Click)
+                        .content(div().w(px(160.)).h(px(80.)))
+                        .child(div().w(px(120.)).h(px(40.))),
+                )
+            }
+        }
+        let executor = cx.executor();
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("tooltip-popup").expect("opened popup");
+        executor.advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        assert!(view.debug_bounds("tooltip-popup").is_some());
+        view.simulate_mouse_move(popup.center(), None, Default::default());
+        view.simulate_mouse_move(gpui::point(px(500.), px(500.)), None, Default::default());
+        executor.advance_clock(Duration::from_secs(2));
+        view.run_until_parked();
+        assert!(view.debug_bounds("tooltip-popup").is_some());
+    }
+
+    #[gpui::test]
+    fn menu_row_can_dismiss_popover_from_click_callback(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div().id("nested-menu-host").child(
+                        el_popover()
+                            .id("menu-to-dismiss")
+                            .trigger(TooltipTrigger::Click)
+                            .content(
+                                div()
+                                    .id("exit-row")
+                                    .debug_selector(|| "exit-row".into())
+                                    .w(px(160.))
+                                    .h(px(40.))
+                                    .on_click(|_, window, cx| {
+                                        crate::dismiss_popover("menu-to-dismiss", window, cx);
+                                        cx.stop_propagation();
+                                    }),
+                            )
+                            .child(div().w(px(120.)).h(px(40.))),
+                    ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let row = view.debug_bounds("exit-row").expect("open menu row");
+        view.simulate_click(row.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("tooltip-popup").is_none());
+        view.update(|window, cx| crate::dismiss_popover("menu-to-dismiss", window, cx));
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("tooltip-popup").is_some());
+    }
+
+    #[gpui::test]
     fn rich_popover_content_stays_inside_the_popup_width(cx: &mut gpui::TestAppContext) {
         struct Harness;
         impl gpui::Render for Harness {
