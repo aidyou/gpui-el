@@ -333,6 +333,54 @@ mod tests {
     }
 
     #[gpui::test]
+    fn pointer_opened_popover_takes_focus_from_the_composer(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            input: gpui::FocusHandle,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("composer-input")
+                            .track_focus(&self.input)
+                            .w(px(240.))
+                            .h(px(40.)),
+                    )
+                    .child(
+                        el_popover()
+                            .id("popover-focus")
+                            .trigger(TooltipTrigger::Click)
+                            .content(div().id("focus-content").w(px(160.)).h(px(80.)))
+                            .child(div().id("focus-trigger").w(px(120.)).h(px(40.))),
+                    )
+            }
+        }
+        let (host, view) = cx.add_window_view(|_, cx| Harness {
+            input: cx.focus_handle(),
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let input = host.read_with(view, |harness, _| harness.input.clone());
+        view.update(|window, cx| {
+            input.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(view.update(|window, _| input.is_focused(window)));
+
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            !view.update(|window, _| input.is_focused(window)),
+            "the opened popover must take focus from the text input"
+        );
+    }
+
+    #[gpui::test]
     fn rich_popover_content_stays_inside_the_popup_width(cx: &mut gpui::TestAppContext) {
         struct Harness;
         impl gpui::Render for Harness {
