@@ -406,6 +406,7 @@ scrollbar_basic: 基础用法
 scrollbar_horizontal: 横向滚动
 scrollbar_max_height: 最大高度
 scrollbar_manual: 手动滚动
+scrollbar_overlay: 挂接已有滚动区域
 scrollbar_infinite: 滚动到底
 scrollbar_row: 条目
 scrollbar_report: 'scrollTop：%{top} px'

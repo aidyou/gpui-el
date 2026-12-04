@@ -316,6 +316,7 @@ pub struct Scrollbar {
     keyboard: bool,
     min_size: f32,
     handle: Option<ScrollHandle>,
+    overlay: bool,
     children: Vec<AnyElement>,
     onscroll: Option<ScrollHandler>,
     onreached: Option<EndReachedHandler>,
@@ -336,6 +337,7 @@ impl Default for Scrollbar {
             keyboard: true,
             min_size: DEFAULT_MIN_SIZE,
             handle: None,
+            overlay: false,
             children: Vec::new(),
             onscroll: None,
             onreached: None,
@@ -437,7 +439,19 @@ impl Scrollbar {
         self
     }
 
-    /// Reports the viewport offset on every scroll, in logical pixels.
+    /// Draws the scrollbar over a sibling viewport that already tracks `handle`.
+    /// Mount this in a container aligned with that viewport. The overlay does not
+    /// lay out content, handle wheel or keyboard input, or change the viewport's
+    /// scroll policy. In this mode `onscroll` and `onreached` only report thumb
+    /// drags and track clicks, not scrolling performed by the host.
+    pub fn overlay(mut self, handle: ScrollHandle) -> Self {
+        self.overlay = true;
+        self.handle = Some(handle);
+        self
+    }
+
+    /// Reports viewport scrolling in logical pixels. In overlay mode, only
+    /// changes made by the scrollbar itself are reported.
     #[track_caller]
     pub fn onscroll(
         mut self,
@@ -544,18 +558,19 @@ impl RenderOnce for Scrollbar {
 
         let mut root = div()
             .id(id.clone())
-            .relative()
-            // Upstream defaults to `height: 100%` of the parent. With only a
-            // maximum height the box stays content-sized so the clamp applies
-            // to the scroll container below instead of a stretched root.
-            .when_some(self.height, |el, height| el.h(px(height)))
-            .when(self.height.is_none() && self.max_height.is_none(), |el| {
-                el.h_full()
+            .when(self.overlay, |el| el.absolute().inset_0().h(viewport.height))
+            .when(!self.overlay, |el| {
+                // Without a maximum height, the wrapped viewport fills its parent.
+                el.relative()
+                    .when_some(self.height, |el, height| el.h(px(height)))
+                    .when(self.height.is_none() && self.max_height.is_none(), |el| el.h_full())
+                    .when_some(self.max_height, |el, max| el.max_h(px(max)))
             })
-            .when_some(self.max_height, |el, max| el.max_h(px(max)))
             .min_w_0()
-            .min_h_0()
-            .child(
+            .min_h_0();
+
+        if !self.overlay {
+            root = root.child(
                 div()
                     .id((id.clone(), "view"))
                     .w_full()
@@ -623,6 +638,7 @@ impl RenderOnce for Scrollbar {
                         }
                     }),
             );
+        }
 
         if !self.native {
             let make_track = |axis: Axis, geometry: Thumb| {
@@ -675,6 +691,8 @@ impl RenderOnce for Scrollbar {
                             div()
                                 .absolute()
                                 .inset_0()
+                                .when(self.overlay && vertical, |el| el.h(viewport.height))
+                                .when(self.overlay && !vertical, |el| el.w(viewport.width))
                                 .debug_selector(move || {
                                     if vertical {
                                         "scrollbar-track-v".into()
@@ -1525,6 +1543,53 @@ mod tests {
             (position - expected).abs() < 0.5,
             "{position} vs {expected}"
         );
+    }
+
+    #[gpui::test]
+    fn overlay_reports_only_pointer_scrolling_without_owning_the_viewport(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            handle: ScrollHandle,
+            events: Rc<std::cell::Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let events = self.events.clone();
+                div().relative().w(px(300.)).h(px(200.))
+                    .child(div().id("host").size_full().overflow_y_scroll()
+                        .track_scroll(&self.handle).child(div().h(px(600.))))
+                    .child(div().absolute().inset_0().child(el_scrollbar()
+                        .id("overlay").always(true).overlay(self.handle.clone())
+                        .onscroll(move |_, _, _| events.set(events.get() + 1))))
+            }
+        }
+        let handle = ScrollHandle::new();
+        let events = Rc::new(std::cell::Cell::new(0));
+        let (_, view) = cx.add_window_view({
+            let handle = handle.clone();
+            let events = events.clone();
+            move |_, _| Harness { handle, events }
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        assert_eq!(handle.max_offset().y, px(400.));
+        handle.set_offset(gpui::point(px(0.), px(-30.)));
+        view.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(events.get(), 0);
+        let track = view.debug_bounds("scrollbar-track-v").expect("host has an overlay track");
+        let click = gpui::point(track.center().x, track.origin.y + track.size.height * 0.75);
+        view.simulate_mouse_move(click, None, Default::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_mouse_down(click, MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(handle.offset().y < px(-30.), "track={track:?}, handle={:?}, offset={:?}", handle.bounds(), handle.offset());
+        assert_eq!(events.get(), 1);
     }
 
     #[test]

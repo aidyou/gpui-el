@@ -406,6 +406,7 @@ scrollbar_basic: Basic usage
 scrollbar_horizontal: Horizontal scroll
 scrollbar_max_height: Max height
 scrollbar_manual: Manual scroll
+scrollbar_overlay: Attach to an existing scroll viewport
 scrollbar_infinite: End reached
 scrollbar_row: Item
 scrollbar_report: 'scrollTop: %{top} px'

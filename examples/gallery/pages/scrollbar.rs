@@ -12,6 +12,7 @@ use crate::{
 /// offsets, so the page can show what the events delivered.
 pub(crate) struct State {
     pub(crate) handle: ScrollHandle,
+    overlay_handle: ScrollHandle,
     pub(crate) items: Vec<u32>,
     pub(crate) scroll_left: f32,
     pub(crate) scroll_top: f32,
@@ -25,6 +26,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             handle: ScrollHandle::new(),
+            overlay_handle: ScrollHandle::new(),
             items: (1..=20).collect(),
             scroll_left: 0.,
             scroll_top: 0.,
@@ -243,6 +245,23 @@ window.refresh();"#,
                     )
                     .child(manual)
                     .into_any_element(),
+            ))
+            .child(section(
+                "scrollbar-overlay",
+                &s.scrollbar_overlay,
+                r#"let handle = ScrollHandle::new();
+div().relative().h(px(200.))
+    .child(div().id("viewport").size_full().overflow_y_scroll()
+        .track_scroll(&handle).child(list))
+    .child(el_scrollbar().id("overlay").overlay(handle));"#,
+                {
+                    let handle = self.scrollbar.overlay_handle.clone();
+                    div().relative().h(px(200.))
+                        .child(div().id("overlay-viewport").size_full().overflow_y_scroll()
+                            .track_scroll(&handle).child(list(&self.scrollbar.items)))
+                        .child(el_scrollbar().id("overlay-example").overlay(handle))
+                        .into_any_element()
+                },
             ))
             .child(section(
                 "scrollbar-infinite",

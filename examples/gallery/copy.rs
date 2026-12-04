@@ -728,6 +728,7 @@ copy_fields!(
     scrollbar_remove_row,
     scrollbar_rows,
     scrollbar_manual,
+    scrollbar_overlay,
     scrollbar_infinite,
     scrollbar_row,
     scrollbar_report,

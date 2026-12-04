@@ -1195,6 +1195,12 @@ const SCROLLBAR: &[Row] = &[
         "跟踪该视口：读取偏移与最大值，或设置偏移实现手动滚动。",
     ),
     (
+        "overlay",
+        "ScrollHandle · —",
+        "Attach to an existing sibling viewport. The host keeps layout and wheel/keyboard handling; overlay callbacks only report thumb drags and track clicks.",
+        "挂接同级已有视口。布局和滚轮／键盘输入仍由宿主管理；浮层回调只报告拖动滑块和点击轨道。",
+    ),
+    (
         "onscroll",
         "ScrollbarEvent · —",
         "Reports scroll_left and scroll_top in logical pixels on every scroll.",
