@@ -72,6 +72,9 @@ pub struct Tooltip {
     show_arrow: bool,
     enterable: bool,
     shadow: bool,
+    /// Keeps an open popup until the owner dismisses it: outside clicks,
+    /// Escape, and the trigger no longer close it.
+    persistent: bool,
     show_after: Duration,
     hide_after: Duration,
     auto_close: Duration,
@@ -116,6 +119,7 @@ impl Default for Tooltip {
             show_arrow: false,
             enterable: false,
             shadow: true,
+            persistent: false,
             show_after: Duration::from_millis(100),
             hide_after: Duration::from_millis(200),
             auto_close: Duration::ZERO,
@@ -213,6 +217,12 @@ impl Tooltip {
 
     pub fn enterable(mut self, enterable: bool) -> Self {
         self.enterable = enterable;
+        self
+    }
+
+    /// Keeps the popup open until its owner dismisses it.
+    pub fn persistent(mut self, persistent: bool) -> Self {
+        self.persistent = persistent;
         self
     }
 
@@ -579,7 +589,11 @@ impl RenderOnce for Tooltip {
             .on_mouse_down_out({
                 let state = state.clone();
                 let onhide = onhide.clone();
+                let persistent = self.persistent;
                 move |event, window, cx| {
+                    if persistent {
+                        return;
+                    }
                     if state
                         .read(cx)
                         .opened_at
@@ -619,6 +633,7 @@ impl RenderOnce for Tooltip {
                 let auto_close = self.auto_close;
                 let onshow = self.onshow.clone();
                 let onhide = self.onhide.clone();
+                let persistent = self.persistent;
                 move |event, window, cx| {
                     let context_key = event.keystroke.key == "contextmenu"
                         || event.keystroke.key == "menu"
@@ -645,6 +660,12 @@ impl RenderOnce for Tooltip {
                         handler(event, window, cx);
                     }
                     if event.keystroke.key == "escape" && window.default_prevented() {
+                        return;
+                    }
+                    if persistent && event.keystroke.key == "escape" && state.read(cx).open {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        window.refresh();
                         return;
                     }
                     if close && event.keystroke.key == "escape" && state.read(cx).open {
@@ -739,8 +760,14 @@ impl RenderOnce for Tooltip {
                     let auto_close = self.auto_close;
                     let onshow = self.onshow.clone();
                     let onhide = self.onhide.clone();
+                    let persistent = self.persistent;
                     move |_, window, cx| {
                         if state.read(cx).open {
+                            if persistent {
+                                window.prevent_default();
+                                window.refresh();
+                                return;
+                            }
                             if state
                                 .read(cx)
                                 .opened_at
@@ -847,6 +874,14 @@ impl RenderOnce for Tooltip {
                 theme.border_lighter()
             };
             let measured_size = popup_size.unwrap_or_else(|| size(px(150.), px(40.)));
+            // A caller-supplied width is a contract, not a preference. Only
+            // the auto-sized popup keeps the 320px reading measure; clamping a
+            // fixed width here would paint its content outside the panel.
+            let max_width = if self.width.is_some() {
+                (viewport.width - px(8.)).max(px(0.))
+            } else {
+                px(320.).min((viewport.width - px(8.)).max(px(0.)))
+            };
             let mut popup = div()
                 .id(ElementId::NamedChild(
                     Arc::new(self.id.clone()),
@@ -859,7 +894,7 @@ impl RenderOnce for Tooltip {
                 .min_w_0()
                 .px(px(self.padding_x))
                 .py(px(self.padding_y))
-                .max_w(px(320.).min(viewport.width - px(8.)))
+                .max_w(max_width)
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(border))
@@ -875,8 +910,15 @@ impl RenderOnce for Tooltip {
                 .occlude()
                 .on_key_down({
                     let state = state.clone();
+                    let persistent = self.persistent;
                     move |event, window, cx| {
                         if event.keystroke.key == "escape" {
+                            if persistent {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                window.refresh();
+                                return;
+                            }
                             apply_open(state.clone(), false, Duration::ZERO, None, None, cx);
                             cx.stop_propagation();
                             window.refresh();

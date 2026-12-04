@@ -36,6 +36,7 @@ pub struct Popover {
     offset: f32,
     show_arrow: bool,
     enterable: bool,
+    persistent: bool,
     show_after: Duration,
     hide_after: Duration,
     auto_close: Duration,
@@ -66,6 +67,7 @@ impl Default for Popover {
             offset: 0.,
             show_arrow: true,
             enterable: true,
+            persistent: false,
             show_after: Duration::from_millis(100),
             hide_after: Duration::from_millis(200),
             auto_close: Duration::ZERO,
@@ -148,6 +150,13 @@ impl Popover {
         self
     }
 
+    /// Keeps the popover open until its owner dismisses it: outside clicks,
+    /// Escape, and the trigger no longer close it.
+    pub fn persistent(mut self, persistent: bool) -> Self {
+        self.persistent = persistent;
+        self
+    }
+
     /// Delay before a hover-triggered popover appears.
     ///
     /// Defaults to 100 ms; use [`Duration::ZERO`] for immediate display.
@@ -224,6 +233,7 @@ impl RenderOnce for Popover {
             .content_text_size(POPOVER_BODY_TEXT_SIZE)
             .show_arrow(self.show_arrow)
             .enterable(self.enterable)
+            .persistent(self.persistent)
             .shadow(true)
             .show_after(self.show_after)
             .hide_after(self.hide_after)
@@ -504,6 +514,89 @@ mod tests {
             body.right(),
             popup.right()
         );
+    }
+
+    #[gpui::test]
+    fn fixed_width_above_the_auto_measure_is_kept(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_popover()
+                        .id("popover-wide")
+                        .trigger(TooltipTrigger::Click)
+                        .width(480.)
+                        .content(
+                            div()
+                                .w_full()
+                                .debug_selector(|| "wide-body".into())
+                                .child("Wide popover"),
+                        )
+                        .child(crate::el_button().label("Open")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("tooltip-popup").expect("popover popup");
+        let body = view.debug_bounds("wide-body").expect("popover body");
+        assert!(
+            popup.size.width >= px(480.),
+            "popup {} collapsed below the requested 480px",
+            popup.size.width
+        );
+        assert!(body.right() <= popup.right());
+    }
+
+    #[gpui::test]
+    fn persistent_popover_ignores_backdrop_and_escape(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_popover()
+                        .id("popover-persistent")
+                        .trigger(TooltipTrigger::Click)
+                        .persistent(true)
+                        .content(
+                            div()
+                                .id("persistent-body")
+                                .debug_selector(|| "persistent-body".into())
+                                .w(px(220.))
+                                .h(px(80.))
+                                .child("Keep me open"),
+                        )
+                        .child(crate::el_button().label("Open")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("persistent-body").is_some());
+
+        view.simulate_click(gpui::point(px(700.), px(500.)), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("persistent-body").is_some());
+
+        view.simulate_keystrokes("escape");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("persistent-body").is_some());
+
+        view.update(|window, cx| {
+            crate::dismiss_popover("popover-persistent", window, cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(view.debug_bounds("persistent-body").is_none());
     }
 
     #[gpui::test]

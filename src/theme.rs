@@ -35,6 +35,9 @@ pub struct Theme {
     pub info_color: Option<Hsla>,
     /// Disabled text, then disabled fill.
     pub disabled_colors: Option<(Hsla, Hsla)>,
+    /// Visible corner radius of the host window. Dialogs round their backdrop
+    /// with this so the mask never paints over the transparent corners.
+    pub window_radius: f32,
 }
 
 /// Resolved semantic colors. Components should prefer these roles over the
@@ -153,6 +156,7 @@ impl Theme {
             danger_color: None,
             info_color: None,
             disabled_colors: None,
+            window_radius: tokens::radius::WINDOW,
         }
     }
 
@@ -172,6 +176,7 @@ impl Theme {
             danger_color: None,
             info_color: None,
             disabled_colors: None,
+            window_radius: tokens::radius::WINDOW,
         }
     }
 

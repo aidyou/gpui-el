@@ -9,7 +9,7 @@ mod style;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, IntoElement, MouseButton,
-    RenderOnce, SharedString, StyleRefinement, Window, div, prelude::*, px, rgb,
+    RenderOnce, SharedString, StyleRefinement, Window, div, prelude::*, px, relative, rgb,
 };
 
 use crate::{Direction, Locale, Theme, loading::inline_spinner, theme::Mask, tokens};
@@ -396,7 +396,9 @@ impl RenderOnce for Button {
             .gap(px(metrics.icon_gap))
             .map(group_shape)
             .text_size(px(font_size))
-            .line_height(px(font_size))
+            // Keep the glyph's visual center on the button center. A 1.0 line
+            // box leaves text and icons sitting a pixel high in solid buttons.
+            .line_height(relative(1.25))
             .font_weight(tokens::FONT_WEIGHT_PRIMARY)
             .whitespace_nowrap()
             .px(px(if link {
@@ -572,6 +574,37 @@ mod tests {
                 .child(button("disabled").disabled(true))
                 .child(button("loading").loading(true))
         }
+    }
+
+    #[gpui::test]
+    fn small_default_and_danger_buttons_share_the_same_box(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .debug_selector(|| "default-small".into())
+                            .child(Button::new("default-small").small().label("Import")),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "danger-small".into())
+                            .child(Button::new("danger-small").small().danger().label("Clear")),
+                    )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(400.), px(200.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let default = view.debug_bounds("default-small").expect("default button");
+        let danger = view.debug_bounds("danger-small").expect("danger button");
+        assert_eq!(default.size.height, danger.size.height);
+        assert_eq!(default.top(), danger.top());
     }
 
     #[gpui::test]

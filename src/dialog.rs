@@ -27,9 +27,9 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, FocusHandle, GlobalElementId,
-    Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point, RenderOnce,
-    SharedString, Window, canvas, div, point, prelude::*, px, rgb, size,
+    AnyElement, App, AvailableSpace, Bounds, Corners, Decorations, Element, ElementId, FocusHandle,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point,
+    RenderOnce, SharedString, Window, canvas, div, point, prelude::*, px, rgb, size,
 };
 
 use crate::{Locale, Theme, el_icon, layers, motion, tokens};
@@ -58,6 +58,46 @@ pub enum DialogPresentation {
     /// The Element Plus centered/top-offset floating card. Use this for
     /// movable utility panels or when the web geometry is required.
     Floating,
+}
+
+/// Visible window radius for the backdrop, zero on tiled/fullscreen edges.
+fn backdrop_radii(window: &Window, radius: Pixels) -> Corners<Pixels> {
+    backdrop_radii_for(radius, window.window_decorations(), window.is_fullscreen())
+}
+
+fn backdrop_radii_for(
+    radius: Pixels,
+    decorations: Decorations,
+    fullscreen: bool,
+) -> Corners<Pixels> {
+    if fullscreen {
+        return Corners::default();
+    }
+    let Decorations::Client { tiling } = decorations else {
+        return Corners::default();
+    };
+    let corner = |a: bool, b: bool| if !a && !b { radius } else { px(0.) };
+    Corners {
+        top_left: corner(tiling.top, tiling.left),
+        top_right: corner(tiling.top, tiling.right),
+        bottom_left: corner(tiling.bottom, tiling.left),
+        bottom_right: corner(tiling.bottom, tiling.right),
+    }
+}
+
+/// Client gutter that the host reserves for its shadow. The window normally
+/// reports it, but fall back to the Linux CSD gutter when a host draws the
+/// frame without publishing the inset: otherwise the mask covers the shadow.
+fn client_inset(window: &Window) -> Pixels {
+    window.client_inset().unwrap_or_else(|| {
+        if cfg!(target_os = "linux")
+            && matches!(window.window_decorations(), Decorations::Client { .. })
+        {
+            px(crate::window_frame::WINDOW_SHADOW_SIZE)
+        } else {
+            px(0.)
+        }
+    })
 }
 
 /// An Element Plus dialog.
@@ -239,7 +279,8 @@ impl Dialog {
         self
     }
 
-    /// Rounds the backdrop to match a rounded host window surface.
+    /// Overrides the backdrop corner radius. Defaults to the host window
+    /// radius published on [`Theme::window_radius`].
     pub fn backdrop_radius(mut self, radius: f32) -> Self {
         self.backdrop_radius = Some(radius.max(0.));
         self
@@ -816,7 +857,7 @@ impl RenderOnce for Dialog {
         let inset = self
             .inset
             .map(px)
-            .unwrap_or_else(|| window.client_inset().unwrap_or_default())
+            .unwrap_or_else(|| client_inset(window))
             .max(px(0.))
             .min(viewport.width.min(viewport.height) * 0.5);
         let content_left = inset;
@@ -1242,6 +1283,12 @@ impl RenderOnce for Dialog {
                 (available_height - sheet_chrome).max(px(0.)),
             ),
         );
+        // Match the host window's visible corners: a square backdrop over a
+        // rounded compositor surface leaves dark wedges in the shadow gutter.
+        let mask_radii = backdrop_radii(
+            window,
+            px(self.backdrop_radius.unwrap_or(theme.window_radius)),
+        );
         let overlay = div()
             .id(child_id("overlay"))
             .debug_selector(|| "dialog-overlay".into())
@@ -1256,7 +1303,10 @@ impl RenderOnce for Dialog {
                         .top(inset)
                         .w((viewport.width - inset * 2.).max(px(0.)))
                         .h(available_height)
-                        .when_some(self.backdrop_radius, |el, radius| el.rounded(px(radius)))
+                        .rounded_tl(mask_radii.top_left)
+                        .rounded_tr(mask_radii.top_right)
+                        .rounded_bl(mask_radii.bottom_left)
+                        .rounded_br(mask_radii.bottom_right)
                         .occlude()
                         .on_scroll(|_, _, cx| cx.stop_propagation())
                         .when(self.show_backdrop, |el| {
@@ -1334,6 +1384,49 @@ impl RenderOnce for Dialog {
 mod tests {
     use super::*;
     use crate::el_button;
+
+    #[test]
+    fn backdrop_radii_follow_the_window_corners() {
+        let rounded = backdrop_radii_for(
+            px(16.),
+            Decorations::Client {
+                tiling: gpui::Tiling::default(),
+            },
+            false,
+        );
+        assert_eq!(rounded, Corners::all(px(16.)));
+
+        let tiled = backdrop_radii_for(
+            px(16.),
+            Decorations::Client {
+                tiling: gpui::Tiling {
+                    top: true,
+                    left: true,
+                    ..gpui::Tiling::default()
+                },
+            },
+            false,
+        );
+        assert_eq!(tiled.top_left, px(0.));
+        assert_eq!(tiled.top_right, px(0.));
+        assert_eq!(tiled.bottom_left, px(0.));
+        assert_eq!(tiled.bottom_right, px(16.));
+
+        assert_eq!(
+            backdrop_radii_for(px(16.), Decorations::Server, false),
+            Corners::default()
+        );
+        assert_eq!(
+            backdrop_radii_for(
+                px(16.),
+                Decorations::Client {
+                    tiling: gpui::Tiling::default(),
+                },
+                true,
+            ),
+            Corners::default()
+        );
+    }
 
     #[gpui::test]
     fn closed_dialog_is_absent_and_long_body_preserves_controls(cx: &mut gpui::TestAppContext) {
