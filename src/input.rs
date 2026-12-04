@@ -1844,6 +1844,7 @@ impl RenderOnce for Input {
         let external_state = supplied_state.is_some();
         let state = supplied_state
             .unwrap_or_else(|| window.use_keyed_state(id.clone(), cx, InputState::new));
+        let edit_menu_id = ElementId::NamedChild(Arc::new(id.clone()), "edit-menu".into());
         if autofocus && !disabled && !state.read(cx).autofocused {
             state.update(cx, |state, _| state.autofocused = true);
             let focus = state.read(cx).focus.clone();
@@ -2366,10 +2367,14 @@ impl RenderOnce for Input {
             .on_mouse_down(MouseButton::Left, {
                 let state = state.clone();
                 let display = display.clone();
+                let edit_menu_id = edit_menu_id.clone();
                 move |event: &MouseDownEvent, window, cx| {
                     if disabled {
                         return;
                     }
+                    // A press in the field dismisses the edit menu, like a
+                    // native context menu.
+                    crate::dismiss_popover(edit_menu_id.clone(), window, cx);
                     let mouse_down_handler = state
                         .read(cx)
                         .handlers
@@ -2977,7 +2982,7 @@ impl RenderOnce for Input {
                     suggestion_items(&state, &provider, locale, cx)
                 })
             })
-            .id(ElementId::NamedChild(Arc::new(id), "edit-menu".into()))
+            .id(edit_menu_id)
             .trigger(crate::DropdownTrigger::ContextMenu)
             .placement(crate::PopupPlacement::BottomStart)
             .show_arrow(false)
@@ -3877,6 +3882,31 @@ mod tests {
         view.run_until_parked();
         type_text(view, "X");
         assert_eq!(text.borrow().as_str(), "X");
+    }
+
+    #[gpui::test]
+    fn edit_menu_closes_on_left_press_inside_input(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(300.)).child(el_input().id("edit-menu-dismiss-test"))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let position = point(px(20.), px(16.));
+        view.simulate_mouse_move(position, None, Default::default());
+        view.simulate_mouse_down(position, MouseButton::Right, Default::default());
+        view.simulate_mouse_up(position, MouseButton::Right, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        assert!(view.debug_bounds("dropdown-menu").is_some());
+        let left_position = point(px(280.), px(16.));
+        view.simulate_mouse_move(left_position, None, Default::default());
+        view.simulate_mouse_down(left_position, MouseButton::Left, Default::default());
+        view.simulate_mouse_up(left_position, MouseButton::Left, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("dropdown-menu").is_none());
     }
 
     #[gpui::test]

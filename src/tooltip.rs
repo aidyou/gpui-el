@@ -362,7 +362,8 @@ pub fn dismiss_popover(id: impl Into<ElementId>, window: &mut Window, cx: &mut A
         return;
     };
     if state.read(cx).open {
-        apply_open(state.clone(), false, Duration::ZERO, None, None, cx);
+        let onhide = state.read(cx).onhide.clone();
+        apply_open(state.clone(), false, Duration::ZERO, None, onhide, cx);
         state.update(cx, |_, cx| cx.notify());
         window.refresh();
     }
@@ -391,6 +392,8 @@ struct TooltipState {
     previous_focus: Option<gpui::WeakFocusHandle>,
     /// The modal layer this popup belongs to, captured when it opened.
     layer: std::cell::Cell<Option<layers::PopupTicket>>,
+    /// The owner's close callback, so programmatic dismissal also updates it.
+    onhide: Option<Handler>,
 }
 
 fn apply_open(
@@ -501,6 +504,7 @@ fn schedule_hide(
 impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| TooltipState::default());
+        state.update(cx, |state, _| state.onhide = self.onhide.clone());
         let controlled = self.visible.unwrap_or_else(|| state.read(cx).open);
         if (self.disabled && state.read(cx).open)
             || (self.visible.is_some() && state.read(cx).open != controlled)
