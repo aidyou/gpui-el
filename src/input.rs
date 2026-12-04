@@ -18,8 +18,7 @@
 //! (macOS) or Control word motion; consecutive typing or deleting forms one
 //! undo group. Textareas grow and shrink with their content through
 //! `autosize`/`autosize_rows`, so no CSS resize handle is needed. The caret
-//! does not blink, since GPUI has no CSS animation and a
-//! per-field timer is not worth the cost. Drag selection tracks the pointer,
+//! blinks while a focused field is editable. Drag selection tracks the pointer,
 //! and dragging past a textarea edge scrolls it while keeping the selection
 //! growing. The clear button reveals on field focus or by hovering the button
 //! itself rather than anywhere in the field. The radius defaults to the
@@ -37,7 +36,6 @@ use std::{
     ops::Range,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
 };
 
 use unicode_segmentation::UnicodeSegmentation;
@@ -49,6 +47,7 @@ use gpui::{
     Subscription, TextLayout, UnderlineStyle, Window, div, point, prelude::*, px, rgb,
 };
 
+use crate::scrollbar::{ScrollActivity, bounded_offset, overlay_thumb};
 use crate::{Theme, TransitionEffect, el_icon, el_transition, motion, tokens};
 
 /// Outer height, font size, and padding, from `$input-height`,
@@ -174,14 +173,17 @@ pub struct InputState {
     /// scrollbar scrolling leave it unchanged, so they are not undone by the
     /// next paint.
     last_reveal: Cell<Option<(usize, usize, usize)>>,
+    textarea_visual_rows: Cell<usize>,
+    caret_blink_key: Cell<Option<(usize, usize, u64)>>,
+    caret_blink_visible: Cell<bool>,
+    caret_blink_task: RefCell<Option<gpui::Task<()>>>,
     /// Active textarea scrollbar drag: pointer start and scroll offset when
     /// the thumb was pressed.
     scrollbar_drag: Cell<Option<(Pixels, Pixels)>>,
-    /// Apple-style transient scrollbar: visible while the pointer is over the
-    /// field or shortly after a scroll.
+    /// Overlay scrollbar: stays visible at the track edge or during scrolling.
     scrollbar_hovered: Cell<bool>,
-    scrollbar_last_scroll: Cell<Option<Instant>>,
-    scrollbar_task: RefCell<Option<gpui::Task<()>>>,
+    scrollbar_activity: ScrollActivity,
+    scrollbar_seen_y: Cell<Option<Pixels>>,
     history: RefCell<InputHistory>,
     /// True while an IME composition already recorded its own undo snapshot.
     composition_history: bool,
@@ -239,6 +241,9 @@ impl InputState {
                 }
                 state.update(cx, |state, cx| {
                     state.clear_ime_bounds();
+                    state.caret_blink_key.set(None);
+                    state.caret_blink_visible.set(true);
+                    state.caret_blink_task.borrow_mut().take();
                     cx.notify();
                 });
             })
@@ -258,10 +263,14 @@ impl InputState {
             scroll: ScrollHandle::new(),
             text_bounds: RefCell::new(None),
             last_reveal: Cell::new(None),
+            textarea_visual_rows: Cell::new(1),
+            caret_blink_key: Cell::new(None),
+            caret_blink_visible: Cell::new(true),
+            caret_blink_task: RefCell::new(None),
             scrollbar_drag: Cell::new(None),
             scrollbar_hovered: Cell::new(false),
-            scrollbar_last_scroll: Cell::new(None),
-            scrollbar_task: RefCell::new(None),
+            scrollbar_activity: ScrollActivity::default(),
+            scrollbar_seen_y: Cell::new(None),
             history: RefCell::new(InputHistory::default()),
             composition_history: false,
             suggestion_policy: Cell::default(),
@@ -1768,21 +1777,49 @@ impl Element for ScrolledText {
     }
 }
 
-/// Restarts the idle timer that fades the transient textarea scrollbar.
-fn schedule_scrollbar_hide(state: &gpui::Entity<InputState>, cx: &mut App) {
-    let weak = state.downgrade();
-    let task = cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(Duration::from_millis(1500))
-            .await;
-        let _ = weak.update(cx, |state, cx| {
-            state.scrollbar_last_scroll.set(None);
-            cx.notify();
+fn caret_blink(
+    entity: &gpui::Entity<InputState>,
+    enabled: bool,
+    owner: gpui::EntityId,
+    cx: &mut App,
+) -> bool {
+    let state = entity.read(cx);
+    let key = enabled.then(|| (state.caret, state.anchor, state.suggestion_revision.get()));
+    if state.caret_blink_key.replace(key) != key {
+        state.caret_blink_visible.set(true);
+        let weak = entity.downgrade();
+        let task = key.map(|key| {
+            let executor = cx.background_executor().clone();
+            cx.spawn(async move |cx| {
+                loop {
+                    executor.timer(std::time::Duration::from_millis(500)).await;
+                    let running = cx.update(|cx| {
+                        let Some(entity) = weak.upgrade() else { return false; };
+                        let state = entity.read(cx);
+                        if state.caret_blink_key.get() != Some(key) { return false; }
+                        state.caret_blink_visible.set(!state.caret_blink_visible.get());
+                        cx.notify(owner);
+                        true
+                    });
+                    if !running { break; }
+                }
+            })
         });
-    });
-    state.update(cx, |state, _| {
-        *state.scrollbar_task.borrow_mut() = Some(task);
-    });
+        *entity.read(cx).caret_blink_task.borrow_mut() = task;
+    }
+    entity.read(cx).caret_blink_visible.get()
+}
+
+fn finish_textarea_drag(
+    state: &gpui::Entity<InputState>,
+    owner: gpui::EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let state = state.read(cx);
+    if state.scrollbar_drag.take().is_some() {
+        state.scrollbar_activity.clone().reveal(owner, window, cx);
+    }
 }
 
 impl RenderOnce for Input {
@@ -1964,7 +2001,9 @@ impl RenderOnce for Input {
         let icon_color = rgb(theme.disabled_text());
         let line_height = size.font_size() * 1.5;
         let rows = autosize.map_or(rows, |(min, max)| {
-            let lines = value.lines().count().max(1);
+            let lines = if showing_placeholder { 1 } else {
+                value.split('\n').count().max(state.read(cx).textarea_visual_rows.get())
+            };
             let max = if max == 0 { lines } else { max.max(min) };
             lines.clamp(min, max)
         });
@@ -2148,28 +2187,29 @@ impl RenderOnce for Input {
         state.update(cx, |state, _| {
             crate::sync_tab_stop(&mut state.focus, tab_stop);
         });
+        let scrollbar_owner = window.current_view();
         let textarea_scrollbar = if textarea {
-            let max = state.read(cx).scroll.max_offset().y;
-            let viewport = state.read(cx).scroll.bounds().size.height;
-            if max > px(0.) && viewport > px(0.) {
-                let overflow = max;
-                let content = viewport + max;
+            let scroll = &state.read(cx).scroll;
+            let max = scroll.max_offset().y;
+            let viewport = scroll.bounds().size.height;
+            if let Some(geometry) = overlay_thumb(
+                viewport.as_f32(),
+                max.as_f32(),
+                -bounded_offset(scroll).y.as_f32(),
+                20.,
+                0.,
+            ) {
                 let track_height = viewport;
-                let thumb_height = px((f32::from(track_height) * f32::from(viewport)
-                    / f32::from(content))
-                .clamp(20., f32::from(track_height)));
-                let travel = (track_height - thumb_height).max(px(1.));
-                let top =
-                    (-state.read(cx).scroll.offset().y / overflow * travel).clamp(px(0.), travel);
+                let thumb_height = px(geometry.length);
+                let top = px(geometry.position);
                 let hovered = state.read(cx).scrollbar_hovered.get();
                 let dragging = state.read(cx).scrollbar_drag.get().is_some();
-                let visible = hovered
+                let system_always = cfg!(target_os = "macos") && !cx.should_auto_hide_scrollbars();
+                let visible = system_always
+                    || hovered
                     || dragging
-                    || state
-                        .read(cx)
-                        .scrollbar_last_scroll
-                        .get()
-                        .is_some_and(|at| at.elapsed() < Duration::from_millis(1500));
+                    || state.read(cx).scrollbar_activity.active();
+                let clickable = visible && geometry.travel > 0.;
                 let thumb_color = scrollbar_color
                     .unwrap_or_else(|| rgb(if theme.dark { 0x999999 } else { 0x666666 }).into());
                 let base_track = scrollbar_track_color.unwrap_or(Hsla {
@@ -2203,18 +2243,10 @@ impl RenderOnce for Input {
                         .w(px(12.))
                         .h(viewport)
                         .on_hover(move |hovered, _, cx| {
-                            let hovered = *hovered;
                             hover_state.update(cx, |state, cx| {
-                                state.scrollbar_hovered.set(hovered);
-                                state.scrollbar_last_scroll.set(Some(Instant::now()));
-                                if hovered {
-                                    state.scrollbar_task.borrow_mut().take();
-                                }
+                                state.scrollbar_hovered.set(*hovered);
                                 cx.notify();
                             });
-                            if !hovered {
-                                schedule_scrollbar_hide(&hover_state, cx);
-                            }
                         })
                         .child(
                             el_transition(
@@ -2240,34 +2272,32 @@ impl RenderOnce for Input {
                                         .h(track_height)
                                         .rounded_full()
                                         .bg(track_color)
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |event, window, cx| {
-                                                let viewport = track_state.read(cx).scroll.bounds();
-                                                let local = (event.position.y - viewport.top())
-                                                    .clamp(px(0.), track_height);
-                                                let target = (local - thumb_height / 2.)
-                                                    .clamp(px(0.), travel);
-                                                let ratio = if travel > px(0.) {
-                                                    f32::from(target) / f32::from(travel)
-                                                } else {
-                                                    0.
-                                                };
-                                                let offset = -f32::from(overflow) * ratio;
-                                                track_state.update(cx, |state, cx| {
-                                                    state
-                                                        .scroll
-                                                        .set_offset(point(px(0.), px(offset)));
-                                                    state
-                                                        .scrollbar_last_scroll
-                                                        .set(Some(Instant::now()));
-                                                    cx.notify();
-                                                });
-                                                schedule_scrollbar_hide(&track_state, cx);
-                                                window.refresh();
-                                                cx.stop_propagation();
-                                            },
-                                        )
+                                        .when(clickable, |el| {
+                                            el.on_mouse_down(
+                                                MouseButton::Left,
+                                                move |event, window, cx| {
+                                                    let scroll = &track_state.read(cx).scroll;
+                                                    let local =
+                                                        event.position.y - scroll.bounds().top();
+                                                    if let Some(target) = geometry.click_position(
+                                                        local.as_f32(),
+                                                        scroll.max_offset().y.as_f32(),
+                                                    ) {
+                                                        let offset = bounded_offset(scroll);
+                                                        if offset.y != px(-target) {
+                                                            scroll.set_offset(point(
+                                                                offset.x,
+                                                                px(-target),
+                                                            ));
+                                                            cx.notify(scrollbar_owner);
+                                                            window.refresh();
+                                                        }
+                                                        window.prevent_default();
+                                                        cx.stop_propagation();
+                                                    }
+                                                },
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .id(ElementId::NamedChild(
@@ -2275,27 +2305,29 @@ impl RenderOnce for Input {
                                                     "scroll-thumb".into(),
                                                 ))
                                                 .absolute()
+                                                .debug_selector(|| "input-scrollbar-thumb".into())
                                                 .right(px(0.))
                                                 .top(top)
                                                 .w(px(6.))
                                                 .h(thumb_height)
                                                 .rounded_full()
                                                 .bg(thumb_color)
-                                                .cursor_pointer()
-                                                .hover(|style| style.opacity(0.8))
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    move |event, window, cx| {
-                                                        thumb_state.update(cx, |state, _| {
+                                                .when(clickable, |el| {
+                                                    el.cursor_pointer().on_mouse_down(
+                                                        MouseButton::Left,
+                                                        move |event, window, cx| {
+                                                            let state = thumb_state.read(cx);
                                                             state.scrollbar_drag.set(Some((
                                                                 event.position.y,
-                                                                state.scroll.offset().y,
+                                                                bounded_offset(&state.scroll).y,
                                                             )));
-                                                        });
-                                                        window.prevent_default();
-                                                        cx.stop_propagation();
-                                                    },
-                                                ),
+                                                            cx.notify(scrollbar_owner);
+                                                            window.refresh();
+                                                            window.prevent_default();
+                                                            cx.stop_propagation();
+                                                        },
+                                                    )
+                                                }),
                                         ),
                                 ),
                             ),
@@ -2425,30 +2457,6 @@ impl RenderOnce for Input {
                 let state = state.clone();
                 let display = display.clone();
                 move |event: &MouseMoveEvent, window, cx| {
-                    if let Some((start_y, start_offset)) = state.read(cx).scrollbar_drag.get() {
-                        if event.pressed_button == Some(MouseButton::Left) {
-                            let scroll = state.read(cx).scroll.clone();
-                            let max = scroll.max_offset().y;
-                            let viewport = scroll.bounds().size.height;
-                            if max > px(0.) && viewport > px(0.) {
-                                let overflow = max;
-                                let content = viewport + max;
-                                let thumb_height = px((f32::from(viewport) * f32::from(viewport)
-                                    / f32::from(content))
-                                .clamp(20., f32::from(viewport)));
-                                let travel = (viewport - thumb_height).max(px(1.));
-                                let delta = event.position.y - start_y;
-                                let offset = (start_offset - delta * (overflow / travel))
-                                    .clamp(-overflow, px(0.));
-                                scroll.set_offset(point(px(0.), offset));
-                                window.refresh();
-                            }
-                        } else {
-                            state.update(cx, |state, _| state.scrollbar_drag.set(None));
-                        }
-                        cx.stop_propagation();
-                        return;
-                    }
                     if disabled || event.pressed_button != Some(MouseButton::Left) {
                         return;
                     }
@@ -2483,12 +2491,6 @@ impl RenderOnce for Input {
                     }
                     // A drag extends the selection from the press anchor.
                     click_position(&state, event.position, true, &display, window, cx);
-                }
-            })
-            .on_mouse_up(MouseButton::Left, {
-                let state = state.clone();
-                move |_, _, cx| {
-                    state.update(cx, |state, _| state.scrollbar_drag.set(None));
                 }
             })
             .on_key_down({
@@ -2759,7 +2761,6 @@ impl RenderOnce for Input {
                     .id(ElementId::NamedChild(Arc::new(id.clone()), "text".into()))
                     .flex_1()
                     .min_w_0()
-                    .h_full()
                     .when(textarea, |el| {
                         el.flex()
                             .flex_col()
@@ -2771,17 +2772,7 @@ impl RenderOnce for Input {
                             // keep the native gutter out of the way.
                             .scrollbar_width(px(0.1))
                             .track_scroll(&state.read(cx).scroll)
-                            .on_scroll({
-                                let state = state.clone();
-                                move |_, _, cx| {
-                                    state.update(cx, |state, cx| {
-                                        state.scrollbar_last_scroll.set(Some(Instant::now()));
-                                        cx.notify();
-                                    });
-                                    schedule_scrollbar_hide(&state, cx);
-                                    cx.stop_propagation();
-                                }
-                            })
+                            .on_scroll(|_, _, cx| cx.stop_propagation())
                             .when(has_suffix, |el| el.pr(px(24.)))
                     })
                     .when(!textarea, |el| {
@@ -2907,18 +2898,22 @@ impl RenderOnce for Input {
                         }
                     },
                     {
-                        let state = state.clone();
+                        let caret_state = state.clone();
                         move |_, _, window, cx| {
-                            let state = state.read(cx);
+                            let state = caret_state.read(cx);
                             let focused = state.focus.is_focused(window);
                             let props = state.props.borrow().clone();
+                            let show_caret = caret_visible(focused, props.disabled, props.readonly);
+                            let blink = show_caret && window.is_window_active() && !Theme::motion_reduced(cx);
+                            let paint_caret = caret_blink(&caret_state, blink, scrollbar_owner, cx);
+                            let state = caret_state.read(cx);
                             let display = if textarea {
                                 props.value.clone()
                             } else {
                                 display_text(&props.value, password, state.password_visible)
                             };
                             let mut caret_bounds = None;
-                            if caret_visible(focused, props.disabled, props.readonly) {
+                            if show_caret {
                                 let layout = state.layout.borrow().clone();
                                 let caret = value_byte_to_display(
                                     &props.value,
@@ -2930,7 +2925,9 @@ impl RenderOnce for Input {
                                         origin,
                                         gpui::size(px(1.5), layout.line_height()),
                                     );
-                                    window.paint_quad(gpui::fill(bounds, caret_color));
+                                    if paint_caret {
+                                        window.paint_quad(gpui::fill(bounds, caret_color));
+                                    }
                                     caret_bounds = Some(bounds);
                                 }
                             }
@@ -2962,6 +2959,102 @@ impl RenderOnce for Input {
                 .absolute()
                 .inset_0(),
             )
+            .when(textarea, |el| {
+                let state = state.clone();
+                el.child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |_, _, window, cx| {
+                            let input = state.read(cx);
+                            if let Some((min, max)) = autosize {
+                                let clamp_rows = |rows: usize| if max == 0 { rows.max(min) } else { rows.clamp(min, max.max(min)) };
+                                let rows = if showing_placeholder { 1 } else {
+                                    input.layout.borrow().line_layouts().iter()
+                                        .map(|line| 1 + line.wrap_boundaries().len()).sum::<usize>().max(1)
+                                };
+                                let previous = input.textarea_visual_rows.replace(rows);
+                                if clamp_rows(previous) != clamp_rows(rows) {
+                                    cx.notify(scrollbar_owner);
+                                    window.refresh();
+                                }
+                            }
+                            let input = state.read(cx);
+                            let y = bounded_offset(&input.scroll).y;
+                            if input
+                                .scrollbar_seen_y
+                                .replace(Some(y))
+                                .is_some_and(|previous| previous != y)
+                                && input.scroll.max_offset().y > px(0.)
+                            {
+                                input.scrollbar_activity.clone().reveal(
+                                    scrollbar_owner,
+                                    window,
+                                    cx,
+                                );
+                            }
+                            let up_state = state.clone();
+                            window.on_mouse_event(
+                                move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                                    if phase == gpui::DispatchPhase::Capture
+                                        && event.button == MouseButton::Left
+                                        && up_state.read(cx).scrollbar_drag.get().is_some()
+                                    {
+                                        finish_textarea_drag(
+                                            &up_state,
+                                            scrollbar_owner,
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            );
+                            let state = state.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, window, cx| {
+                                    if phase != gpui::DispatchPhase::Capture {
+                                        return;
+                                    }
+                                    let input = state.read(cx);
+                                    let Some((start_y, start_offset)) = input.scrollbar_drag.get()
+                                    else {
+                                        return;
+                                    };
+                                    if event.pressed_button != Some(MouseButton::Left) {
+                                        finish_textarea_drag(&state, scrollbar_owner, window, cx);
+                                        return;
+                                    }
+                                    let scroll = &input.scroll;
+                                    let max = scroll.max_offset().y;
+                                    if let Some(geometry) = overlay_thumb(
+                                        scroll.bounds().size.height.as_f32(),
+                                        max.as_f32(),
+                                        0.,
+                                        20.,
+                                        0.,
+                                    )
+                                    .filter(|thumb| thumb.travel > 0.)
+                                    {
+                                        let offset = bounded_offset(scroll);
+                                        let y = (start_offset
+                                            - (event.position.y - start_y)
+                                                * (max.as_f32() / geometry.travel))
+                                            .clamp(-max, px(0.));
+                                        if y != offset.y {
+                                            scroll.set_offset(point(offset.x, y));
+                                            cx.notify(scrollbar_owner);
+                                            window.refresh();
+                                        }
+                                    }
+                                    cx.stop_propagation();
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .when_some(textarea_scrollbar, |el, scrollbar| el.child(scrollbar));
         root.style().refine(&style);
 
@@ -3325,6 +3418,140 @@ mod tests {
     }
 
     #[gpui::test]
+    fn caret_blink_cycles_once_per_second_and_resets_when_stopped(cx: &mut gpui::TestAppContext) {
+        struct Harness(gpui::Entity<InputState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|window, cx| {
+            Harness(cx.new(|cx| InputState::new(window, cx)))
+        });
+        let input = harness.read_with(view, |harness, _| harness.0.clone());
+        view.update(|_, cx| assert!(caret_blink(&input, true, harness.entity_id(), cx)));
+        view.run_until_parked();
+        for expected in [false, true] {
+            view.executor().advance_clock(std::time::Duration::from_millis(500));
+            view.run_until_parked();
+            assert_eq!(input.read_with(view, |state, _| state.caret_blink_visible.get()), expected);
+        }
+        view.update(|_, cx| assert!(caret_blink(&input, false, harness.entity_id(), cx)));
+        view.executor().advance_clock(std::time::Duration::from_secs(1));
+        view.run_until_parked();
+        assert!(input.read_with(view, |state, _| state.caret_blink_visible.get() && state.caret_blink_task.borrow().is_none()));
+    }
+
+    #[gpui::test]
+    fn textarea_autosize_counts_wrapped_rows_and_respects_the_footer(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            input: gpui::Entity<InputState>,
+            expanded: bool,
+            slot_height: Rc<Cell<Pixels>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+                let slot_height = self.slot_height.clone();
+                let owner = cx.entity_id();
+                div().w(px(160.)).flex().flex_col()
+                    .when(self.expanded, |el| el.h(px(200.)))
+                    .child(div().relative().flex().flex_col().flex_auto().min_h_0()
+                        .when(self.expanded, |el| el.flex_1().h(px(0.)).child(
+                            gpui::canvas(|_, _, _| {}, move |bounds, _, _, cx| {
+                                if slot_height.replace(bounds.size.height) != bounds.size.height {
+                                    cx.notify(owner);
+                                }
+                            }).absolute().size_full(),
+                        ))
+                        .child(el_input().state(&self.input).textarea(true).borderless(true)
+                            .autosize_rows(1, 4).flex_auto().min_h_0()
+                            .when(self.expanded, |input| input.absolute().top_0().left_0().w_full().h(self.slot_height.get()))),
+                    )
+                    .child(div().debug_selector(|| "test-footer".into()).flex_none().h(px(32.)))
+            }
+        }
+        let (harness, view) = cx.add_window_view(|window, cx| Harness {
+            input: cx.new(|cx| InputState::new(window, cx)),
+            expanded: false,
+            slot_height: Default::default(),
+        });
+        let state = harness.read_with(view, |harness, _| harness.input.clone());
+        let scroll = state.read_with(view, |input, _| input.scroll.clone());
+        let draw = |view: &mut gpui::VisualTestContext| {
+            for _ in 0..3 { view.update(|window, cx| window.draw(cx).clear(cx)); }
+        };
+        let set = |view: &mut gpui::VisualTestContext, value: String| {
+            view.update(|window, cx| state.update(cx, |input, cx| input.set_value(value, window, cx)));
+            draw(view);
+        };
+        set(view, "short".into());
+        let one_row = scroll.bounds().size.height;
+        set(view, "word ".repeat(10));
+        let wrapped = scroll.bounds().size.height;
+        assert!(wrapped > one_row);
+        assert_eq!(scroll.max_offset().y, px(0.));
+        set(view, "word ".repeat(100));
+        let capped = scroll.bounds();
+        assert!(capped.size.height >= wrapped);
+        assert!(scroll.max_offset().y > px(0.));
+        assert!(capped.bottom() <= view.debug_bounds("test-footer").unwrap().top());
+        view.update(|_, cx| harness.update(cx, |harness, cx| { harness.expanded = true; cx.notify(); }));
+        draw(view);
+        assert!(scroll.bounds().size.height > capped.size.height, "expanded {:?}, collapsed {:?}, footer {:?}", scroll.bounds(), capped, view.debug_bounds("test-footer"));
+        assert!(scroll.bounds().bottom() <= view.debug_bounds("test-footer").unwrap().top());
+        view.update(|_, cx| harness.update(cx, |harness, cx| { harness.expanded = false; cx.notify(); }));
+        set(view, "short\n".into());
+        assert!(scroll.bounds().size.height > one_row);
+        assert!(scroll.bounds().size.height < capped.size.height);
+        set(view, "short".into());
+        assert_eq!(scroll.bounds().size.height, one_row);
+    }
+
+    #[gpui::test]
+    fn overflowing_small_single_row_textarea_can_still_scroll(cx: &mut gpui::TestAppContext) {
+        struct Harness(gpui::Entity<InputState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(180.)).child(
+                    el_input()
+                        .state(&self.0)
+                        .textarea(true)
+                        .rows(1)
+                        .size(InputSize::Small),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|window, cx| {
+            Harness(cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_value("first\nsecond\nthird", window, cx);
+                input
+            }))
+        });
+        let state = harness.read_with(view, |harness, _| harness.0.clone());
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let scroll = state.read_with(view, |state, _| state.scroll.clone());
+        assert!(scroll.bounds().size.height < px(20.));
+        assert!(scroll.max_offset().y > px(0.));
+        view.simulate_event(gpui::ScrollEvent {
+            position: scroll.bounds().center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(scroll.offset().y < px(0.));
+        let track = view.debug_bounds("input-scrollbar").unwrap();
+        view.simulate_mouse_down(track.center(), MouseButton::Left, Default::default());
+        assert!(state.read_with(view, |state, _| state.scrollbar_drag.get().is_none()));
+    }
+
+    #[gpui::test]
     fn textarea_paste_reveals_the_caret_in_one_frame(cx: &mut gpui::TestAppContext) {
         struct Harness {
             state: gpui::Entity<InputState>,
@@ -3395,12 +3622,16 @@ mod tests {
         // The thumb is transient: visible after a scroll, then faded out once
         // the idle window passes. The hover strip remains mounted so a pointer
         // approaching the edge can reveal it again.
-        view.update(|_, cx| {
-            state.update(cx, |state, cx| {
-                state.scrollbar_last_scroll.set(Some(Instant::now()));
-                cx.notify();
-            });
+        let previous = state.read_with(view, |state, _| state.scroll.offset().y);
+        view.simulate_event(gpui::ScrollEvent {
+            position: viewport.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-30.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(state.read_with(view, |state, _| state.scroll.offset().y) < previous);
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
             view.debug_bounds("input-scrollbar").is_some(),
@@ -3428,17 +3659,18 @@ mod tests {
             state.read_with(view, |state, _| state.scroll.offset().y) < px(0.),
             "clicking the track jumps the textarea toward that position"
         );
-        view.update(|_, cx| {
-            state.update(cx, |state, cx| {
-                state
-                    .scrollbar_last_scroll
-                    .set(Some(Instant::now() - Duration::from_secs(2)));
-                state.scrollbar_hovered.set(false);
-                cx.notify();
-            });
-        });
+        let thumb = view.debug_bounds("input-scrollbar-thumb").unwrap();
+        let outside = point(px(300.), px(230.));
+        view.simulate_mouse_down(thumb.center(), MouseButton::Left, Default::default());
+        assert!(state.read_with(view, |state, _| state.scrollbar_drag.get().is_some()));
+        view.simulate_mouse_move(outside, Some(MouseButton::Left), Default::default());
+        let scroll = state.read_with(view, |state, _| state.scroll.clone());
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+        view.simulate_mouse_up(outside, MouseButton::Left, Default::default());
+        assert!(state.read_with(view, |state, _| state.scrollbar_drag.get().is_none()));
         view.update(|window, cx| window.draw(cx).clear(cx));
-        view.executor().advance_clock(Duration::from_millis(250));
+        view.executor()
+            .advance_clock(std::time::Duration::from_millis(1600));
         view.run_until_parked();
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(

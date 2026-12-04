@@ -10,14 +10,63 @@
 //! start/end; keys that can move the viewport are not forwarded to an outer
 //! scroller. Its accessible group name is localized.
 
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui::{
     AnyElement, App, Axis, ElementId, Entity, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, RenderOnce, ScrollHandle, Size, Window, div, prelude::*, px, rgb,
+    Point, RenderOnce, ScrollHandle, Size, Window, div, prelude::*, px,
 };
 
-use crate::{Locale, Theme};
+#[cfg(test)]
+use gpui::rgb;
+
+use crate::{Locale, Theme, TransitionEffect, el_transition};
+
+const SCROLLBAR_IDLE: Duration = Duration::from_millis(1500);
+
+/// Each axis owns its idle timer so a different axis cannot keep it visible.
+#[derive(Clone, Default)]
+pub(crate) struct ScrollActivity(Rc<ScrollActivityInner>);
+
+#[derive(Default)]
+struct ScrollActivityInner {
+    active: Cell<bool>,
+    hide: RefCell<Option<gpui::Task<()>>>,
+}
+
+impl ScrollActivity {
+    pub(crate) fn active(&self) -> bool {
+        self.0.active.get()
+    }
+
+    pub(crate) fn reveal(&self, owner: gpui::EntityId, window: &mut Window, cx: &mut App) {
+        self.0.active.set(true);
+        let activity = Rc::downgrade(&self.0);
+        let timer = cx.background_executor().timer(SCROLLBAR_IDLE);
+        *self.0.hide.borrow_mut() = Some(cx.spawn(async move |cx| {
+            timer.await;
+            if let Some(activity) = activity.upgrade() {
+                activity.active.set(false);
+                cx.update(|cx| cx.notify(owner));
+            }
+        }));
+        cx.notify(owner);
+        window.refresh();
+    }
+}
+
+pub(crate) fn bounded_offset(handle: &ScrollHandle) -> Point<Pixels> {
+    let offset = handle.offset();
+    let max = handle.max_offset();
+    Point::new(
+        offset.x.clamp(-max.x, px(0.)),
+        offset.y.clamp(-max.y, px(0.)),
+    )
+}
 
 /// Bar metrics from Theme Chalk `scrollbar.scss`.
 const BAR: f32 = 6.;
@@ -89,7 +138,11 @@ struct ThumbDrag {
 #[derive(Default)]
 struct ScrollbarState {
     handle: ScrollHandle,
-    hover: bool,
+    hover_x: bool,
+    hover_y: bool,
+    activity_x: ScrollActivity,
+    activity_y: ScrollActivity,
+    seen_offset: Option<Point<Pixels>>,
     drag: Option<ThumbDrag>,
     /// Viewport size and maximum offset seen at paint time. Comparing it
     /// detects the first frame, when the handle has no geometry yet, and
@@ -103,35 +156,45 @@ struct ScrollbarState {
 
 /// The visible part of one scrollbar thumb.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Thumb {
-    length: f32,
-    position: f32,
+pub(crate) struct Thumb {
+    pub(crate) length: f32,
+    pub(crate) position: f32,
+    pub(crate) travel: f32,
+    inset: f32,
 }
 
-/// Thumb geometry is pure layout math, so the tests can pin it directly.
+impl Thumb {
+    pub(crate) fn click_position(self, pointer: f32, max: f32) -> Option<f32> {
+        (self.travel > 0.).then(|| {
+            (pointer - self.inset - self.length / 2.).clamp(0., self.travel) / self.travel * max
+        })
+    }
+}
+
 fn thumb(viewport: f32, max: f32, offset: f32, min_size: f32) -> Option<Thumb> {
-    let track = viewport - 2. * INSET;
-    if track <= 0. || max <= 0. {
+    overlay_thumb(viewport, max, offset, min_size, INSET)
+}
+
+pub(crate) fn overlay_thumb(
+    viewport: f32,
+    max: f32,
+    offset: f32,
+    min_size: f32,
+    inset: f32,
+) -> Option<Thumb> {
+    let track = viewport - 2. * inset;
+    if !(track.is_finite() && track > 0. && max.is_finite() && max > 0.) {
         return None;
     }
-    let length = ((viewport * viewport) / (viewport + max)).clamp(min_size.min(track), track);
-    // The wheel may write an overshooting offset before GPUI clamps the viewport.
-    let position = INSET + (offset / max).clamp(0., 1.) * (track - length);
-    Some(Thumb { length, position })
-}
-
-/// The positive scroll position reached by clicking the track at `position`.
-///
-/// The thumb centers on the pointer, so a click in the middle of the track
-/// jumps to the middle of the content rather than paging toward it.
-fn track_click_position(position: f32, viewport: f32, max: f32, geometry: Thumb) -> f32 {
-    let track = viewport - 2. * INSET;
-    let travel = (track - geometry.length).max(0.);
-    if travel <= 0. || max <= 0. {
-        return 0.;
-    }
-    let target = (position - INSET - geometry.length / 2.).clamp(0., travel);
-    target / travel * max
+    let length = (viewport * (viewport / (viewport + max))).clamp(min_size.clamp(0., track), track);
+    let travel = track - length;
+    let position = inset + (offset / max).clamp(0., 1.) * travel;
+    Some(Thumb {
+        length,
+        position,
+        travel,
+        inset,
+    })
 }
 
 /// The end an offset sits at, if any: the far end, the near end, or neither.
@@ -237,10 +300,10 @@ pub fn el_scrollbar() -> Scrollbar {
 /// the native replacement for the upstream `setScrollTop`, `setScrollLeft`
 /// and `scrollTo` exposes. Native differences: the gradient `mask` property,
 /// the `wrap`/`view` class and style hooks, and the `noresize` flag are not
-/// reproduced because layout owns the geometry here. Thumbs appear on hover
-/// or with `always`, without the upstream 340 ms / 120 ms fade, and the wheel
-/// is stopped at the viewport like every other scroll container in this
-/// crate.
+/// reproduced because layout owns the geometry here. Unlike the upstream
+/// hover-only behavior, the desktop overlay reveals the axis that moved and
+/// fades out after 1.5 seconds idle. Hovering an edge or dragging keeps that
+/// axis visible. Wheel events stay within the viewport, including at its edges.
 #[derive(IntoElement)]
 #[must_use]
 pub struct Scrollbar {
@@ -316,7 +379,8 @@ impl Scrollbar {
     }
 
     /// Defers thumb visibility to the host platform's scrollbar preference.
-    /// If auto-hide is enabled, the custom thumbs appear on hover or drag.
+    /// If auto-hide is enabled, the overlay appears during scrolling, edge
+    /// hover, or drag.
     /// This does not replace them with operating-system-drawn scrollbars.
     pub fn follow_system_visibility(mut self, enabled: bool) -> Self {
         self.follow_system_visibility = enabled;
@@ -414,6 +478,25 @@ impl ThumbDrag {
     }
 }
 
+fn finish_drag(
+    state: &Entity<ScrollbarState>,
+    owner: gpui::EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(drag) = state.read(cx).drag {
+        let activity = state.update(cx, |state, _| {
+            state.drag = None;
+            if drag.axis == Axis::Vertical {
+                state.activity_y.clone()
+            } else {
+                state.activity_x.clone()
+            }
+        });
+        activity.reveal(owner, window, cx);
+    }
+}
+
 impl RenderOnce for Scrollbar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self
@@ -435,18 +518,17 @@ impl RenderOnce for Scrollbar {
         let viewport = handle.bounds().size;
         let max = handle.max_offset();
         let position = scrolled_position(&handle);
-        let interactive = state.read(cx).hover || state.read(cx).drag.is_some();
-        let show_thumbs = self.shows_thumbs(interactive, || cx.should_auto_hide_scrollbars());
+        let always_visible = self.shows_thumbs(false, || cx.should_auto_hide_scrollbars());
         let theme = Theme::current(cx);
-        let thumb_base: gpui::Hsla = self
-            .inactive_color
-            .unwrap_or_else(|| rgb(theme.secondary_text()).into());
-        let thumb_idle = if self.inactive_color.is_some() {
-            thumb_base
+        let colors = theme.colors();
+        let thumb_base = self.inactive_color.unwrap_or(colors.text_secondary);
+        let (thumb_idle, thumb_hover) = if colors.high_contrast {
+            (colors.text_primary, colors.text_primary)
         } else {
-            thumb_base.opacity(0.3)
+            let idle = self.inactive_color.unwrap_or_else(|| thumb_base.opacity(0.3));
+            let hover = self.active_color.unwrap_or_else(|| thumb_base.opacity(0.5));
+            (idle, hover)
         };
-        let thumb_hover = self.active_color.unwrap_or_else(|| thumb_base.opacity(0.5));
         let min_size = if self.min_size > 0. {
             self.min_size
         } else {
@@ -542,121 +624,185 @@ impl RenderOnce for Scrollbar {
                     }),
             );
 
-        if show_thumbs {
+        if !self.native {
             let make_track = |axis: Axis, geometry: Thumb| {
-                let handle = handle.clone();
-                let state = state.clone();
-                let sink = sink.clone();
-                let wheel_handle = handle.clone();
-                let wheel_state = state.clone();
-                let wheel_sink = sink.clone();
+                let vertical = axis == Axis::Vertical;
+                let stored = state.read(cx);
+                let hovered = if vertical {
+                    stored.hover_y
+                } else {
+                    stored.hover_x
+                };
+                let active = if vertical {
+                    stored.activity_y.active()
+                } else {
+                    stored.activity_x.active()
+                };
+                let engaged = hovered || stored.drag.is_some_and(|drag| drag.axis == axis);
+                let visible = always_visible || active || engaged;
+                let clickable = visible && geometry.travel > 0.;
+                let hover_state = state.clone();
+                let drag_state = state.clone();
+                let drag_handle = handle.clone();
+                let track_handle = handle.clone();
+                let track_state = state.clone();
+                let track_sink = sink.clone();
+                let key = if vertical { "vertical" } else { "horizontal" };
+                let track_color = thumb_base.opacity(if engaged { 0.13 } else { 0.07 });
                 div()
-                    .id((
-                        id.clone(),
-                        if axis == Axis::Vertical {
-                            "track-v"
-                        } else {
-                            "track-h"
-                        },
-                    ))
-                    .debug_selector(move || {
-                        if axis == Axis::Vertical {
-                            "scrollbar-track-v"
-                        } else {
-                            "scrollbar-track-h"
-                        }
-                        .into()
-                    })
+                    .id((id.clone(), key))
                     .absolute()
-                    .when(axis == Axis::Vertical, |el| {
-                        el.top_0().bottom_0().right_0().w(px(16.))
-                    })
-                    .when(axis == Axis::Horizontal, |el| {
-                        el.left_0().right_0().bottom_0().h(px(16.))
-                    })
-                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                        let bounds = handle.bounds();
-                        let local = event.position - bounds.origin;
-                        let axis_position = if axis == Axis::Vertical {
-                            f32::from(local.y)
-                        } else {
-                            f32::from(local.x)
-                        };
-                        let viewport = handle.bounds().size;
-                        let page = if axis == Axis::Vertical {
-                            f32::from(viewport.height)
-                        } else {
-                            f32::from(viewport.width)
-                        };
-                        let max = handle.max_offset();
-                        let max_component = if axis == Axis::Vertical {
-                            max.y.as_f32()
-                        } else {
-                            max.x.as_f32()
-                        };
-                        let scrolled =
-                            track_click_position(axis_position, page, max_component, geometry);
-                        let mut offset = handle.offset();
-                        match axis {
-                            Axis::Vertical => offset.y = px(-scrolled),
-                            Axis::Horizontal => offset.x = px(-scrolled),
-                        }
-                        handle.set_offset(offset);
-                        sink.deliver(&state, &handle, window, cx);
-                        cx.stop_propagation();
-                        window.refresh();
-                    })
-                    .on_scroll(move |event, window, cx| {
-                        let delta = event.delta.pixel_delta(window.line_height());
-                        let max = wheel_handle.max_offset();
-                        let mut offset = wheel_handle.offset();
-                        offset.x = (offset.x + delta.x).clamp(-max.x, px(0.));
-                        offset.y = (offset.y + delta.y).clamp(-max.y, px(0.));
-                        wheel_handle.set_offset(offset);
-                        wheel_sink.deliver(&wheel_state, &wheel_handle, window, cx);
-                        cx.stop_propagation();
-                        window.refresh();
-                    })
-            };
-            let make_thumb = |axis: Axis, geometry: Thumb| {
-                let state = state.clone();
-                let start_offset = position;
-                div()
-                    .id((id.clone(), if axis == Axis::Vertical { "v" } else { "h" }))
-                    .debug_selector(move || {
-                        if axis == Axis::Vertical {
-                            "scrollbar-thumb-v"
-                        } else {
-                            "scrollbar-thumb-h"
-                        }
-                        .into()
-                    })
-                    .absolute()
-                    .bg(thumb_idle)
-                    .rounded(px(RADIUS))
-                    .hover(move |style| style.bg(thumb_hover))
-                    .when(axis == Axis::Vertical, |el| {
-                        el.top(px(geometry.position))
-                            .right(px(INSET))
-                            .w(px(BAR))
-                            .h(px(geometry.length))
-                    })
-                    .when(axis == Axis::Horizontal, |el| {
-                        el.left(px(geometry.position))
-                            .bottom(px(INSET))
-                            .w(px(geometry.length))
-                            .h(px(BAR))
-                    })
-                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                        state.update(cx, |state, _| {
-                            state.drag = Some(ThumbDrag {
-                                axis,
-                                pointer: event.position,
-                                position: start_offset,
-                            });
+                    .when(vertical, |el| el.top_0().bottom_0().right_0().w(px(16.)))
+                    .when(!vertical, |el| el.left_0().right_0().bottom_0().h(px(16.)))
+                    .on_hover(move |hovered, window, cx| {
+                        hover_state.update(cx, |state, _| {
+                            if vertical {
+                                state.hover_y = *hovered;
+                            } else {
+                                state.hover_x = *hovered;
+                            }
                         });
-                        cx.stop_propagation();
+                        cx.notify(owner);
+                        window.refresh();
                     })
+                    .child(
+                        el_transition(
+                            (id.clone(), if vertical { "fade-y" } else { "fade-x" }),
+                            visible,
+                            TransitionEffect::FadeLinear,
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .debug_selector(move || {
+                                    if vertical {
+                                        "scrollbar-track-v".into()
+                                    } else {
+                                        "scrollbar-track-h".into()
+                                    }
+                                })
+                                .when(clickable, |el| {
+                                    el.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                        let local = event.position - track_handle.bounds().origin;
+                                        let max = track_handle.max_offset();
+                                        let (pointer, limit) = if vertical {
+                                            (local.y, max.y)
+                                        } else {
+                                            (local.x, max.x)
+                                        };
+                                        if let Some(target) = geometry
+                                            .click_position(pointer.as_f32(), limit.as_f32())
+                                        {
+                                            let mut offset = bounded_offset(&track_handle);
+                                            if vertical {
+                                                offset.y = px(-target);
+                                            } else {
+                                                offset.x = px(-target);
+                                            }
+                                            if offset != bounded_offset(&track_handle) {
+                                                track_handle.set_offset(offset);
+                                                track_sink.deliver(
+                                                    &track_state,
+                                                    &track_handle,
+                                                    window,
+                                                    cx,
+                                                );
+                                                cx.notify(owner);
+                                                window.refresh();
+                                            }
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                        }
+                                    })
+                                })
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .rounded(px(RADIUS))
+                                        .bg(track_color)
+                                        .when(vertical, |el| {
+                                            el.top(px(INSET))
+                                                .bottom(px(INSET))
+                                                .right(px(INSET))
+                                                .w(px(BAR))
+                                        })
+                                        .when(!vertical, |el| {
+                                            el.left(px(INSET))
+                                                .right(px(INSET))
+                                                .bottom(px(INSET))
+                                                .h(px(BAR))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .id((
+                                            id.clone(),
+                                            if vertical {
+                                                "thumb-hit-y"
+                                            } else {
+                                                "thumb-hit-x"
+                                            },
+                                        ))
+                                        .absolute()
+                                        .when(vertical, |el| {
+                                            el.top(px(geometry.position))
+                                                .right_0()
+                                                .w_full()
+                                                .h(px(geometry.length))
+                                        })
+                                        .when(!vertical, |el| {
+                                            el.left(px(geometry.position))
+                                                .bottom_0()
+                                                .h_full()
+                                                .w(px(geometry.length))
+                                        })
+                                        .when(clickable, |el| {
+                                            el.on_mouse_down(
+                                                MouseButton::Left,
+                                                move |event, window, cx| {
+                                                    let position = scrolled_position(&drag_handle);
+                                                    drag_state.update(cx, |state, _| {
+                                                        state.drag = Some(ThumbDrag {
+                                                            axis,
+                                                            pointer: event.position,
+                                                            position,
+                                                        });
+                                                    });
+                                                    window.prevent_default();
+                                                    cx.stop_propagation();
+                                                    window.refresh();
+                                                },
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .rounded(px(RADIUS))
+                                                .debug_selector(move || {
+                                                    if vertical {
+                                                        "scrollbar-thumb-v".into()
+                                                    } else {
+                                                        "scrollbar-thumb-h".into()
+                                                    }
+                                                })
+                                                .bg(if engaged { thumb_hover } else { thumb_idle })
+                                                .when(vertical, |el| {
+                                                    el.top_0()
+                                                        .bottom_0()
+                                                        .right(px(INSET))
+                                                        .w(px(BAR))
+                                                })
+                                                .when(!vertical, |el| {
+                                                    el.left_0()
+                                                        .right_0()
+                                                        .bottom(px(INSET))
+                                                        .h(px(BAR))
+                                                }),
+                                        ),
+                                ),
+                        ),
+                    )
             };
             if let Some(geometry) = thumb(
                 viewport.height.as_f32(),
@@ -665,7 +811,6 @@ impl RenderOnce for Scrollbar {
                 min_size,
             ) {
                 root = root.child(make_track(Axis::Vertical, geometry));
-                root = root.child(make_thumb(Axis::Vertical, geometry));
             }
             if let Some(geometry) = thumb(
                 viewport.width.as_f32(),
@@ -674,7 +819,6 @@ impl RenderOnce for Scrollbar {
                 min_size,
             ) {
                 root = root.child(make_track(Axis::Horizontal, geometry));
-                root = root.child(make_thumb(Axis::Horizontal, geometry));
             }
         }
 
@@ -689,6 +833,22 @@ impl RenderOnce for Scrollbar {
                 move |_, _, window, cx| {
                     let viewport = sync_handle.bounds().size;
                     let max = sync_handle.max_offset();
+                    let offset = bounded_offset(&sync_handle);
+                    let previous = sync_state.read(cx).seen_offset;
+                    if previous != Some(offset) {
+                        sync_state.update(cx, |state, _| state.seen_offset = Some(offset));
+                        if let Some(previous) = previous.filter(|_| !self.native) {
+                            let stored = sync_state.read(cx);
+                            let x = stored.activity_x.clone();
+                            let y = stored.activity_y.clone();
+                            if previous.x != offset.x && max.x > px(0.) {
+                                x.reveal(owner, window, cx);
+                            }
+                            if previous.y != offset.y && max.y > px(0.) {
+                                y.reveal(owner, window, cx);
+                            }
+                        }
+                    }
                     if sync_state.read(cx).seen != Some((viewport, max)) {
                         sync_state.update(cx, |state, _| state.seen = Some((viewport, max)));
                         let owner = window.current_view();
@@ -702,70 +862,75 @@ impl RenderOnce for Scrollbar {
         );
 
         let up_state = state.clone();
-        let hover_state = state.clone();
-        root = root
-            .on_mouse_move(move |event, window, cx| {
-                let drag = state.read(cx).drag;
-                let Some(drag) = drag else {
-                    return;
-                };
-                let max = handle.max_offset();
-                let viewport = handle.bounds().size;
-                let (viewport, max, delta, travel) = match drag.axis {
-                    Axis::Vertical => {
-                        let track = (viewport.height.as_f32() - 2. * INSET).max(0.);
-                        let travel = thumb(viewport.height.as_f32(), max.y.as_f32(), 0., min_size)
-                            .map(|geometry| track - geometry.length)
-                            .unwrap_or(0.);
-                        (
-                            viewport.height.as_f32(),
-                            max.y.as_f32(),
-                            event.position.y.as_f32() - drag.pointer.y.as_f32(),
-                            travel,
-                        )
-                    }
-                    Axis::Horizontal => {
-                        let track = (viewport.width.as_f32() - 2. * INSET).max(0.);
-                        let travel = thumb(viewport.width.as_f32(), max.x.as_f32(), 0., min_size)
-                            .map(|geometry| track - geometry.length)
-                            .unwrap_or(0.);
-                        (
-                            viewport.width.as_f32(),
-                            max.x.as_f32(),
-                            event.position.x.as_f32() - drag.pointer.x.as_f32(),
-                            travel,
-                        )
-                    }
-                };
-                if max <= 0. || viewport <= 0. {
-                    return;
-                }
-                // One pixel of thumb movement is worth `max / travel` pixels of
-                // content, so the thumb stays under the pointer.
-                let ratio = if travel > 0. {
-                    max / travel
-                } else {
-                    viewport + max
-                };
-                let scrolled = drag.position_component() + delta * ratio;
-                let clamped = scrolled.clamp(0., max);
-                let mut offset = handle.offset();
-                match drag.axis {
-                    Axis::Vertical => offset.y = px(-clamped),
-                    Axis::Horizontal => offset.x = px(-clamped),
-                }
-                handle.set_offset(offset);
-                sink.deliver(&state, &handle, window, cx);
-                window.refresh();
-            })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                up_state.update(cx, |state, _| state.drag = None);
-            })
-            .on_hover(move |hovered, window, cx| {
-                hover_state.update(cx, |state, _| state.hover = *hovered);
-                cx.notify(owner);
-                window.refresh();
-            });
+        let move_state = state.clone();
+        root = root.child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let up_state = up_state.clone();
+                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                        if phase == gpui::DispatchPhase::Capture
+                            && event.button == MouseButton::Left
+                            && up_state.read(cx).drag.is_some()
+                        {
+                            finish_drag(&up_state, owner, window, cx);
+                            cx.stop_propagation();
+                        }
+                    });
+                    let state = move_state.clone();
+                    let handle = handle.clone();
+                    let sink = sink.clone();
+                    window.on_mouse_event(
+                        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                            if phase != gpui::DispatchPhase::Capture {
+                                return;
+                            }
+                            let Some(drag) = state.read(cx).drag else {
+                                return;
+                            };
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                finish_drag(&state, owner, window, cx);
+                                return;
+                            }
+                            let max = handle.max_offset();
+                            let viewport = handle.bounds().size;
+                            let mut offset = bounded_offset(&handle);
+                            let (span, limit, delta, target) = match drag.axis {
+                                Axis::Vertical => (
+                                    viewport.height,
+                                    max.y,
+                                    event.position.y - drag.pointer.y,
+                                    &mut offset.y,
+                                ),
+                                Axis::Horizontal => (
+                                    viewport.width,
+                                    max.x,
+                                    event.position.x - drag.pointer.x,
+                                    &mut offset.x,
+                                ),
+                            };
+                            if let Some(geometry) =
+                                thumb(span.as_f32(), limit.as_f32(), 0., min_size)
+                                    .filter(|thumb| thumb.travel > 0.)
+                            {
+                                let position = drag.position_component()
+                                    + delta.as_f32() * limit.as_f32() / geometry.travel;
+                                *target = px(-position.clamp(0., limit.as_f32()));
+                                if offset != bounded_offset(&handle) {
+                                    handle.set_offset(offset);
+                                    sink.deliver(&state, &handle, window, cx);
+                                    cx.notify(owner);
+                                    window.refresh();
+                                }
+                            }
+                            cx.stop_propagation();
+                        },
+                    );
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
 
         root
     }
@@ -810,7 +975,7 @@ mod tests {
     fn thumb_scales_with_the_overflow_and_clamps_to_the_track() {
         // A 200 px viewport over 600 px of content shows a third of it.
         let geometry = thumb(200., 400., 0., DEFAULT_MIN_SIZE).unwrap();
-        assert_eq!(geometry.length, 200. * 200. / 600.);
+        assert!((geometry.length - 200. * 200. / 600.).abs() < 0.001);
         assert_eq!(geometry.position, INSET);
         // At the far end the thumb sits at the bottom of the track.
         let geometry = thumb(200., 400., 400., DEFAULT_MIN_SIZE).unwrap();
@@ -826,9 +991,67 @@ mod tests {
     #[test]
     fn track_click_jumps_to_the_pointer_position() {
         let geometry = thumb(200., 400., 0., DEFAULT_MIN_SIZE).unwrap();
-        assert!((track_click_position(0., 200., 400., geometry) - 0.).abs() < 0.01);
-        assert!((track_click_position(100., 200., 400., geometry) - 200.).abs() < 0.01);
-        assert!((track_click_position(200., 200., 400., geometry) - 400.).abs() < 0.01);
+        assert_eq!(geometry.click_position(0., 400.), Some(0.));
+        assert!((geometry.click_position(100., 400.).unwrap() - 200.).abs() < 0.01);
+        assert_eq!(geometry.click_position(200., 400.), Some(400.));
+    }
+
+    #[gpui::test]
+    fn scrolling_reveals_only_moving_axes_and_idle_hides_them(cx: &mut gpui::TestAppContext) {
+        struct Harness(ScrollHandle);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(240.)).child(
+                    el_scrollbar()
+                        .id("transient")
+                        .height(180.)
+                        .handle(self.0.clone())
+                        .child(div().w(px(800.)).h(px(800.))),
+                )
+            }
+        }
+        let handle = ScrollHandle::new();
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Harness(handle.clone())
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let center = handle.bounds().center();
+        view.simulate_mouse_move(center, None, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("scrollbar-track-v").is_none());
+        let wheel = |x, y| gpui::ScrollEvent {
+            position: center,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        };
+        view.simulate_event(wheel(0., -3000.));
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(view.debug_bounds("scrollbar-track-v").is_some());
+        assert!(view.debug_bounds("scrollbar-track-h").is_none());
+        assert_eq!(bounded_offset(&handle).y, -handle.max_offset().y);
+        view.executor().advance_clock(Duration::from_millis(1000));
+        view.simulate_event(wheel(0., -40.)); // At the boundary: must not renew the timer.
+        view.simulate_event(wheel(-50., 0.));
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(view.debug_bounds("scrollbar-track-h").is_some());
+        view.executor().advance_clock(Duration::from_millis(550));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("scrollbar-track-v").is_none());
+        assert!(view.debug_bounds("scrollbar-track-h").is_some());
+        view.executor().advance_clock(SCROLLBAR_IDLE);
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("scrollbar-track-h").is_none());
     }
 
     #[gpui::test]
@@ -1137,7 +1360,11 @@ mod tests {
             view.run_until_parked();
         }
         // Hovering the viewport renders the thumb, which can then be dragged.
-        view.simulate_mouse_move(gpui::point(px(20.), px(20.)), None, Default::default());
+        view.simulate_mouse_move(
+            handle.bounds().top_right() + gpui::point(px(-5.), px(20.)),
+            None,
+            Default::default(),
+        );
         for _ in 0..2 {
             view.update(|window, cx| window.draw(cx).clear(cx));
             view.run_until_parked();
@@ -1158,7 +1385,7 @@ mod tests {
         view.simulate_mouse_down(thumb_center, gpui::MouseButton::Left, Default::default());
         view.simulate_mouse_move(
             thumb_center + gpui::point(px(0.), px(30.)),
-            None,
+            Some(MouseButton::Left),
             Default::default(),
         );
         view.run_until_parked();
@@ -1211,7 +1438,7 @@ mod tests {
         view.simulate_mouse_down(thumb_center, gpui::MouseButton::Left, Default::default());
         view.simulate_mouse_move(
             thumb_center + gpui::point(px(0.), px(30.)),
-            None,
+            Some(MouseButton::Left),
             Default::default(),
         );
         view.run_until_parked();
@@ -1226,6 +1453,20 @@ mod tests {
             (position.y - expected).abs() < 0.5,
             "{} vs {expected}",
             position.y
+        );
+        let outside = handle.bounds().bottom_right() + gpui::point(px(30.), px(20.));
+        view.simulate_mouse_move(outside, Some(MouseButton::Left), Default::default());
+        assert_eq!(
+            bounded_offset(&handle).y,
+            -max.y,
+            "drag follows the pointer outside the viewport"
+        );
+        view.simulate_mouse_up(outside, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(thumb_center, Some(MouseButton::Left), Default::default());
+        assert_eq!(
+            bounded_offset(&handle).y,
+            -max.y,
+            "a later press cannot resume the completed drag"
         );
     }
 
@@ -1277,12 +1518,9 @@ mod tests {
         view.run_until_parked();
         view.update(|window, cx| window.draw(cx).clear(cx));
         let position = scrolled_position(&handle).y;
-        let expected = track_click_position(
-            axis_position,
-            viewport.height.as_f32(),
-            max.y.as_f32(),
-            geometry,
-        );
+        let expected = geometry
+            .click_position(axis_position, max.y.as_f32())
+            .unwrap();
         assert!(
             (position - expected).abs() < 0.5,
             "{position} vs {expected}"

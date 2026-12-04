@@ -400,7 +400,7 @@ text_mixed_brand: Element Plus
 text_mixed_middle: 风格的文本，以
 text_mixed_accent: 原生 GPUI 实现
 text_mixed_tail: ，并用 StyledText 分段着色。
-scrollbar_intro: 用 Element Plus 样式的滑块滚动任意内容，并查看滚动偏移与触边事件。
+scrollbar_intro: 滚动时显示轨道和滑块，停滚后淡出；悬停在滚动条边缘或拖动滑块时保持可见。
 scrollbar_page: Scrollbar 滚动条
 scrollbar_basic: 基础用法
 scrollbar_horizontal: 横向滚动

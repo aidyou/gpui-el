@@ -400,7 +400,7 @@ text_mixed_brand: Element Plus
 text_mixed_middle: ' design baseline, rendered as a '
 text_mixed_accent: native GPUI port
 text_mixed_tail: ' with StyledText runs.'
-scrollbar_intro: Scroll any content with Element Plus styled thumbs, and watch the offsets and reached edges.
+scrollbar_intro: Scroll to reveal the track and thumb. They fade when scrolling stops, unless you hover the scrollbar edge or drag the thumb.
 scrollbar_page: Scrollbar
 scrollbar_basic: Basic usage
 scrollbar_horizontal: Horizontal scroll
