@@ -97,9 +97,9 @@ selection, IME, and undo state inside that entity.
 - Textareas keep a transparent, full-height hover strip on the right edge.
   Hovering that strip reveals the track and thumb; scrolling also reveals them
   and restarts the idle timer. After about 1.5 s without scrolling, the bar
-  fades out instead of disappearing abruptly. The thumb can be dragged. The
-  native scrollbar gutter is suppressed so the transient bar is the only one
-  visible.
+  fades out instead of disappearing abruptly. Clicking the track jumps to that
+  position, and the thumb can be dragged. The native scrollbar gutter is
+  suppressed so the transient bar is the only one visible.
 - The selection fill follows the host primary accent at 28% alpha, matching the
   kit's selection color.
 - The caret does not blink. With `clearable`, the clear control is drawn

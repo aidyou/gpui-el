@@ -81,6 +81,9 @@ The viewport is one tab stop with a visible focus ring. Arrow keys scroll
 handled keys do not bubble to an outer scroller. The wheel is also stopped at
 this viewport.
 
+Clicking the track centers the thumb on the pointer and jumps directly to that
+scroll position; dragging the thumb continues from there.
+
 ## Native differences
 
 - Thumbs appear on hover or with `always`, without the upstream 340 ms / 120 ms

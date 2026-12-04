@@ -2185,6 +2185,7 @@ impl RenderOnce for Input {
                 };
                 let hover_state = state.clone();
                 let thumb_state = state.clone();
+                let track_state = state.clone();
                 Some(
                     div()
                         .id(ElementId::NamedChild(
@@ -2238,6 +2239,34 @@ impl RenderOnce for Input {
                                         .h(track_height)
                                         .rounded_full()
                                         .bg(track_color)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |event, window, cx| {
+                                                let viewport = track_state.read(cx).scroll.bounds();
+                                                let local = (event.position.y - viewport.top())
+                                                    .clamp(px(0.), track_height);
+                                                let target = (local - thumb_height / 2.)
+                                                    .clamp(px(0.), travel);
+                                                let ratio = if travel > px(0.) {
+                                                    f32::from(target) / f32::from(travel)
+                                                } else {
+                                                    0.
+                                                };
+                                                let offset = -f32::from(overflow) * ratio;
+                                                track_state.update(cx, |state, cx| {
+                                                    state
+                                                        .scroll
+                                                        .set_offset(point(px(0.), px(offset)));
+                                                    state
+                                                        .scrollbar_last_scroll
+                                                        .set(Some(Instant::now()));
+                                                    cx.notify();
+                                                });
+                                                schedule_scrollbar_hide(&track_state, cx);
+                                                window.refresh();
+                                                cx.stop_propagation();
+                                            },
+                                        )
                                         .child(
                                             div()
                                                 .id(ElementId::NamedChild(
@@ -3371,6 +3400,28 @@ mod tests {
         assert!(
             view.debug_bounds("input-scrollbar").is_some(),
             "scrolling an overflowing textarea reveals its scrollbar"
+        );
+        let track = view
+            .debug_bounds("input-scrollbar")
+            .expect("the visible scrollbar has a track");
+        view.update(|_, cx| {
+            state.update(cx, |state, _| {
+                state.scroll.set_offset(gpui::point(px(0.), px(0.)));
+            });
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let click = gpui::point(
+            track.origin.x + track.size.width / 2.,
+            track.origin.y + track.size.height * 0.75,
+        );
+        view.simulate_mouse_down(click, MouseButton::Left, Default::default());
+        view.simulate_mouse_up(click, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(gpui::point(px(300.), px(230.)), None, Default::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            state.read_with(view, |state, _| state.scroll.offset().y) < px(0.),
+            "clicking the track jumps the textarea toward that position"
         );
         view.update(|_, cx| {
             state.update(cx, |state, cx| {

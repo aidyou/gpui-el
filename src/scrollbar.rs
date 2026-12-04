@@ -120,6 +120,20 @@ fn thumb(viewport: f32, max: f32, offset: f32, min_size: f32) -> Option<Thumb> {
     Some(Thumb { length, position })
 }
 
+/// The positive scroll position reached by clicking the track at `position`.
+///
+/// The thumb centers on the pointer, so a click in the middle of the track
+/// jumps to the middle of the content rather than paging toward it.
+fn track_click_position(position: f32, viewport: f32, max: f32, geometry: Thumb) -> f32 {
+    let track = viewport - 2. * INSET;
+    let travel = (track - geometry.length).max(0.);
+    if travel <= 0. || max <= 0. {
+        return 0.;
+    }
+    let target = (position - INSET - geometry.length / 2.).clamp(0., travel);
+    target / travel * max
+}
+
 /// The end an offset sits at, if any: the far end, the near end, or neither.
 fn end_for(offset: f32, max: f32, distance: f32) -> Option<bool> {
     if max - offset <= distance {
@@ -533,6 +547,9 @@ impl RenderOnce for Scrollbar {
                 let handle = handle.clone();
                 let state = state.clone();
                 let sink = sink.clone();
+                let wheel_handle = handle.clone();
+                let wheel_state = state.clone();
+                let wheel_sink = sink.clone();
                 div()
                     .id((
                         id.clone(),
@@ -542,7 +559,15 @@ impl RenderOnce for Scrollbar {
                             "track-h"
                         },
                     ))
-                    .occlude()
+                    .debug_selector(move || {
+                        if axis == Axis::Vertical {
+                            "scrollbar-track-v"
+                        } else {
+                            "scrollbar-track-h"
+                        }
+                        .into()
+                    })
+                    .absolute()
                     .when(axis == Axis::Vertical, |el| {
                         el.top_0().bottom_0().right_0().w(px(16.))
                     })
@@ -563,21 +588,32 @@ impl RenderOnce for Scrollbar {
                         } else {
                             f32::from(viewport.width)
                         };
-                        let forward = axis_position > geometry.position + geometry.length / 2.;
-                        let offset = handle.offset();
-                        let next = if axis == Axis::Vertical {
-                            if forward {
-                                offset - gpui::point(px(0.), px(page))
-                            } else {
-                                offset + gpui::point(px(0.), px(page))
-                            }
-                        } else if forward {
-                            offset - gpui::point(px(page), px(0.))
+                        let max = handle.max_offset();
+                        let max_component = if axis == Axis::Vertical {
+                            max.y.as_f32()
                         } else {
-                            offset + gpui::point(px(page), px(0.))
+                            max.x.as_f32()
                         };
-                        handle.set_offset(next);
+                        let scrolled =
+                            track_click_position(axis_position, page, max_component, geometry);
+                        let mut offset = handle.offset();
+                        match axis {
+                            Axis::Vertical => offset.y = px(-scrolled),
+                            Axis::Horizontal => offset.x = px(-scrolled),
+                        }
+                        handle.set_offset(offset);
                         sink.deliver(&state, &handle, window, cx);
+                        cx.stop_propagation();
+                        window.refresh();
+                    })
+                    .on_scroll(move |event, window, cx| {
+                        let delta = event.delta.pixel_delta(window.line_height());
+                        let max = wheel_handle.max_offset();
+                        let mut offset = wheel_handle.offset();
+                        offset.x = (offset.x + delta.x).clamp(-max.x, px(0.));
+                        offset.y = (offset.y + delta.y).clamp(-max.y, px(0.));
+                        wheel_handle.set_offset(offset);
+                        wheel_sink.deliver(&wheel_state, &wheel_handle, window, cx);
                         cx.stop_propagation();
                         window.refresh();
                     })
@@ -785,6 +821,14 @@ mod tests {
         // A thumb longer than the track shrinks to it.
         let geometry = thumb(200., 2., 0., DEFAULT_MIN_SIZE).unwrap();
         assert_eq!(geometry.length, 200. - 2. * INSET);
+    }
+
+    #[test]
+    fn track_click_jumps_to_the_pointer_position() {
+        let geometry = thumb(200., 400., 0., DEFAULT_MIN_SIZE).unwrap();
+        assert!((track_click_position(0., 200., 400., geometry) - 0.).abs() < 0.01);
+        assert!((track_click_position(100., 200., 400., geometry) - 200.).abs() < 0.01);
+        assert!((track_click_position(200., 200., 400., geometry) - 400.).abs() < 0.01);
     }
 
     #[gpui::test]
@@ -1182,6 +1226,66 @@ mod tests {
             (position.y - expected).abs() < 0.5,
             "{} vs {expected}",
             position.y
+        );
+    }
+
+    #[gpui::test]
+    fn clicking_the_track_jumps_to_the_pointer(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            handle: ScrollHandle,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_scrollbar()
+                    .id("scroller")
+                    .height(200.)
+                    .always(true)
+                    .handle(self.handle.clone())
+                    .child(div().w(px(400.)).h(px(600.)).child("content"))
+            }
+        }
+        let handle = ScrollHandle::new();
+        let (_, view) = cx.add_window_view({
+            let handle = handle.clone();
+            move |_, _| Harness { handle }
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        let viewport = handle.bounds().size;
+        let max = handle.max_offset();
+        let geometry = thumb(
+            viewport.height.as_f32(),
+            max.y.as_f32(),
+            0.,
+            DEFAULT_MIN_SIZE,
+        )
+        .unwrap();
+        let track = view
+            .debug_bounds("scrollbar-track-v")
+            .expect("track should be laid out");
+        let click = gpui::point(
+            track.origin.x + track.size.width / 2.,
+            track.origin.y + track.size.height * 0.75,
+        );
+        let axis_position = f32::from(click.y - handle.bounds().origin.y);
+        view.simulate_mouse_move(click, None, Default::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_mouse_down(click, gpui::MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let position = scrolled_position(&handle).y;
+        let expected = track_click_position(
+            axis_position,
+            viewport.height.as_f32(),
+            max.y.as_f32(),
+            geometry,
+        );
+        assert!(
+            (position - expected).abs() < 0.5,
+            "{position} vs {expected}"
         );
     }
 
