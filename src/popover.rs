@@ -301,6 +301,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn opening_gesture_cannot_dismiss_the_click_popover(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_popover()
+                        .id("popover-opening-gesture")
+                        .trigger(TooltipTrigger::Click)
+                        .content(div().id("opening-content").w(px(160.)).h(px(80.)))
+                        .child(div().id("opening-trigger").w(px(120.)).h(px(40.))),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        // A press that belongs to the same opening gesture, including a
+        // duplicate event from a nested trigger, must not immediately close
+        // the menu.
+        view.simulate_mouse_down(
+            gpui::point(px(8.), px(8.)),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("tooltip-popup").is_some());
+    }
+
+    #[gpui::test]
     fn rich_popover_content_stays_inside_the_popup_width(cx: &mut gpui::TestAppContext) {
         struct Harness;
         impl gpui::Render for Harness {
