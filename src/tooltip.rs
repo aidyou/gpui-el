@@ -8,7 +8,11 @@
 //! focus opens and leaving the subtree closes; the Enter/Space fallback remains
 //! for wrappers that cannot provide a handle.
 
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent,
@@ -297,6 +301,9 @@ pub fn dismiss_popover(id: impl Into<ElementId>, window: &mut Window, cx: &mut A
 #[derive(Default)]
 struct TooltipState {
     open: bool,
+    /// When the current open started. A click that opens a menu can otherwise
+    /// reach an outside handler or a second toggle in the same gesture.
+    opened_at: Option<Instant>,
     target_bounds: Option<Bounds<Pixels>>,
     pointer_anchor: Option<gpui::Point<Pixels>>,
     popup_bounds: Option<Bounds<Pixels>>,
@@ -330,6 +337,7 @@ fn apply_open(
         state.hide_task.take();
         state.auto_task.take();
         state.open = open;
+        state.opened_at = open.then(Instant::now);
         if !open {
             state.pointer_anchor = None;
         }
@@ -506,6 +514,13 @@ impl RenderOnce for Tooltip {
                 let state = state.clone();
                 let onhide = onhide.clone();
                 move |event, window, cx| {
+                    if state
+                        .read(cx)
+                        .opened_at
+                        .is_some_and(|at| at.elapsed() < Duration::from_millis(250))
+                    {
+                        return;
+                    }
                     let inside = state
                         .read(cx)
                         .target_bounds
@@ -660,6 +675,14 @@ impl RenderOnce for Tooltip {
                     let onhide = self.onhide.clone();
                     move |_, window, cx| {
                         if state.read(cx).open {
+                            if state
+                                .read(cx)
+                                .opened_at
+                                .is_some_and(|at| at.elapsed() < Duration::from_millis(250))
+                            {
+                                window.refresh();
+                                return;
+                            }
                             apply_open(
                                 state.clone(),
                                 false,
