@@ -91,7 +91,7 @@ not apply the removal again in `onremove`.
 | `active_color` | `Hsla` | Selected/active option color. |
 | `prefix`, `suffix`, `header`, `footer` | `IntoElement` | Field adornments and popup header/footer. |
 | `no_data_text`, `no_match_text` | `SharedString` | Override empty and no-match messages. |
-| `option_render` | `Fn(&SelectOption) -> AnyElement` | Replace each option's label content. |
+| `option_render` | `Fn(&SelectOption) -> AnyElement` | Replace each option's label content; use `option.value()` and `option.label()`. |
 | `size`, `large`, `small` | `InputSize::Default` | 40/32/24 px field heights. |
 | `disabled`, `clearable` | `bool` · `false` | Block interaction or show the clear control. |
 

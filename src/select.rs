@@ -57,6 +57,16 @@ impl SelectOption {
         self.disabled = disabled;
         self
     }
+
+    /// The option value, available to `option_render` closures.
+    pub fn value(&self) -> &SharedString {
+        &self.value
+    }
+
+    /// The option label, available to `option_render` closures.
+    pub fn label(&self) -> &SharedString {
+        &self.label
+    }
 }
 
 /// A labeled group of select options.
