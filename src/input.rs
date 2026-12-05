@@ -308,7 +308,8 @@ impl InputState {
     }
 
     /// Replaces a UTF-16 range, or the current selection when `range` is
-    /// `None`, used by completion and path-picker inserts.
+    /// `None`, used by completion and path-picker inserts. The value changes
+    /// immediately; `oninput` runs after the enclosing entity update ends.
     pub fn replace_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -320,7 +321,7 @@ impl InputState {
         let range = range_utf16
             .map(|range| utf16_to_utf8(&value, range.start)..utf16_to_utf8(&value, range.end))
             .unwrap_or_else(|| self.selection());
-        replace_range(&cx.entity(), range, text, window, cx);
+        self.replace_from_host(range, text, window, cx);
     }
 
     /// Replaces the text and places the caret after it.
@@ -356,10 +357,22 @@ impl InputState {
     }
 
     /// Inserts text at the selection, used by hosts for shortcuts such as Tab
-    /// indentation that are not part of the field's own key handling.
+    /// indentation. Like [`Self::replace_text_in_range`], it defers `oninput`.
     pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let range = self.selection();
-        replace_range(&cx.entity(), range, text, window, cx);
+        self.replace_from_host(self.selection(), text, window, cx);
+    }
+
+    fn replace_from_host(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(edit) = edit_range(self, range, text, edit_kind(text), true, cx) {
+            // A host callback or native text service may read the input entity.
+            window.defer(cx, move |window, cx| edit.report(window, cx));
+        }
     }
 
     /// Whether an IME composition currently owns the field.
@@ -1097,36 +1110,36 @@ fn snapshot(state: &InputState) -> InputSnapshot {
 /// Records the value before an edit unless it continues the current typing or
 /// deleting group. Any new edit clears the redo stack.
 fn record_edit(state: &gpui::Entity<InputState>, kind: EditKind, cx: &mut App) {
+    state.update(cx, |state, _| record_edit_on_state(state, kind));
+}
+
+fn record_edit_on_state(state: &InputState, kind: EditKind) {
     let now = motion::elapsed();
-    state.update(cx, |state, _| {
-        let before = snapshot(state);
-        let mut history = state.history.borrow_mut();
-        history.redo.clear();
-        let grouped = matches!(kind, EditKind::Typing | EditKind::Deleting)
-            && before.caret == before.anchor
-            && history.last.is_some_and(|(last_kind, at, after)| {
-                last_kind == kind && now - at < HISTORY_GROUP_SECONDS && after == before.caret
-            });
-        let caret_before = before.caret;
-        if !grouped {
-            history.undo.push(before);
-            if history.undo.len() > HISTORY_LIMIT {
-                history.undo.remove(0);
-            }
+    let before = snapshot(state);
+    let mut history = state.history.borrow_mut();
+    history.redo.clear();
+    let grouped = matches!(kind, EditKind::Typing | EditKind::Deleting)
+        && before.caret == before.anchor
+        && history.last.is_some_and(|(last_kind, at, after)| {
+            last_kind == kind && now - at < HISTORY_GROUP_SECONDS && after == before.caret
+        });
+    let caret_before = before.caret;
+    if !grouped {
+        history.undo.push(before);
+        if history.undo.len() > HISTORY_LIMIT {
+            history.undo.remove(0);
         }
-        history.last = Some((kind, now, caret_before));
-    });
+    }
+    history.last = Some((kind, now, caret_before));
 }
 
 /// Records where the edit left the caret, so the next edit can decide whether
 /// it continues the same group.
-fn note_edit(state: &gpui::Entity<InputState>, kind: EditKind, caret: usize, cx: &mut App) {
-    state.update(cx, |state, _| {
-        let mut history = state.history.borrow_mut();
-        if history.last.is_some() {
-            history.last = Some((kind, motion::elapsed(), caret));
-        }
-    });
+fn note_edit(state: &InputState, kind: EditKind, caret: usize) {
+    let mut history = state.history.borrow_mut();
+    if history.last.is_some() {
+        history.last = Some((kind, motion::elapsed(), caret));
+    }
 }
 
 /// Undoes or redoes one group, reporting the restored value through `oninput`.
@@ -1229,14 +1242,17 @@ fn replace_range(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let kind = if text.is_empty() {
+    replace_range_in_group(state, range, text, edit_kind(text), true, window, cx);
+}
+
+fn edit_kind(text: &str) -> EditKind {
+    if text.is_empty() {
         EditKind::Deleting
     } else if text.chars().count() == 1 && !text.chars().any(char::is_control) {
         EditKind::Typing
     } else {
         EditKind::Other
-    };
-    replace_range_in_group(state, range, text, kind, true, window, cx);
+    }
 }
 
 /// Edits the value. `record` is false when the caller already recorded the
@@ -1250,44 +1266,65 @@ fn replace_range_in_group(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let props = state.read(cx).props.borrow().clone();
-    if props.disabled || props.readonly {
-        return;
+    let edit = state.update(cx, |state, cx| edit_range(state, range, text, kind, record, cx));
+    if let Some(edit) = edit {
+        edit.report(window, cx);
+    }
+}
+
+struct RangeEdit {
+    value: SharedString,
+    focus: FocusHandle,
+    oninput: Option<InputHandler>,
+}
+
+impl RangeEdit {
+    fn report(self, window: &mut Window, cx: &mut App) {
+        if let Some(oninput) = self.oninput {
+            oninput(self.value, window, cx);
+        }
+        window.notify_text_input_changed(&self.focus);
+    }
+}
+
+fn edit_range(
+    state: &mut InputState,
+    range: Range<usize>,
+    text: &str,
+    kind: EditKind,
+    record: bool,
+    cx: &mut gpui::Context<InputState>,
+) -> Option<RangeEdit> {
+    let props = state.props.borrow().clone();
+    if props.disabled || props.readonly || range.start > range.end {
+        return None;
     }
     let value = props.value.as_ref();
     let mut new_value = String::with_capacity(value.len() + text.len());
-    new_value.push_str(&value[..range.start.min(value.len())]);
+    new_value.push_str(value.get(..range.start.min(value.len()))?);
     new_value.push_str(text);
-    new_value.push_str(&value[range.end.min(value.len())..]);
-    let Some(new_value) = clamped_edit(&props, &new_value) else {
-        return;
-    };
+    new_value.push_str(value.get(range.end.min(value.len())..)?);
+    let new_value = clamped_edit(&props, &new_value)?;
     if record {
-        record_edit(state, kind, cx);
+        record_edit_on_state(state, kind);
     }
-    let caret = range.start + text.len();
-    let focus = state.read(cx).focus.clone();
-    state.update(cx, |state, cx| {
-        state.caret = caret;
-        state.anchor = caret;
-        state.marked = None;
-        state.invalidate_suggestions();
-        cx.notify();
-    });
-    note_edit(state, kind, caret, cx);
-    // Keep the value the next edit builds on, in case the app has not echoed
-    // the reported one back yet.
-    *state.read(cx).props.borrow_mut() = InputProps {
-        value: new_value.clone(),
-        ..props
-    };
-    let handlers = state.read(cx).handlers.borrow().clone();
-    if let Some(handlers) = handlers
-        && let Some(oninput) = &handlers.oninput
-    {
-        oninput(new_value, window, cx);
-    }
-    window.notify_text_input_changed(&focus);
+    let caret = (range.start.min(value.len()) + text.len()).min(new_value.len());
+    state.caret = caret;
+    state.anchor = caret;
+    state.marked = None;
+    state.invalidate_suggestions();
+    note_edit(state, kind, caret);
+    state.props.borrow_mut().value = new_value.clone();
+    cx.notify();
+    Some(RangeEdit {
+        value: new_value,
+        focus: state.focus.clone(),
+        oninput: state
+            .handlers
+            .borrow()
+            .as_ref()
+            .and_then(|handlers| handlers.oninput.clone()),
+    })
 }
 
 /// Moves the caret, optionally extending the selection, and tells native text
@@ -2114,7 +2151,7 @@ impl RenderOnce for Input {
                                 state.invalidate_suggestions();
                                 cx.notify();
                             });
-                            note_edit(&state, EditKind::Other, 0, cx);
+                            state.update(cx, |state, _| note_edit(state, EditKind::Other, 0));
                             *state.read(cx).props.borrow_mut() = InputProps {
                                 value: "".into(),
                                 ..props
@@ -2779,6 +2816,9 @@ impl RenderOnce for Input {
                         el.flex()
                             .items_center()
                             .whitespace_nowrap()
+                            // Scrolled text is absolutely positioned and cannot
+                            // give its clipping viewport an intrinsic height.
+                            .when(scrollable, |el| el.h_full())
                             .overflow_hidden()
                     })
                     .text_color(text_color)
@@ -3415,6 +3455,26 @@ mod tests {
             caret_x >= bounds.left() && caret_x + px(2.) <= bounds.right(),
             "caret {caret_x:?} should stay inside {bounds:?}"
         );
+    }
+
+    #[gpui::test]
+    fn readonly_single_line_value_has_a_visible_text_area(cx: &mut gpui::TestAppContext) {
+        struct Harness(gpui::Entity<InputState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(120.)).child(
+                    el_input().state(&self.0).readonly(true).value("Model A"),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|window, cx| {
+            Harness(cx.new(|cx| InputState::new(window, cx)))
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = harness.read_with(view, |harness, cx| {
+            *harness.0.read(cx).text_bounds.borrow()
+        });
+        assert!(bounds.is_some_and(|bounds| bounds.size.height > px(0.)), "{bounds:?}");
     }
 
     #[gpui::test]
@@ -4227,6 +4287,58 @@ mod tests {
             draw(view);
         }
         assert_eq!(requests.borrow().len(), 2);
+    }
+
+    #[gpui::test]
+    fn host_edits_inside_entity_update_are_undoable(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            input: gpui::Entity<InputState>,
+            reported: Rc<RefCell<Vec<SharedString>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let input = self.input.clone();
+                let reported = self.reported.clone();
+                el_input().state(&self.input).oninput(move |value, _, cx| {
+                    // GPUI panics if the input entity is still being updated.
+                    assert!(!input.read(cx).value().is_empty());
+                    reported.borrow_mut().push(value);
+                })
+            }
+        }
+        let reported = Rc::new(RefCell::new(Vec::new()));
+        let (harness, view) = cx.add_window_view(|window, cx| {
+            let input = cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_value("/技 🎵", window, cx);
+                input
+            });
+            Harness {
+                input,
+                reported: reported.clone(),
+            }
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(|window, cx| {
+            let input = harness.read(cx).input.clone();
+            input.update(cx, |state, cx| {
+                state.replace_text_in_range(Some(0..2), "/技能", window, cx);
+                assert_eq!(state.value().as_ref(), "/技能 🎵");
+                assert_eq!(state.cursor(), "/技能".len());
+                state.insert_text("!", window, cx);
+                assert_eq!(state.value().as_ref(), "/技能! 🎵");
+                assert!(reported.borrow().is_empty());
+            });
+        });
+        view.run_until_parked();
+        assert_eq!(reported.borrow().iter().map(|value| value.as_ref()).collect::<Vec<_>>(), ["/技能 🎵", "/技能! 🎵"]);
+        view.update(|window, cx| {
+            let input = harness.read(cx).input.clone();
+            assert!(apply_history(&input, true, window, cx));
+            assert_eq!(input.read(cx).value().as_ref(), "/技能 🎵");
+            assert!(apply_history(&input, true, window, cx));
+            assert_eq!(input.read(cx).value().as_ref(), "/技 🎵");
+        });
     }
 
     #[test]
