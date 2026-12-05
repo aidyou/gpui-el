@@ -90,7 +90,7 @@ menu_state.update(cx, |state, _| {
 | `.style(MenuStyle)` | OS preset | `Element`, `Mac`, `Windows`, or `Kde` metrics. |
 | `.item_height`, `.item_radius`, `.item_inset`, `.font_size`, `.popup_padding` | preset | Metric overrides. |
 | `.border(bool)` | `true` | Menu divider. |
-| `.background_color`, `.text_color`, `.active_color`, `.hover_color`, `.hover_text_color` | theme | Color overrides. |
+| `.background_color`, `.text_color`, `.active_color`, `.active_background`, `.hover_color`, `.hover_text_color` | theme | Color overrides. |
 | `.popper_offset(f32)`, `.popper_effect(MenuPopupTheme)`, `.popup_style(Fn(Div) -> Div)` | 6 px / `Dark` | Popup geometry and surface. |
 | `.show_timeout(Duration)`, `.hide_timeout(Duration)` | 300 ms | Hover delays. |
 | `.speed(MotionSpeed)`, `.fast()`, `.normal()`, `.slow()` | `Fast` (0.6×) | Collapse, fade, and chevron speed. |

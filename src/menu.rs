@@ -522,6 +522,7 @@ struct Options {
     bg: Option<Hsla>,
     text: Option<Hsla>,
     active: Option<Hsla>,
+    active_bg: Option<Hsla>,
     onselect: Option<Listener>,
     onopen: Option<Listener>,
     onclose: Option<Listener>,
@@ -547,6 +548,7 @@ impl Default for Options {
             bg: None,
             text: None,
             active: None,
+            active_bg: None,
             onselect: None,
             onopen: None,
             onclose: None,
@@ -743,6 +745,11 @@ impl Menu {
     /// semantic name so callers do not need a menu-specific variant.
     pub fn active_color(mut self, value: impl Into<Hsla>) -> Self {
         self.options.active = Some(value.into());
+        self
+    }
+    /// Overrides the selected/active item background.
+    pub fn active_background(mut self, value: impl Into<Hsla>) -> Self {
+        self.options.active_bg = Some(value.into());
         self
     }
     pub fn default_active(mut self, value: impl Into<SharedString>) -> Self {
@@ -1859,6 +1866,10 @@ impl Frame {
                     .text
                     .unwrap_or_else(|| rgb(self.theme.primary_text()).into())
             })
+            .when_some(
+                selected.then_some(self.options.active_bg).flatten(),
+                |el, color| el.bg(color),
+            )
             .when(top, |el| {
                 el.border_b_2().border_color(if selected {
                     self.options.active.unwrap_or(brand)
@@ -2693,5 +2704,12 @@ mod tests {
         let accent = rgb(0x123456);
         let menu = el_menu().active_color(accent);
         assert_eq!(menu.options.active, Some(accent.into()));
+    }
+
+    #[test]
+    fn active_background_uses_the_shared_semantic_name() {
+        let accent = rgb(0x123456);
+        let menu = el_menu().active_background(accent);
+        assert_eq!(menu.options.active_bg, Some(accent.into()));
     }
 }

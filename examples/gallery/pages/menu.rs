@@ -48,6 +48,7 @@ impl Gallery {
             el_menu()
                 .id("nested-demo")
                 .default_active("2")
+                .active_background(gpui::rgb(0x0a84ff).opacity(0.12))
                 .entry(
                     el_sub_menu("1", s.menu_navigator_one.as_str())
                         .icon(el_icon("Location"))
