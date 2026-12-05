@@ -30,6 +30,8 @@ impl Gallery {
         let general = el_settings_list()
             .id("settings-general")
             .title(s.settings_general.as_str())
+            .font_size(14.)
+            .radius(10.)
             .item(
                 SettingsItem::new("notifications", s.settings_notifications.as_str())
                     .description(s.settings_notifications_desc.as_str())

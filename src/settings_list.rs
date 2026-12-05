@@ -105,6 +105,8 @@ pub struct SettingsList {
     header_action: Option<AnyElement>,
     items: Vec<SettingsItem>,
     onreorder: Option<ReorderHandler>,
+    font_size: Option<f32>,
+    radius: Option<f32>,
 }
 
 impl Default for SettingsList {
@@ -123,6 +125,8 @@ impl SettingsList {
             header_action: None,
             items: Vec::new(),
             onreorder: None,
+            font_size: None,
+            radius: None,
         }
     }
 
@@ -135,6 +139,18 @@ impl SettingsList {
     /// Sets the visible section title and the list's accessible name.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Overrides the row label size; descriptions follow one pixel smaller.
+    pub fn font_size(mut self, size: f32) -> Self {
+        self.font_size = (size.is_finite() && size > 0.).then_some(size);
+        self
+    }
+
+    /// Overrides the card corner radius.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = (radius.is_finite() && radius >= 0.).then_some(radius);
         self
     }
 
@@ -197,7 +213,7 @@ impl RenderOnce for SettingsList {
             .role(gpui::Role::Group)
             .aria_label(accessible_name.clone())
             .w_full()
-            .rounded(px(tokens::radius::BASE))
+            .rounded(px(self.radius.unwrap_or(tokens::radius::BASE)))
             .border_1()
             .border_color(colors.border_light)
             .bg(colors.surface)
@@ -241,6 +257,7 @@ impl RenderOnce for SettingsList {
             .flex()
             .flex_col();
         let count = self.items.len();
+        let font_size = self.font_size.unwrap_or(tokens::font_size::BASE);
         for (index, item) in self.items.into_iter().enumerate() {
             let key = item.key.clone();
             let expanded = item
@@ -259,6 +276,7 @@ impl RenderOnce for SettingsList {
                 onreorder.as_ref(),
                 locale,
                 colors,
+                font_size,
                 window,
                 cx,
             ));
@@ -282,6 +300,7 @@ fn render_row(
     onreorder: Option<&ReorderHandler>,
     locale: Locale,
     colors: SemanticColors,
+    font_size: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -401,7 +420,7 @@ fn render_row(
                 move || format!("settings-title-{key}")
             })
             .min_w_0()
-            .text_size(px(tokens::font_size::BASE))
+            .text_size(px(font_size))
             .font_weight(tokens::FONT_WEIGHT_PRIMARY)
             .text_color(if disabled {
                 colors.text_disabled
@@ -415,7 +434,7 @@ fn render_row(
         copy = copy.child(
             div()
                 .min_w_0()
-                .text_size(px(tokens::font_size::SMALL))
+                .text_size(px((font_size - 1.).max(10.)))
                 .text_color(if disabled {
                     colors.text_disabled
                 } else {
