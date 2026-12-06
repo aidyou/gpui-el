@@ -13,6 +13,8 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
+use std::sync::Arc;
+
 use crate::{
     Theme,
     loading::inline_spinner,
@@ -494,7 +496,17 @@ impl RenderOnce for Switch {
             None
         };
 
-        let core = div()
+        let checked = self.checked;
+        let guard = self.before_change;
+        let onchange = self.onchange;
+        let onvaluechange = self.onvaluechange;
+        let active_value = self.active_value.unwrap_or_else(|| "true".into());
+        let inactive_value = self.inactive_value.unwrap_or_else(|| "false".into());
+        let interactive =
+            !self.disabled && !self.loading && (onchange.is_some() || onvaluechange.is_some());
+
+        let mut core = div()
+            .id(ElementId::NamedChild(Arc::new(id.clone()), "core".into()))
             .relative()
             .flex()
             .items_center()
@@ -504,6 +516,13 @@ impl RenderOnce for Switch {
             .border_1()
             .border_color(if self.checked { on } else { off })
             .bg(if self.checked { on } else { off })
+            .role(gpui::Role::Switch)
+            .aria_toggled(if self.checked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .when_some(self.accessibility_label, |el, label| el.aria_label(label))
             .when_some(inner, |el, inner| el.child(inner))
             .child(
                 div()
@@ -519,36 +538,14 @@ impl RenderOnce for Switch {
                     .overflow_hidden()
                     .child(action),
             );
-
-        let mut root = root
-            .id(id)
-            .role(gpui::Role::Switch)
-            .aria_toggled(if self.checked {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-            .when_some(self.accessibility_label, |el, label| el.aria_label(label))
-            .child(core);
-        if self.disabled || self.loading {
-            // Upstream dims the whole control while disabled; loading only
-            // replaces the knob content and blocks activation.
-            root = root.when(self.disabled, |el| el.opacity(0.6));
-            return root.into_any_element();
-        }
-        let checked = self.checked;
-        let guard = self.before_change;
-        let onchange = self.onchange;
-        let onvaluechange = self.onvaluechange;
-        let active_value = self.active_value.unwrap_or_else(|| "true".into());
-        let inactive_value = self.inactive_value.unwrap_or_else(|| "false".into());
-        if onchange.is_some() || onvaluechange.is_some() {
-            root = root
+        if interactive {
+            // Only the drawn capsule is a hit target. The root may stretch to
+            // the host's width, so its blank area must not toggle the switch.
+            // Keeping focus on the capsule also makes pointer activation
+            // focus the switch for the subsequent keyboard activation.
+            core = core
                 .focusable()
                 .tab_stop(true)
-                // Upstream outlines the core with the on color while the
-                // hidden input is focused; the native equivalent is a focus
-                // ring on the switch itself.
                 .focus_visible(move |s| {
                     s.shadow(vec![gpui::BoxShadow {
                         color: on,
@@ -578,6 +575,13 @@ impl RenderOnce for Switch {
                         );
                     }
                 });
+        }
+
+        let mut root = root.id(id).child(core);
+        if self.disabled || self.loading {
+            // Upstream dims the whole control while disabled; loading only
+            // replaces the knob content and blocks activation.
+            root = root.when(self.disabled, |el| el.opacity(0.6));
         }
         root.into_any_element()
     }
@@ -741,7 +745,10 @@ mod tests {
             }
         });
         view.update(|window, cx| window.draw(cx).clear(cx));
-        // Rows: 32, 32, 32 px tall switches.
+        // Rows: 32, 32, 32 px tall switches. The root must not turn its
+        // surrounding blank area into a hit target for the 40 px capsule.
+        view.simulate_click(gpui::point(px(200.), px(16.)), gpui::Modifiers::default());
+        assert_eq!(toggles.get(), 0, "blank area right of the capsule toggled");
         view.simulate_click(gpui::point(px(20.), px(16.)), gpui::Modifiers::default());
         assert_eq!(toggles.get(), 1);
         assert!(checked.get());
