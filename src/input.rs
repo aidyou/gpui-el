@@ -1969,9 +1969,7 @@ impl RenderOnce for Input {
                 oncompositionend,
             }));
         }
-        let value = if external_state {
-            state.read(cx).props.borrow().value.clone()
-        } else if state.read(cx).marked.is_some() {
+        let value = if external_state || state.read(cx).marked.is_some() {
             state.read(cx).props.borrow().value.clone()
         } else {
             prop_value.clone()
@@ -2716,17 +2714,17 @@ impl RenderOnce for Input {
                                     .borrow()
                                     .as_ref()
                                     .and_then(|handlers| handlers.onpaste.clone());
-                                if !custom.is_some_and(|paste| paste(&item, window, cx)) {
-                                    if let Some(text) = item.text() {
-                                        // `<input>` drops line breaks on paste; a
-                                        // textarea keeps them.
-                                        let text = if textarea {
-                                            text
-                                        } else {
-                                            text.replace(['\r', '\n'], "")
-                                        };
-                                        replace_range(&state, selection, &text, window, cx);
-                                    }
+                                if !custom.is_some_and(|paste| paste(&item, window, cx))
+                                    && let Some(text) = item.text()
+                                {
+                                    // `<input>` drops line breaks on paste; a
+                                    // textarea keeps them.
+                                    let text = if textarea {
+                                        text
+                                    } else {
+                                        text.replace(['\r', '\n'], "")
+                                    };
+                                    replace_range(&state, selection, &text, window, cx);
                                 }
                             }
                             true

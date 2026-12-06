@@ -139,6 +139,7 @@ enum Page {
     SettingsList,
     Carousel,
     Statistic,
+    Chart,
     Skeleton,
     Timeline,
     Tour,
@@ -190,7 +191,7 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 66] = [
+    const ALL: [Self; 67] = [
         Self::Init,
         Self::Button,
         Self::Calendar,
@@ -209,6 +210,7 @@ impl Page {
         Self::SettingsList,
         Self::Carousel,
         Self::Statistic,
+        Self::Chart,
         Self::Skeleton,
         Self::Timeline,
         Self::Tour,
@@ -279,6 +281,7 @@ impl Page {
             Self::SettingsList => &s.settings_list_intro,
             Self::Carousel => &s.carousel_intro,
             Self::Statistic => &s.statistic_intro,
+            Self::Chart => &s.chart_intro,
             Self::Skeleton => &s.skeleton_intro,
             Self::Timeline => &s.timeline_intro,
             Self::Tour => &s.tour_intro,
@@ -350,6 +353,7 @@ impl Page {
             Self::SettingsList => "settings-list",
             Self::Carousel => "carousel",
             Self::Statistic => "statistic",
+            Self::Chart => "chart",
             Self::Skeleton => "skeleton",
             Self::Timeline => "timeline",
             Self::Tour => "tour",
@@ -421,6 +425,7 @@ impl Page {
             Self::SettingsList => &s.settings_list_page,
             Self::Carousel => &s.carousel_page,
             Self::Statistic => &s.statistic_page,
+            Self::Chart => &s.chart_page,
             Self::Skeleton => &s.skeleton_page,
             Self::Timeline => &s.timeline_page,
             Self::Tour => &s.tour_page,
@@ -498,6 +503,7 @@ impl Page {
             Self::SettingsList => &["el-settings-list", "settings-item"],
             Self::Carousel => &["el-carousel", "el-carousel-item"],
             Self::Statistic => &["el-statistic"],
+            Self::Chart => &["el-line-chart", "el-bar-chart", "el-pie-chart"],
             Self::Skeleton => &["el-skeleton", "el-skeleton-item"],
             Self::Timeline => &["el-timeline", "el-timeline-item"],
             Self::Tour => &["el-tour", "el-tour-step"],
@@ -639,6 +645,7 @@ impl Render for Gallery {
                                                 Page::SettingsList,
                                                 Page::Carousel,
                                                 Page::Statistic,
+                                                Page::Chart,
                                                 Page::Skeleton,
                                                 Page::Timeline,
                                                 Page::Tour,
@@ -729,6 +736,7 @@ impl Render for Gallery {
             Page::SettingsList => self.settings_lists(s, cx).into_any_element(),
             Page::Carousel => self.carousels(s, cx).into_any_element(),
             Page::Statistic => self.statistics(s, cx).into_any_element(),
+            Page::Chart => self.charts(s, cx).into_any_element(),
             Page::Skeleton => self.skeletons(s, cx).into_any_element(),
             Page::Timeline => self.timelines(s, cx).into_any_element(),
             Page::Tour => self.tours(s, cx).into_any_element(),

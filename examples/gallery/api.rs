@@ -4409,6 +4409,14 @@ const POPCONFIRM: &[Row] = &[
         "配置受控显隐、禁用、关闭延迟与辅助技术名称。",
     ),
 ];
+const CHART: &[Row] = &[
+    ("el_line_chart, el_bar_chart, el_pie_chart, id", "Chart / ElementId", "Create a plot. Assign unique IDs to plots sharing a parent.", "创建图表；同级图表应使用不同 ID。"),
+    ("labels, series, ChartSeries::new, ChartSeries::with_gaps, color", "labels / ChartSeries / Option<f64> / Hsla", "Align series samples to category labels; missing and non-finite values are gaps.", "将系列数值与分类标签对齐；缺失和非有限值视为空缺。"),
+    ("height, legend, empty_text, accessibility_label, format_value", "220 px / true / — / None / f64::to_string", "Control plot height, legend, empty text, accessible name and number formatting.", "设置绘图区高度、图例、空态、无障碍名称和数值格式。"),
+    ("smooth, horizontal, bar_layout, inner_radius", "false / false / Grouped / 0", "Smooth lines, orient or stack bars, or make a doughnut. Pie uses only the first series; hover a slice for its value and share.", "平滑折线、调整柱形方向或堆叠，或绘制环形图。饼图只使用首个系列，悬停扇区可查看数值和占比。"),
+    ("secondary_line", "None / ChartSeries + fn(f64) → String", "Vertical bars only: overlay a line on an independent right axis, with a shared category tooltip.", "仅用于竖向柱状图：在独立的右轴叠加折线，与柱形共用分类提示。"),
+];
+
 const PROGRESS: &[Row] = &[
     (
         "el_progress(percentage), Progress::new, id",
@@ -4488,6 +4496,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Space {
         Page::Card => (CARD, &[]),
         Page::SettingsList => (SETTINGS_LIST, SETTINGS_LIST_EVENTS),
         Page::Statistic => (STATISTIC, &[]),
+        Page::Chart => (CHART, &[]),
         Page::Skeleton => (SKELETON, &[]),
         Page::Timeline => (TIMELINE, &[]),
         Page::Result => (RESULT, &[]),

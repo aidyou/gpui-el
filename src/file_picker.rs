@@ -320,7 +320,7 @@ impl FilePickerDialog {
             (index, anchor)
         };
         self.selected.clear();
-        for entry in &self.entries[start..=end.min(self.entries.len() - 1)] {
+        for entry in self.entries.iter().take(end.saturating_add(1)).skip(start) {
             if !entry.is_dir {
                 self.selected.insert(entry.path.clone());
             }
@@ -982,6 +982,8 @@ pub struct FilePicker {
     multiple: bool,
     width: f32,
     native_window: bool,
+    disabled: bool,
+    loading: bool,
     onpick: Option<PickHandler>,
 }
 
@@ -1010,6 +1012,8 @@ impl FilePicker {
             multiple: false,
             width: 760.,
             native_window: false,
+            disabled: false,
+            loading: false,
             onpick: None,
         }
     }
@@ -1081,6 +1085,18 @@ impl FilePicker {
         self
     }
 
+    /// Prevents opening the picker from its trigger.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Displays the button's busy indicator and prevents opening the picker.
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
     pub fn onpick(
         mut self,
         handler: impl Fn(Vec<PathBuf>, &mut Window, &mut App) + 'static,
@@ -1116,27 +1132,37 @@ impl RenderOnce for FilePicker {
         };
         let width = self.width;
         let native = self.native_window;
-        let native_spec = spec.clone();
         let native_title = title.clone();
         let trigger_id = self.id;
         let state = window.use_keyed_state(trigger_id.clone(), cx, |_, cx| {
-            FilePickerDialog::new(cx, spec)
+            FilePickerDialog::new(cx, spec.clone())
         });
         let open = state.read(cx).open;
         let trigger_state = state.clone();
         let trigger = el_button()
             .id(trigger_id.clone())
             .label(label)
+            .disabled(self.disabled)
+            .loading(self.loading)
             .icon(el_icon(if self.mode == FilePickerMode::Directories {
                 "Folder"
             } else {
                 "Document"
             }))
             .onclick(move |_, window, cx| {
-                if native && open_native_picker(native_spec.clone(), native_title.clone(), width, window, cx) {
+                if native && open_native_picker(spec.clone(), native_title.clone(), width, window, cx) {
                     return;
                 }
-                trigger_state.update(cx, |state, cx| state.open_picker(cx));
+                trigger_state.update(cx, |state, cx| {
+                    state.mode = spec.mode;
+                    state.extensions.clone_from(&spec.extensions);
+                    state.multiple = spec.multiple;
+                    state.onpick.clone_from(&spec.onpick);
+                    if let Some(initial) = &spec.initial {
+                        state.current = resolve_initial(Some(initial));
+                    }
+                    state.open_picker(cx);
+                });
             });
         let footer = picker_footer(state.clone(), cx);
         let close_state = state.clone();
@@ -1156,7 +1182,7 @@ impl RenderOnce for FilePicker {
                 .child(state)
                 .footer(footer)
                 .onclose(move |_, cx| {
-                    let _ = close_state.update(cx, |dialog, cx| dialog.close_picker(cx));
+                    close_state.update(cx, |dialog, cx| dialog.close_picker(cx));
                 }),
         )
     }

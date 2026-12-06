@@ -56,7 +56,8 @@ let config = el_file_picker()
 | `label` | `SharedString` | Trigger text; defaults to the localized "Choose file/folder". |
 | `title` | `SharedString` | Dialog title; defaults to the localized "Select a file/folder". |
 | `mode` / `files()` / `directories()` | `FilePickerMode::Files` | Files returns selected files; directories returns the directory currently open. |
-| `initial_directory` | `impl Into<PathBuf>` | Directory used when the dialog opens. A file path uses its parent; a missing path falls back to the process directory. |
+| `initial_directory` | `impl Into<PathBuf>` | Directory used on each open when provided; otherwise the in-window picker remembers the last location. A file path uses its parent; a missing path falls back to the process directory. |
+| `disabled` / `loading` | `bool` · `false` | Prevents reopening from the trigger. Loading also shows the button's busy indicator. |
 | `extensions` | `IntoIterator<Item = impl Into<String>>` | File-mode allow list. A leading dot is optional; an empty list shows every file. Directories are always shown. |
 | `multiple` | `bool` · `false` | Allows Shift/Ctrl/Cmd multi-select and toggling more than one file. Directory mode always returns one path. |
 | `width` | `f32` · `760` | Preferred width in logical pixels; clamped so the centered card stays inside the window. |

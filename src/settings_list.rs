@@ -308,6 +308,7 @@ fn render_row(
         key,
         title,
         description,
+        description_content,
         leading,
         action,
         details,
@@ -443,6 +444,9 @@ fn render_row(
                 .whitespace_normal()
                 .child(description),
         );
+    }
+    if let Some(content) = description_content {
+        copy = copy.child(div().min_w_0().child(content));
     }
     header = header.child(copy);
 
@@ -680,6 +684,7 @@ pub struct SettingsItem {
     key: SharedString,
     title: SharedString,
     description: Option<SharedString>,
+    description_content: Option<AnyElement>,
     leading: Option<AnyElement>,
     action: Option<AnyElement>,
     details: Option<AnyElement>,
@@ -695,6 +700,7 @@ impl SettingsItem {
             key: key.into(),
             title: title.into(),
             description: None,
+            description_content: None,
             leading: None,
             action: None,
             details: None,
@@ -706,6 +712,13 @@ impl SettingsItem {
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// Adds an element below the row title and any plain-text description.
+    /// Use `description` for supplementary text that should also label the row.
+    pub fn description_content(mut self, content: impl IntoElement) -> Self {
+        self.description_content = Some(content.into_any_element());
         self
     }
 
@@ -801,6 +814,7 @@ mod tests {
     fn item_builders_are_independent() {
         let item = SettingsItem::new("theme", "Theme")
             .description("Light or dark")
+            .description_content(test_action("Help", 40.))
             .leading(test_action("L", 16.))
             .action(test_action("A", 40.))
             .details(test_action("D", 100.))
@@ -810,6 +824,7 @@ mod tests {
         assert_eq!(item.key.as_ref(), "theme");
         assert_eq!(item.title.as_ref(), "Theme");
         assert_eq!(item.description.as_deref(), Some("Light or dark"));
+        assert!(item.description_content.is_some());
         assert!(item.leading.is_some());
         assert!(item.action.is_some());
         assert!(item.details.is_some());

@@ -150,6 +150,11 @@ avatar_page: Avatar 头像
 badge_page: Badge 徽标
 card_page: Card 卡片
 carousel_page: Carousel 轮播图
+chart_intro: 用原生分类图表展示趋势、对比和占比。图表是对 Element Plus 的扩展。
+chart_page: 图表
+chart_line: 折线与平滑曲线
+chart_bar: 堆叠柱状图
+chart_pie: 环形图
 statistic_page: Statistic 统计值
 skeleton_page: Skeleton 骨架屏
 timeline_page: Timeline 时间线

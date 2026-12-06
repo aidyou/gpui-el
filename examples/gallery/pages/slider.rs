@@ -31,7 +31,7 @@ impl Default for State {
             basic: 30.,
             sizes: 60.,
             steps: 20.,
-            range: (20., 60.),
+            range: (0., 100.),
             vertical: 40.,
             marks: 30.,
             formatted: 40.,
@@ -97,7 +97,7 @@ impl Gallery {
         );
         let range_view = view.clone();
         let range = row().child(
-            horizontal_demo().child(
+            div().w(px(240.)).overflow_hidden().child(
                 el_slider()
                     .id("slider-range")
                     .range(self.slider.range.0, self.slider.range.1)
@@ -192,7 +192,7 @@ impl Gallery {
                 cx,
                 "slider-range",
                 &s.slider_range,
-                || "el_slider().range(20., 60.);".into(),
+                || "div().w(px(240.)).overflow_hidden().child(\n    el_slider().id(\"range\").range(0., 100.)\n);".into(),
                 range.into_any_element(),
             ))
             .child(self.section(

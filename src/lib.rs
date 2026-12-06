@@ -234,6 +234,7 @@ mod capsule;
 mod card;
 mod carousel;
 mod cascader;
+mod chart;
 mod checkbox;
 mod collapse;
 mod color_picker;
@@ -315,6 +316,7 @@ pub use carousel::{
     CarouselTrigger, el_carousel, el_carousel_item,
 };
 pub use cascader::{Cascader, CascaderOption, CascaderSelection, el_cascader};
+pub use chart::{BarLayout, Chart, ChartSeries, el_bar_chart, el_line_chart, el_pie_chart};
 pub use checkbox::{
     Checkbox, CheckboxGroup, CheckboxOption, CheckboxSize, el_checkbox, el_checkbox_button,
     el_checkbox_group,

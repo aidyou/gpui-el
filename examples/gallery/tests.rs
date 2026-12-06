@@ -404,6 +404,48 @@ fn gallery_file_tree_can_toggle_directory_lines(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn gallery_chart_page_draws_native_plots(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        let gallery = Gallery {
+            page: Page::Chart,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(1800.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    for selector in ["native-line-chart", "native-bar-chart", "native-pie-chart"] {
+        let bounds = view.debug_bounds(selector).expect(selector);
+        assert!(bounds.size.width > px(0.));
+        assert!(bounds.size.height >= px(220.));
+    }
+    let axis = view.debug_bounds("native-chart-secondary-axis").expect("secondary axis");
+    let plot = view.debug_bounds("native-chart-combined-plot").expect("combined plot");
+    assert!(axis.origin.x >= plot.origin.x + plot.size.width);
+    assert_eq!(plot.size.height, px(220.));
+    for (tick, selector) in [
+        "native-chart-secondary-tick-0",
+        "native-chart-secondary-tick-1",
+        "native-chart-secondary-tick-2",
+        "native-chart-secondary-tick-3",
+        "native-chart-secondary-tick-4",
+    ].into_iter().enumerate() {
+        let label = view.debug_bounds(selector).expect(selector);
+        assert_eq!(label.center().y, plot.origin.y + plot.size.height * (tick as f32 / 4.));
+    }
+    let center = view.debug_bounds("native-pie-plot").expect("pie plot").center();
+    view.simulate_mouse_move(center + gpui::point(px(75.), px(0.)), None, Default::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("tooltip-popup").is_some());
+    view.simulate_mouse_move(center, None, Default::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("tooltip-popup").is_none());
+}
+
+#[gpui::test]
 fn gallery_progress_page_renders_static_motion_modes(cx: &mut gpui::TestAppContext) {
     let (_, view) = cx.add_window_view(|_, cx| {
         Locale::English.set(cx);

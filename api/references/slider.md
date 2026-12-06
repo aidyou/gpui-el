@@ -61,7 +61,7 @@ el_slider()
 | `step_at_marks` | `bool` · `false` | Restrict values to configured marks. |
 | `size`, `large`, `small` | `SliderSize::Default` | 40/32/24 px rows; 6 px runway and 20 px handle. |
 | `disabled` | `bool` · `false` | Read-only and out of the Tab order; uses neutral disabled colors. |
-| `vertical`, `height` | `false` / `f32` · 200 | Vertical runway and its length. Horizontal sliders fill their container. |
+| `vertical`, `height` | `false` / `f32` · 200 | Vertical control and its overall height. Horizontal sliders fill their container. Both orientations reserve half of the handle hit area at each end so endpoint handles fit inside clipped parents. |
 | `show_stops` | `bool` · `false` | Draw a stop at every step boundary. |
 | `show_tooltip`, `format_tooltip` | on / `Fn(f32) -> SharedString` | Handle tooltip and its text formatter. |
 | `show_input`, `show_input_controls`, `input_size` | `false` / `true` / slider size | InputNumber beside a single horizontal slider; ignored when range, vertical, or `step_at_marks` is active. |

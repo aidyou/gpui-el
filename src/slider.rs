@@ -670,9 +670,11 @@ impl RenderOnce for Slider {
             .id(ElementId::NamedChild(Arc::new(id.clone()), "runway".into()))
             .relative()
             .when(vertical, |el| {
-                el.w(px(geometry::RUNWAY)).h_full().mx(px(16.))
+                el.w(px(geometry::RUNWAY)).flex_1().min_h_0().my(px(geometry::HANDLE_AREA / 2.))
             })
-            .when(!vertical, |el| el.h(px(geometry::RUNWAY)).flex_1())
+            .when(!vertical, |el| {
+                el.h(px(geometry::RUNWAY)).flex_1().min_w_0().mx(px(geometry::HANDLE_AREA / 2.))
+            })
             .rounded(px(geometry::RADIUS))
             .bg(runway_bg)
             .child(
@@ -1303,27 +1305,28 @@ mod tests {
         draw(view);
         // The whole 32 px row is interactive, not only the 6 px runway. This
         // press is above the runway and outside the handle wrapper.
+        // The 400 px row reserves 15 px at each runway endpoint.
+        let x = |fraction| px(geometry::HANDLE_AREA / 2. + (400. - geometry::HANDLE_AREA) * fraction);
         view.simulate_mouse_down(
-            gpui::point(px(20.), px(2.)),
+            gpui::point(x(0.05), px(2.)),
             MouseButton::Left,
             gpui::Modifiers::default(),
         );
         assert_eq!(value.get(), 5.);
         view.simulate_mouse_up(
-            gpui::point(px(20.), px(2.)),
+            gpui::point(x(0.05), px(2.)),
             MouseButton::Left,
             gpui::Modifiers::default(),
         );
-        // The runway fills the 400 px harness, so 60 % of it is x 240. A
-        // click there jumps, and releasing commits.
+        // A click at 60% jumps, and releasing commits.
         view.simulate_mouse_down(
-            gpui::point(px(240.), px(16.)),
+            gpui::point(x(0.6), px(16.)),
             MouseButton::Left,
             gpui::Modifiers::default(),
         );
         assert_eq!(value.get(), 60.);
         view.simulate_mouse_up(
-            gpui::point(px(240.), px(16.)),
+            gpui::point(x(0.6), px(16.)),
             MouseButton::Left,
             gpui::Modifiers::default(),
         );
@@ -1365,10 +1368,8 @@ mod tests {
                     .flex()
                     .flex_col()
                     .child(
-                        // The horizontal handle is centered at x 120. Its wrapper
-                        // reaches x 102..138 and y -2..34, so x 110/y 4 is firmly
-                        // inside the handle but outside the 6 px runway.
-                        div().w(px(400.)).child(
+                        // The clipped host still contains the handle's full hit area.
+                        div().w(px(400.)).overflow_hidden().child(
                             el_slider()
                                 .id("horizontal-handle")
                                 .value(horizontal.get())
@@ -1381,10 +1382,7 @@ mod tests {
                         ),
                     )
                     .child(
-                        // The vertical runway is x 16..22 and starts at y 32. Its
-                        // 40 % handle wrapper reaches x 1..37 and y 134..170, so
-                        // x 30/y 144 is also outside the runway.
-                        div().w(px(400.)).h(px(200.)).child(
+                        div().w(px(400.)).h(px(200.)).overflow_hidden().child(
                             el_slider()
                                 .id("vertical-handle")
                                 .value(vertical.get())
@@ -1416,19 +1414,19 @@ mod tests {
         draw(view);
 
         view.simulate_mouse_down(
-            gpui::point(px(110.), px(4.)),
+            gpui::point(px(116.), px(4.)),
             MouseButton::Left,
             gpui::Modifiers::default(),
         );
         assert_eq!(horizontal.get(), 30., "grabbing the handle must not jump");
         view.simulate_mouse_move(
-            gpui::point(px(210.), px(4.)),
+            gpui::point(px(208.5), px(4.)),
             Some(MouseButton::Left),
             gpui::Modifiers::default(),
         );
         draw(view);
         view.simulate_mouse_up(
-            gpui::point(px(210.), px(4.)),
+            gpui::point(px(208.5), px(4.)),
             MouseButton::Left,
             gpui::Modifiers::default(),
         );
@@ -1436,19 +1434,19 @@ mod tests {
 
         // The vertical slider starts below the 32 px horizontal row.
         view.simulate_mouse_down(
-            gpui::point(px(30.), px(144.)),
+            gpui::point(px(30.), px(149.)),
             MouseButton::Left,
             gpui::Modifiers::default(),
         );
         assert_eq!(vertical.get(), 40., "vertical handle grabs must not jump");
         view.simulate_mouse_move(
-            gpui::point(px(30.), px(94.)),
+            gpui::point(px(30.), px(106.5)),
             Some(MouseButton::Left),
             gpui::Modifiers::default(),
         );
         draw(view);
         view.simulate_mouse_up(
-            gpui::point(px(30.), px(94.)),
+            gpui::point(px(30.), px(106.5)),
             MouseButton::Left,
             gpui::Modifiers::default(),
         );

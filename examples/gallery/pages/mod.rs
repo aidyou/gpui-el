@@ -48,6 +48,7 @@ pub(super) mod skeleton;
 pub(super) mod slider;
 pub(super) mod space;
 pub(super) mod splitter;
+pub(super) mod chart;
 pub(super) mod statistic;
 pub(super) mod steps;
 pub(super) mod switch;

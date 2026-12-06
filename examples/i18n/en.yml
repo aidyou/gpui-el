@@ -150,6 +150,11 @@ avatar_page: Avatar
 badge_page: Badge
 card_page: Card
 carousel_page: Carousel
+chart_intro: Native categorical plots for trends, comparisons and proportions. These extend Element Plus.
+chart_page: Charts
+chart_line: Line and smooth curves
+chart_bar: Stacked columns
+chart_pie: Doughnut chart
 statistic_page: Statistic
 skeleton_page: Skeleton
 timeline_page: Timeline
