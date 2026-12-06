@@ -79,6 +79,8 @@ pub struct TitleBar {
     content_inset: Option<f32>,
     center_flex: bool,
     onclose: Option<CloseHandler>,
+    show_maximize: bool,
+    double_click_zoom: bool,
 }
 
 impl Default for TitleBar {
@@ -108,6 +110,8 @@ impl TitleBar {
             content_inset: None,
             center_flex: false,
             onclose: None,
+            show_maximize: true,
+            double_click_zoom: true,
         }
     }
 
@@ -194,6 +198,20 @@ impl TitleBar {
     /// handler such as hiding to the tray.
     pub fn native_controls(mut self, native: bool) -> Self {
         self.native_controls = native;
+        self
+    }
+
+    /// Hides the custom maximize/restore button without removing the other
+    /// window controls. Use it for fixed-size windows.
+    pub fn show_maximize(mut self, show: bool) -> Self {
+        self.show_maximize = show;
+        self
+    }
+
+    /// Leaves the titlebar double-click gesture inert. The press is still
+    /// consumed so it cannot start a drag.
+    pub fn double_click_zoom(mut self, enabled: bool) -> Self {
+        self.double_click_zoom = enabled;
         self
     }
 
@@ -493,7 +511,7 @@ impl RenderOnce for TitleBar {
         let show_custom_controls =
             !is_macos && self.show_controls && (!is_linux || client_decorated);
         let show_minimize = show_custom_controls && supported.minimize;
-        let show_maximize = show_custom_controls && supported.maximize;
+        let show_maximize = show_custom_controls && supported.maximize && self.show_maximize;
         let show_native_macos = is_macos && self.show_controls && !window.is_fullscreen();
         let inset = self
             .content_inset
@@ -533,6 +551,7 @@ impl RenderOnce for TitleBar {
         let up_state = state.clone();
         let move_state = state.clone();
         let double_click_macos = is_macos;
+        let double_click_zoom = self.double_click_zoom;
         let drag_colors = ControlColors {
             text: colors.text_secondary,
             hover_text: colors.text_primary,
@@ -669,10 +688,12 @@ impl RenderOnce for TitleBar {
                                 }
                                 if event.click_count == 2 {
                                     drag_state.update(cx, |state, _| state.origin = None);
-                                    if double_click_macos {
-                                        window.titlebar_double_click();
-                                    } else {
-                                        window.zoom_window();
+                                    if double_click_zoom {
+                                        if double_click_macos {
+                                            window.titlebar_double_click();
+                                        } else {
+                                            window.zoom_window();
+                                        }
                                     }
                                     cx.stop_propagation();
                                     return;
@@ -748,6 +769,17 @@ mod tests {
                         .child("Tools"),
                 )
         }
+    }
+
+    #[test]
+    fn window_control_options_are_opt_out() {
+        let default = el_titlebar();
+        assert!(default.show_maximize);
+        assert!(default.double_click_zoom);
+
+        let custom = el_titlebar().show_maximize(false).double_click_zoom(false);
+        assert!(!custom.show_maximize);
+        assert!(!custom.double_click_zoom);
     }
 
     #[gpui::test]

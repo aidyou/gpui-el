@@ -3843,6 +3843,12 @@ const TITLEBAR: &[Row] = &[
         "为 macOS 原生窗口按钮预留空间，并配置底部分隔线；预留宽度可由宿主提供。",
     ),
     (
+        "show_maximize, double_click_zoom",
+        "bool · true",
+        "Hides the custom maximize/restore button and leaves the titlebar double-click inert. Use both for fixed-size windows.",
+        "隐藏自绘最大化/还原按钮并让标题栏双击不执行操作；固定尺寸窗口同时使用两者。",
+    ),
+    (
         "TitleBar::window_options, onclose",
         "WindowOptions / Fn(&ClickEvent, &mut Window, &mut App)",
         "Get compatible transparent-titlebar options and replace the close action where the component draws its own close button.",
