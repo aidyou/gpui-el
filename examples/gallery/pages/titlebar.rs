@@ -13,6 +13,7 @@ struct TitleBarDemo {
     show_slots: bool,
     show_controls: bool,
     draggable: bool,
+    bottom_shadow: bool,
 }
 
 impl TitleBarDemo {
@@ -24,6 +25,7 @@ impl TitleBarDemo {
             show_slots: true,
             show_controls: true,
             draggable: true,
+            bottom_shadow: true,
         }
     }
 }
@@ -41,7 +43,8 @@ impl Render for TitleBarDemo {
             .glass(self.glass)
             .window_radius(self.radius)
             .show_controls(self.show_controls)
-            .draggable(self.draggable);
+            .draggable(self.draggable)
+            .bottom_shadow(self.bottom_shadow);
         let bar = if self.show_slots {
             bar.left(
                 div()
@@ -158,6 +161,19 @@ impl Render for TitleBarDemo {
                             })
                             .onclick(cx.listener(|this, _, _, cx| {
                                 this.draggable = !this.draggable;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        el_button()
+                            .id("titlebar-demo-shadow")
+                            .label(if self.bottom_shadow {
+                                "Shadow: on"
+                            } else {
+                                "Shadow: off"
+                            })
+                            .onclick(cx.listener(|this, _, _, cx| {
+                                this.bottom_shadow = !this.bottom_shadow;
                                 cx.notify();
                             })),
                     )

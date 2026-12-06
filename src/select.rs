@@ -1324,7 +1324,7 @@ impl RenderOnce for Select {
                     window.refresh();
                 }
             })
-            .on_mouse_down_filter({
+            .onmousedown({
                 let state = state.clone();
                 move |_, window, cx| {
                     if disabled {

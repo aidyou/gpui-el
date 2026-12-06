@@ -1,12 +1,20 @@
 //! Native categorical charts. Element Plus has no upstream chart component;
 //! these render GPUI paths and quads using the active `gpui-el` theme.
+//!
+//! Line and bar plots show a pointer-following tooltip and dashed crosshair on
+//! hover. Series colors default to a light/dark-aware categorical palette and
+//! can be overridden with [`Chart::palette`], [`ChartSeries::color`], or the
+//! axis/grid/crosshair color methods on [`Chart`].
+
+use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, DispatchPhase, ElementId, HitboxBehavior, Hsla, MouseMoveEvent, PathBuilder,
-    Pixels, Point, RenderOnce, SharedString, Window, canvas, div, fill, point, prelude::*, px, size,
+    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, HitboxBehavior, Hsla,
+    MouseExitEvent, MouseMoveEvent, PathBuilder, Pixels, Point, RenderOnce, SharedString, Window,
+    canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 
-use crate::{SemanticColors, Theme, el_tooltip, tokens};
+use crate::{PopupPlacement, SemanticColors, Theme, TooltipTrigger, el_tooltip, tokens};
 
 /// One series, aligned to the chart's category labels. `None` denotes a gap.
 #[derive(Clone)]
@@ -60,6 +68,18 @@ enum Kind {
     Pie { hole: f32 },
 }
 
+/// Default light-mode series colors, based on the ECharts categorical palette.
+const LIGHT_PALETTE: [u32; 10] = [
+    0x5470c6, 0x91cc75, 0xfac858, 0xee6666, 0x73c0de, 0x3ba272, 0xfc8452, 0x9a60b4, 0xea7ccc,
+    0x48b8d0,
+];
+
+/// Slightly brighter variants so series marks stay legible on dark surfaces.
+const DARK_PALETTE: [u32; 10] = [
+    0x7b93f5, 0x9edb7d, 0xf6cf66, 0xf57d7d, 0x79d0ea, 0x4fc48b, 0xf79a63, 0xb487d4, 0xf090cf,
+    0x5cc7dd,
+];
+
 type ValueFormatter = fn(f64) -> String;
 type Domain = (f64, f64, f64);
 
@@ -75,7 +95,16 @@ pub struct Chart {
     accessibility_label: Option<SharedString>,
     empty_text: SharedString,
     format: ValueFormatter,
+    format_is_custom: bool,
     secondary_line: Option<(ChartSeries, ValueFormatter)>,
+    palette: Vec<Hsla>,
+    axis_color: Option<Hsla>,
+    grid_color: Option<Hsla>,
+    axis_label_color: Option<Hsla>,
+    crosshair_color: Option<Hsla>,
+    crosshair: bool,
+    tick_count: usize,
+    axis_format: Option<ValueFormatter>,
 }
 
 pub fn el_line_chart() -> Chart {
@@ -108,8 +137,17 @@ impl Chart {
             legend: true,
             accessibility_label: None,
             empty_text: "—".into(),
-            format: |value| value.to_string(),
+            format: default_value_format,
+            format_is_custom: false,
             secondary_line: None,
+            palette: Vec::new(),
+            axis_color: None,
+            grid_color: None,
+            axis_label_color: None,
+            crosshair_color: None,
+            crosshair: true,
+            tick_count: 4,
+            axis_format: None,
         }
     }
 
@@ -151,8 +189,65 @@ impl Chart {
         self
     }
 
+    /// Formats values in tooltips. When set explicitly it also formats axis
+    /// ticks unless [`Chart::axis_format`] overrides them; otherwise ticks use
+    /// automatic, step-based precision.
     pub fn format_value(mut self, format: fn(f64) -> String) -> Self {
         self.format = format;
+        self.format_is_custom = true;
+        self
+    }
+
+    /// Overrides axis tick labels without changing tooltip values. Receive the
+    /// real axis value; the default formatter already rounds to the tick step.
+    pub fn axis_format(mut self, format: fn(f64) -> String) -> Self {
+        self.axis_format = Some(format);
+        self
+    }
+
+    /// Sets the series palette for both light and dark appearances. Explicit
+    /// [`ChartSeries::color`] values still take precedence. An empty palette
+    /// restores the theme-aware default.
+    pub fn palette(mut self, colors: impl IntoIterator<Item = impl Into<Hsla>>) -> Self {
+        self.palette = colors.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Overrides the axis line and tick-mark color. Defaults to the theme border.
+    pub fn axis_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.axis_color = Some(color.into());
+        self
+    }
+
+    /// Overrides plot split-line color. Defaults to the theme light border.
+    pub fn grid_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.grid_color = Some(color.into());
+        self
+    }
+
+    /// Overrides axis label color. Defaults to the theme secondary text color.
+    pub fn axis_label_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.axis_label_color = Some(color.into());
+        self
+    }
+
+    /// Overrides the hover crosshair color. Defaults to the placeholder text
+    /// color, which adapts to light and dark themes.
+    pub fn crosshair_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.crosshair_color = Some(color.into());
+        self
+    }
+
+    /// Shows the hover crosshair on line and bar charts. Enabled by default.
+    pub fn crosshair(mut self, visible: bool) -> Self {
+        self.crosshair = visible;
+        self
+    }
+
+    /// Sets the number of intervals between value-axis ticks, from 2 to 10.
+    /// The default of four produces five labels.
+    pub fn tick_count(mut self, intervals: usize) -> Self {
+        self.tick_count = intervals.clamp(2, 10);
         self
     }
 
@@ -201,21 +296,39 @@ impl Chart {
         }
         self
     }
+
+    fn resolved_axis_formatter(&self) -> Option<ValueFormatter> {
+        self.axis_format
+            .or_else(|| self.format_is_custom.then_some(self.format))
+    }
 }
 
-fn palette(colors: SemanticColors, index: usize) -> Hsla {
-    let hue = (f64::from(colors.brand.h) + index as f64 * 0.381_966_011_25).fract() as f32;
-    let color = if index == 0 {
-        colors.brand
+fn palette_color(colors: SemanticColors, chart: &Chart, index: usize) -> Hsla {
+    let color = if chart.palette.is_empty() {
+        let palette = if colors.dark {
+            &DARK_PALETTE
+        } else {
+            &LIGHT_PALETTE
+        };
+        palette
+            .get(index % palette.len())
+            .copied()
+            .map_or(colors.brand, |color| rgb(color).into())
     } else {
-        Hsla {
-            h: hue,
-            s: 0.66,
-            l: if colors.dark { 0.65 } else { 0.41 },
-            a: 1.,
-        }
+        chart
+            .palette
+            .get(index % chart.palette.len())
+            .copied()
+            .unwrap_or(colors.brand)
     };
     accessible_color(colors, color)
+}
+
+fn series_color(colors: SemanticColors, chart: &Chart, index: usize, series: &ChartSeries) -> Hsla {
+    series.color.map_or_else(
+        || palette_color(colors, chart, index),
+        |color| accessible_color(colors, color),
+    )
 }
 
 fn accessible_color(colors: SemanticColors, mut color: Hsla) -> Hsla {
@@ -240,13 +353,17 @@ fn accessible_color(colors: SemanticColors, mut color: Hsla) -> Hsla {
 }
 
 fn normalized_domain(series: &[ChartSeries], n: usize, stacked: bool) -> Option<(f64, f64, f64)> {
-    let norm = series
+    let max_abs = series
         .iter()
         .flat_map(|s| s.values.iter().take(n))
         .filter_map(|value| *value)
         .map(f64::abs)
-        .reduce(f64::max)?
-        .max(f64::MIN_POSITIVE);
+        .reduce(f64::max)?;
+    if max_abs <= 0. {
+        // Keep an all-zero plot on a readable 0..1 scale.
+        return Some((0., 1., 1.));
+    }
+    let norm = max_abs.max(f64::MIN_POSITIVE);
     let mut low: f64 = 0.;
     let mut high: f64 = 0.;
     for category in 0..n {
@@ -269,6 +386,198 @@ fn normalized_domain(series: &[ChartSeries], n: usize, stacked: bool) -> Option<
         high = high.max(above);
     }
     Some((low, if low == high { 1. } else { high }, norm))
+}
+
+fn nice_step(raw: f64) -> f64 {
+    if !raw.is_finite() || raw <= 0. {
+        return 1.;
+    }
+    let exponent = raw.log10().floor();
+    let magnitude = 10f64.powf(exponent);
+    if !magnitude.is_finite() || magnitude <= 0. {
+        return raw;
+    }
+    let fraction = raw / magnitude;
+    let nice = if fraction <= 1. {
+        1.
+    } else if fraction <= 2. {
+        2.
+    } else if fraction <= 2.5 {
+        2.5
+    } else if fraction <= 5. {
+        5.
+    } else {
+        10.
+    };
+    nice * magnitude
+}
+
+fn nice_bounds(low: f64, high: f64, intervals: usize) -> (f64, f64, f64) {
+    let intervals = intervals.max(1) as f64;
+    let span = high - low;
+    if !span.is_finite() || span <= 0. {
+        let step = 1.;
+        return (low, low + step, step);
+    }
+    let step = nice_step(span / intervals);
+    if !step.is_finite() || step <= 0. {
+        return (low, high, span / intervals);
+    }
+    let mut min = (low / step).floor() * step;
+    let mut max = (high / step).ceil() * step;
+    if !min.is_finite() {
+        min = low;
+    }
+    if !max.is_finite() {
+        max = high;
+    }
+    if max <= min {
+        max = min + step;
+    }
+    (min, max, step)
+}
+
+fn tick_values(min: f64, max: f64, step: f64) -> Vec<f64> {
+    if !step.is_finite() || step <= 0. || max <= min {
+        return vec![min, max];
+    }
+    let mut ticks = Vec::new();
+    let epsilon = step.abs() * 1e-9;
+    let mut index = 0_u32;
+    loop {
+        let value = min + step * f64::from(index);
+        if !value.is_finite() || value >= max - epsilon {
+            ticks.push(max);
+            break;
+        }
+        ticks.push(value);
+        index += 1;
+        if index > 32 {
+            ticks.push(max);
+            break;
+        }
+    }
+    if ticks.len() < 2 {
+        ticks.push(max);
+    }
+    ticks
+}
+
+fn decimals_for_step(step: f64) -> usize {
+    if !step.is_finite() || step <= 0. {
+        return 0;
+    }
+    for decimals in 0..=12_usize {
+        let factor = 10f64.powi(decimals as i32);
+        let scaled = step * factor;
+        if (scaled - scaled.round()).abs() <= 1e-9 * scaled.abs() {
+            return decimals;
+        }
+    }
+    12
+}
+
+fn format_fixed(value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        return "—".into();
+    }
+    let abs = value.abs();
+    if abs != 0. && (abs >= 1.0e9 || abs < 1.0e-4) {
+        return format!("{value:.3e}");
+    }
+    let text = format!("{value:.decimals$}");
+    let magnitude = text.trim_start_matches('-');
+    if magnitude
+        .chars()
+        .all(|character| character == '0' || character == '.')
+    {
+        return format!("{:.decimals$}", 0.0);
+    }
+    text
+}
+
+fn format_axis_value(value: f64, decimals: usize, format: Option<ValueFormatter>) -> String {
+    format.map_or_else(|| format_fixed(value, decimals), |format| format(value))
+}
+
+/// Compact default tooltip formatting: up to four decimals, no float noise.
+fn default_value_format(value: f64) -> String {
+    if !value.is_finite() {
+        return "—".into();
+    }
+    let abs = value.abs();
+    if abs != 0. && (abs >= 1.0e9 || abs < 1.0e-4) {
+        return format!("{value:.4e}");
+    }
+    let mut text = format!("{value:.4}");
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    if text == "-0" { "0".into() } else { text }
+}
+
+#[derive(Clone, Debug)]
+struct AxisScale {
+    /// Axis bounds in normalized sample units, so plotting cannot overflow.
+    min: f64,
+    max: f64,
+    norm: f64,
+    /// Tick positions as real values, evenly aligned to `step`.
+    ticks: Vec<f64>,
+    decimals: usize,
+}
+
+impl AxisScale {
+    fn new((low, high, norm): Domain, intervals: usize) -> Self {
+        let raw_low = saturating_mul(low, norm);
+        let raw_high = saturating_mul(high, norm);
+        let (raw_min, raw_max, step) = nice_bounds(raw_low, raw_high, intervals);
+        let mut min = raw_min / norm;
+        let mut max = raw_max / norm;
+        if !min.is_finite() {
+            min = low;
+        }
+        if !max.is_finite() {
+            max = high;
+        }
+        if max <= min {
+            max = min + 1.;
+        }
+        Self {
+            min,
+            max,
+            norm,
+            ticks: tick_values(raw_min, raw_max, step),
+            decimals: decimals_for_step(step),
+        }
+    }
+
+    fn position(&self, value: f64) -> f32 {
+        self.position_normalized(value / self.norm)
+    }
+
+    fn position_normalized(&self, value: f64) -> f32 {
+        if self.max <= self.min {
+            return 0.;
+        }
+        ((value - self.min) / (self.max - self.min)).clamp(0., 1.) as f32
+    }
+}
+
+fn saturating_mul(value: f64, norm: f64) -> f64 {
+    let scaled = value * norm;
+    if scaled.is_finite() {
+        scaled
+    } else if value.is_sign_negative() {
+        -f64::MAX
+    } else {
+        f64::MAX
+    }
 }
 
 fn pie_fractions(series: &ChartSeries, n: usize) -> Vec<(usize, f64)> {
@@ -311,8 +620,7 @@ fn pie_slice_at(
     let turn = if distance == 0. {
         0.
     } else {
-        ((f64::from(y).atan2(f64::from(x)) + std::f64::consts::FRAC_PI_2)
-            / std::f64::consts::TAU)
+        ((f64::from(y).atan2(f64::from(x)) + std::f64::consts::FRAC_PI_2) / std::f64::consts::TAU)
             .rem_euclid(1.)
     };
     let mut end = 0.;
@@ -330,6 +638,27 @@ fn segment(window: &mut Window, start: Point<Pixels>, end: Point<Pixels>, color:
     let mut path = PathBuilder::stroke(px(1.));
     path.move_to(start);
     path.line_to(end);
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn dashed_segment(window: &mut Window, start: Point<Pixels>, end: Point<Pixels>, color: Hsla) {
+    let dx = f32::from(end.x - start.x);
+    let dy = f32::from(end.y - start.y);
+    let length = dx.hypot(dy);
+    if length <= 0.5 {
+        return;
+    }
+    let (ux, uy) = (dx / length, dy / length);
+    let mut path = PathBuilder::stroke(px(1.));
+    let mut offset = 0.;
+    while offset < length {
+        let dash_end = (offset + 4.).min(length);
+        path.move_to(start + point(px(ux * offset), px(uy * offset)));
+        path.line_to(start + point(px(ux * dash_end), px(uy * dash_end)));
+        offset += 7.;
+    }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }
@@ -370,7 +699,7 @@ fn sector(
 fn paint_line(
     window: &mut Window,
     bounds: Bounds<Pixels>,
-    (low, high, norm): Domain,
+    scale: &AxisScale,
     (series, n, smooth): (&ChartSeries, usize, bool),
     color: Hsla,
 ) {
@@ -381,11 +710,11 @@ fn paint_line(
             previous = None;
             continue;
         };
-        let scale = ((value / norm - low) / (high - low)).clamp(0., 1.) as f32;
-        let current = bounds.origin + point(
-            bounds.size.width * ((i as f32 + 0.5) / n as f32),
-            bounds.size.height * (1. - scale),
-        );
+        let current = bounds.origin
+            + point(
+                bounds.size.width * ((i as f32 + 0.5) / n as f32),
+                bounds.size.height * (1. - scale.position(value)),
+            );
         if let Some(before) = previous {
             if smooth {
                 let middle = (before.x + current.x) / 2.;
@@ -397,10 +726,16 @@ fn paint_line(
             path.move_to(current);
         }
         let marker = px(2.);
-        window.paint_quad(fill(
-            Bounds::new(current - point(marker, marker), size(marker * 2., marker * 2.)),
-            color,
-        ).corner_radii(marker));
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    current - point(marker, marker),
+                    size(marker * 2., marker * 2.),
+                ),
+                color,
+            )
+            .corner_radii(marker),
+        );
         previous = Some(current);
     }
     if let Ok(path) = path.build() {
@@ -411,16 +746,16 @@ fn paint_line(
 fn paint_cartesian(
     window: &mut Window,
     bounds: Bounds<Pixels>,
-    domain: Domain,
-    secondary: Option<Domain>,
+    scale: &AxisScale,
+    secondary: Option<&AxisScale>,
     chart: &Chart,
     colors: SemanticColors,
+    hover: Option<PointerHover>,
 ) {
-    let (low, high, norm) = domain;
     let n = chart.labels.len();
     let width = bounds.size.width;
     let height = bounds.size.height;
-    if width <= px(0.) || height <= px(0.) {
+    if width <= px(0.) || height <= px(0.) || n == 0 {
         return;
     }
     let horizontal = matches!(
@@ -430,32 +765,54 @@ fn paint_cartesian(
             ..
         }
     );
-    let scaled = |value: f64| ((value - low) / (high - low)).clamp(0., 1.) as f32;
+    let axis_color = chart.axis_color.unwrap_or(colors.border);
+    let grid_color = chart.grid_color.unwrap_or(colors.border_light);
+    let crosshair_color = chart.crosshair_color.unwrap_or(colors.text_placeholder);
     let at = |x, y| bounds.origin + point(width * x, height * y);
-    for tick in 0..=4 {
-        let tick = tick as f32 / 4.;
+
+    let intervals = scale.ticks.len().saturating_sub(1).max(1);
+    for tick in 0..=intervals {
+        let fraction = tick as f32 / intervals as f32;
         let (from, to) = if horizontal {
-            (at(tick, 0.), at(tick, 1.))
+            (at(fraction, 0.), at(fraction, 1.))
         } else {
-            (at(0., tick), at(1., tick))
+            (at(0., fraction), at(1., fraction))
         };
-        segment(window, from, to, colors.border_light);
+        segment(window, from, to, grid_color);
+        let tick_mark = px(4.);
+        let (tick_from, tick_to) = if horizontal {
+            (
+                at(fraction, 1.),
+                at(fraction, 1.) - point(px(0.), tick_mark),
+            )
+        } else {
+            (
+                at(0., fraction),
+                at(0., fraction) + point(tick_mark, px(0.)),
+            )
+        };
+        segment(window, tick_from, tick_to, axis_color);
     }
-    let zero = scaled(0.);
-    let (from, to) = if horizontal {
-        (at(zero, 0.), at(zero, 1.))
-    } else {
-        (at(0., 1. - zero), at(1., 1. - zero))
-    };
-    segment(window, from, to, colors.border);
+
+    if scale.min < 0. && scale.max > 0. {
+        let zero = 1. - scale.position_normalized(0.);
+        if horizontal {
+            let zero = 1. - zero;
+            segment(window, at(zero, 0.), at(zero, 1.), axis_color);
+        } else {
+            segment(window, at(0., zero), at(1., zero), axis_color);
+        }
+    }
+
+    // Left and bottom axis rules, shared by both orientations.
+    segment(window, at(0., 0.), at(0., 1.), axis_color);
+    segment(window, at(0., 1.), at(1., 1.), axis_color);
+
     match chart.kind {
         Kind::Line { smooth } => {
             for (index, series) in chart.series.iter().enumerate() {
-                let color = series.color.map_or_else(
-                    || palette(colors, index),
-                    |color| accessible_color(colors, color),
-                );
-                paint_line(window, bounds, domain, (series, n, smooth), color);
+                let color = series_color(colors, chart, index, series);
+                paint_line(window, bounds, scale, (series, n, smooth), color);
             }
         }
         Kind::Bar { layout, .. } => {
@@ -470,7 +827,7 @@ fn paint_cartesian(
                 for (j, series) in chart.series.iter().enumerate() {
                     let Some(value) = series
                         .value(i)
-                        .map(|value| value / norm)
+                        .map(|value| value / scale.norm)
                         .filter(|value| *value != 0.)
                     else {
                         continue;
@@ -496,17 +853,14 @@ fn paint_cartesian(
                             } else {
                                 1.
                             };
-                    let min = scaled(base.min(base + value));
-                    let max = scaled(base.max(base + value));
+                    let min = scale.position_normalized(base.min(base + value));
+                    let max = scale.position_normalized(base.max(base + value));
                     let (from, to) = if horizontal {
                         (at(min, left), at(max, right))
                     } else {
                         (at(left, 1. - max), at(right, 1. - min))
                     };
-                    let color = series.color.map_or_else(
-                        || palette(colors, j),
-                        |color| accessible_color(colors, color),
-                    );
+                    let color = series_color(colors, chart, j, series);
                     window.paint_quad(fill(
                         Bounds {
                             origin: from,
@@ -516,28 +870,224 @@ fn paint_cartesian(
                     ));
                 }
             }
-            if let (Some(domain), Some((series, _))) = (secondary, &chart.secondary_line) {
-                let color = series.color.map_or_else(
-                    || palette(colors, chart.series.len()),
-                    |color| accessible_color(colors, color),
-                );
-                paint_line(window, bounds, domain, (series, n, false), color);
+            if let (Some(scale), Some((series, _))) = (secondary, &chart.secondary_line) {
+                let color = series_color(colors, chart, chart.series.len(), series);
+                paint_line(window, bounds, scale, (series, n, false), color);
             }
         }
         Kind::Pie { .. } => {}
     }
+
+    if chart.crosshair
+        && let Some(hover) = hover
+        && let Some(category) = hover.index
+        && category < n
+    {
+        if horizontal {
+            let y = (category as f32 + 0.5) / n as f32;
+            dashed_segment(window, at(0., y), at(1., y), crosshair_color);
+            let x =
+                (f32::from(hover.position.x - bounds.origin.x) / f32::from(width)).clamp(0., 1.);
+            dashed_segment(window, at(x, 0.), at(x, 1.), crosshair_color);
+        } else {
+            let x = (category as f32 + 0.5) / n as f32;
+            dashed_segment(window, at(x, 0.), at(x, 1.), crosshair_color);
+            let y =
+                (f32::from(hover.position.y - bounds.origin.y) / f32::from(height)).clamp(0., 1.);
+            dashed_segment(window, at(0., y), at(1., y), crosshair_color);
+        }
+
+        if matches!(chart.kind, Kind::Line { .. }) {
+            for (index, series) in chart.series.iter().enumerate() {
+                let Some(value) = series.value(category) else {
+                    continue;
+                };
+                let color = series_color(colors, chart, index, series);
+                let position = bounds.origin
+                    + point(
+                        width * ((category as f32 + 0.5) / n as f32),
+                        height * (1. - scale.position(value)),
+                    );
+                let outer = px(5.);
+                window.paint_quad(
+                    fill(
+                        Bounds::new(position - point(outer, outer), size(outer * 2., outer * 2.)),
+                        colors.surface,
+                    )
+                    .corner_radii(outer),
+                );
+                let inner = px(3.);
+                window.paint_quad(
+                    fill(
+                        Bounds::new(position - point(inner, inner), size(inner * 2., inner * 2.)),
+                        color,
+                    )
+                    .corner_radii(inner),
+                );
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PointerHover {
+    index: Option<usize>,
+    position: Point<Pixels>,
+}
+
+impl Default for PointerHover {
+    fn default() -> Self {
+        Self {
+            index: None,
+            position: point(px(0.), px(0.)),
+        }
+    }
+}
+
+fn update_hover(hover: &Entity<PointerHover>, next: PointerHover, cx: &mut App) {
+    if *hover.read(cx) == next {
+        return;
+    }
+    hover.update(cx, |state, cx| {
+        *state = next;
+        cx.notify();
+    });
+}
+
+fn category_at(
+    bounds: Bounds<Pixels>,
+    count: usize,
+    position: Point<Pixels>,
+    horizontal: bool,
+) -> Option<usize> {
+    if count == 0 || !bounds.contains(&position) {
+        return None;
+    }
+    let size = if horizontal {
+        bounds.size.height
+    } else {
+        bounds.size.width
+    };
+    let offset = if horizontal {
+        position.y - bounds.origin.y
+    } else {
+        position.x - bounds.origin.x
+    };
+    let fraction = f32::from(offset) / f32::from(size);
+    if !(0. ..1.).contains(&fraction) {
+        return None;
+    }
+    let index = (fraction * count as f32).floor() as usize;
+    (index < count).then_some(index)
+}
+
+fn tooltip_row(
+    colors: SemanticColors,
+    color: Hsla,
+    name: SharedString,
+    value: String,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .min_w(px(132.))
+        .child(div().size(px(8.)).rounded_sm().bg(color))
+        .child(
+            div()
+                .text_color(colors.text_regular)
+                .whitespace_nowrap()
+                .child(name),
+        )
+        .child(
+            div()
+                .ml_auto()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(colors.text_primary)
+                .child(value),
+        )
+}
+
+fn category_tooltip_content(
+    colors: SemanticColors,
+    chart: &Chart,
+    label: SharedString,
+    index: usize,
+    secondary: Option<(&ChartSeries, ValueFormatter)>,
+) -> AnyElement {
+    let mut content = div().flex().flex_col().gap(px(4.)).child(
+        div()
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(colors.text_primary)
+            .child(label),
+    );
+    for (series_index, series) in chart.series.iter().enumerate() {
+        let Some(value) = series.value(index) else {
+            continue;
+        };
+        content = content.child(tooltip_row(
+            colors,
+            series_color(colors, chart, series_index, series),
+            series.label.clone(),
+            (chart.format)(value),
+        ));
+    }
+    if let Some((series, format)) = secondary
+        && let Some(value) = series.value(index)
+    {
+        content = content.child(tooltip_row(
+            colors,
+            series_color(colors, chart, chart.series.len(), series),
+            series.label.clone(),
+            format(value),
+        ));
+    }
+    content.into_any_element()
+}
+
+fn pie_tooltip_content(
+    colors: SemanticColors,
+    chart: &Chart,
+    label: SharedString,
+    index: usize,
+    fraction: f64,
+    format: ValueFormatter,
+) -> AnyElement {
+    let Some(series) = chart.series.first() else {
+        return div().into_any_element();
+    };
+    let Some(value) = series.value(index) else {
+        return div().into_any_element();
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(colors.text_primary)
+                .child(label),
+        )
+        .child(tooltip_row(
+            colors,
+            palette_color(colors, chart, index),
+            series.label.clone(),
+            format!("{} ({:.1}%)", format(value), fraction * 100.),
+        ))
+        .into_any_element()
 }
 
 impl RenderOnce for Chart {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = Theme::current(cx).colors();
-        let Chart {
-            height,
-            legend,
-            ref id,
-            ref accessibility_label,
-            ..
-        } = self;
+        let labels = self.labels.clone();
+        let format = self.format;
+        let empty_text = self.empty_text.clone();
+        let id = self.id.clone();
+        let accessibility_label = self.accessibility_label.clone();
+        let height = self.height;
+        let legend = self.legend;
         let selector = match self.kind {
             Kind::Line { .. } => "native-line-chart",
             Kind::Bar { .. } => "native-bar-chart",
@@ -550,18 +1100,16 @@ impl RenderOnce for Chart {
             .flex()
             .flex_col()
             .gap(px(8.));
-        if let Some(label) = accessibility_label.clone() {
+        if let Some(label) = accessibility_label {
             root = root.aria_label(label);
         }
-        let labels = self.labels.clone();
-        let format = self.format;
         let empty = || {
             div()
                 .h(px(height))
                 .flex()
                 .justify_center()
                 .items_center()
-                .child(self.empty_text.clone())
+                .child(empty_text.clone())
         };
         if let Kind::Pie { hole } = self.kind {
             let slices = self
@@ -575,80 +1123,128 @@ impl RenderOnce for Chart {
             let summary = |index, fraction: f64| {
                 let label = labels.get(index)?;
                 let value = self.series.first()?.value(index)?;
-                Some(format!("{label}: {} ({:.1}%)", format(value), fraction * 100.))
+                Some(format!(
+                    "{label}: {} ({:.1}%)",
+                    format(value),
+                    fraction * 100.
+                ))
             };
-            let key = div().flex().flex_wrap().gap(px(8.)).children(
-                slices.iter().filter_map(|&(index, fraction)| {
-                    Some(legend_item(colors, palette(colors, index), summary(index, fraction)?))
-                }),
+            let slice_colors = slices
+                .iter()
+                .map(|&(index, _)| palette_color(colors, &self, index))
+                .collect::<Vec<_>>();
+            let key = div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(slices.iter().filter_map(|&(index, fraction)| {
+                    Some(legend_item(
+                        colors,
+                        palette_color(colors, &self, index),
+                        summary(index, fraction)?,
+                    ))
+                }));
+            let hover = window.use_keyed_state(
+                ElementId::NamedChild(Arc::new(id.clone()), "slice-hover".into()),
+                cx,
+                |_, _| PointerHover::default(),
             );
-            let hover = window.use_keyed_state(id.clone(), cx, |_, _| None::<usize>);
-            let content = hover.read(cx).and_then(|active| {
+            let hovered = *hover.read(cx);
+            let content = hovered.index.and_then(|active| {
                 let &(index, fraction) = slices.iter().find(|&&(index, _)| index == active)?;
-                summary(index, fraction)
+                Some(pie_tooltip_content(
+                    colors,
+                    &self,
+                    labels.get(index)?.clone(),
+                    index,
+                    fraction,
+                    format,
+                ))
             });
-            let exit = hover.clone();
+            let paint_hover = hover.clone();
+            let paint_slices = slices.clone();
+            let paint_colors = slice_colors.clone();
             let plot = div()
                 .id("pie-plot")
                 .debug_selector(|| "native-pie-plot".into())
                 .h(px(height))
                 .w_full()
-                .on_mouse_exit(move |_, _, cx| {
-                    if exit.read(cx).is_some() {
-                        exit.update(cx, |active, cx| {
-                            *active = None;
-                            cx.notify();
-                        });
-                    }
-                })
                 .child(
                     canvas(
                         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                        move |bounds, hitbox, window, _| {
+                        move |bounds, hitbox, window, _cx| {
                             let radius = pie_radius(bounds);
-                            if radius <= px(0.) {
-                                return;
+                            if radius > px(0.) {
+                                let center = bounds.center();
+                                let mut start = -std::f64::consts::FRAC_PI_2;
+                                for (&(_, fraction), color) in
+                                    paint_slices.iter().zip(paint_colors.iter())
+                                {
+                                    let sweep = fraction * std::f64::consts::TAU;
+                                    sector(
+                                        window,
+                                        center,
+                                        radius,
+                                        radius * hole,
+                                        start,
+                                        sweep,
+                                        *color,
+                                    );
+                                    start += sweep;
+                                }
                             }
-                            let center = bounds.center();
-                            let mut start = -std::f64::consts::FRAC_PI_2;
-                            for &(index, fraction) in &slices {
-                                let sweep = fraction * std::f64::consts::TAU;
-                                sector(window, center, radius, radius * hole, start, sweep, palette(colors, index));
-                                start += sweep;
-                            }
-                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                                let active = hitbox.is_hovered(window)
-                                    .then(|| pie_slice_at(bounds, hole, &slices, event.position))
-                                    .flatten();
-                                // Clear in capture so moving directly to another chart still
-                                // clears this one if the new chart consumes the bubble event.
-                                if phase == DispatchPhase::Capture && active.is_some() {
-                                    return;
-                                }
-                                if *hover.read(cx) != active {
-                                    hover.update(cx, |value, cx| {
-                                        *value = active;
-                                        cx.notify();
-                                    });
-                                }
-                                if active.is_some() {
-                                    cx.stop_propagation();
-                                }
+                            let move_hover = paint_hover.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, window, cx| {
+                                    let active = hitbox
+                                        .is_hovered(window)
+                                        .then(|| {
+                                            pie_slice_at(
+                                                bounds,
+                                                hole,
+                                                &paint_slices,
+                                                event.position,
+                                            )
+                                        })
+                                        .flatten()
+                                        .map(|index| PointerHover {
+                                            index: Some(index),
+                                            position: event.position,
+                                        })
+                                        .unwrap_or_default();
+                                    update_hover(&move_hover, active, cx);
+                                    if phase == DispatchPhase::Bubble && active.index.is_some() {
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            );
+                            let exit_hover = paint_hover;
+                            window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| {
+                                update_hover(&exit_hover, PointerHover::default(), cx);
                             });
                         },
                     )
                     .size_full(),
                 );
+            let mut tooltip = el_tooltip()
+                .id(ElementId::NamedChild(
+                    Arc::new(id.clone()),
+                    "slice-tooltip".into(),
+                ))
+                .trigger(TooltipTrigger::Focus)
+                .enterable(false)
+                .visible(hovered.index.is_some())
+                .placement(PopupPlacement::BottomStart)
+                .offset(12.)
+                .content(content.unwrap_or_else(|| div().into_any_element()));
+            if let Some(position) = hovered.index.map(|_| hovered.position) {
+                tooltip = tooltip.pointer_anchor(position);
+            }
             return root
-                .child(el_tooltip()
-                    .id(ElementId::NamedChild(id.clone().into(), "slice-tooltip".into()))
-                    .trigger(crate::TooltipTrigger::Focus)
-                    .enterable(false)
-                    .visible(content.is_some())
-                    .content(content.unwrap_or_default())
-                    .child(plot))
+                .child(tooltip.child(plot))
                 .children(legend.then_some(key));
         }
+
         let stacked = matches!(
             self.kind,
             Kind::Bar {
@@ -666,57 +1262,62 @@ impl RenderOnce for Chart {
         let Some(domain) = normalized_domain(&self.series, labels.len(), stacked) else {
             return root.child(empty());
         };
+        let tick_count = self.tick_count;
+        let scale = AxisScale::new(domain, tick_count);
         let secondary = self.secondary_line.as_ref().and_then(|(series, format)| {
-            if !matches!(self.kind, Kind::Bar { horizontal: false, .. }) {
+            if !matches!(
+                self.kind,
+                Kind::Bar {
+                    horizontal: false,
+                    ..
+                }
+            ) {
                 return None;
             }
             normalized_domain(std::slice::from_ref(series), labels.len(), false)
-                .map(|domain| (series, *format, domain))
+                .map(|domain| (series, *format, AxisScale::new(domain, tick_count)))
         });
-        let secondary_domain = secondary.map(|(_, _, domain)| domain);
-        let secondary_axis = secondary.map(|(_, format, domain)| (format, domain));
-        let key = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .children(self.series.iter().chain(secondary.map(|(series, _, _)| series)).enumerate().map(|(index, series)| {
-                legend_item(
-                    colors,
-                    series.color.map_or_else(
-                        || palette(colors, index),
-                        |color| accessible_color(colors, color),
-                    ),
-                    series.label.clone(),
-                )
-            }));
-        let hit_areas = div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .when(horizontal, |el| el.flex_col())
-            .children(labels.iter().enumerate().map(|(index, label)| {
-                let summary = category_summary(
-                    label,
-                    index,
-                    &self.series,
-                    format,
-                    secondary.map(|(series, format, _)| (series, format)),
-                );
-                div().flex_1().min_w_0().min_h_0().child(
-                    el_tooltip()
-                        .id(("chart-value", index))
-                        .content(summary.clone())
-                        .child(
-                            div()
-                                .id(("chart-point", index))
-                                .size_full()
-                                .aria_label(summary),
-                        ),
-                )
-            }));
+        let key = div().flex().flex_wrap().gap(px(8.)).children(
+            self.series
+                .iter()
+                .chain(secondary.as_ref().map(|(series, _, _)| *series))
+                .enumerate()
+                .map(|(index, series)| {
+                    legend_item(
+                        colors,
+                        series_color(colors, &self, index, series),
+                        series.label.clone(),
+                    )
+                }),
+        );
+        let hover = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(id.clone()), "value-hover".into()),
+            cx,
+            |_, _| PointerHover::default(),
+        );
+        let hovered = *hover.read(cx);
+        let content = hovered.index.and_then(|index| {
+            let label = labels.get(index)?.clone();
+            Some(category_tooltip_content(
+                colors,
+                &self,
+                label,
+                index,
+                secondary
+                    .as_ref()
+                    .map(|(series, format, _)| (*series, *format)),
+            ))
+        });
+        let axis_formatter = self.resolved_axis_formatter();
+        let axis_label_color = self.axis_label_color.unwrap_or(colors.text_secondary);
+        let secondary_formatter = secondary.as_ref().map(|(_, format, _)| *format);
+        let secondary_scale = secondary.as_ref().map(|(_, _, scale)| scale.clone());
+        let paint_scale = scale.clone();
+        let paint_secondary = secondary_scale.clone();
+        let paint_hover = hover.clone();
         let plot = div()
             .relative()
-            .when(secondary_domain.is_some(), |plot| {
+            .when(secondary_scale.is_some(), |plot| {
                 plot.debug_selector(|| "native-chart-combined-plot".into())
             })
             .h(px(height))
@@ -724,14 +1325,65 @@ impl RenderOnce for Chart {
             .min_w_0()
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        paint_cartesian(window, bounds, domain, secondary_domain, &self, colors)
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, cx| {
+                        paint_cartesian(
+                            window,
+                            bounds,
+                            &paint_scale,
+                            paint_secondary.as_ref(),
+                            &self,
+                            colors,
+                            Some(*paint_hover.read(cx)).filter(|hover| hover.index.is_some()),
+                        );
+                        let count = self.labels.len();
+                        let horizontal = matches!(
+                            self.kind,
+                            Kind::Bar {
+                                horizontal: true,
+                                ..
+                            }
+                        );
+                        let move_hover = paint_hover.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            let active = hitbox
+                                .is_hovered(window)
+                                .then(|| category_at(bounds, count, event.position, horizontal))
+                                .flatten()
+                                .map(|index| PointerHover {
+                                    index: Some(index),
+                                    position: event.position,
+                                })
+                                .unwrap_or_default();
+                            update_hover(&move_hover, active, cx);
+                            if phase == DispatchPhase::Bubble && active.index.is_some() {
+                                cx.stop_propagation();
+                            }
+                        });
+                        let exit_hover = paint_hover;
+                        window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| {
+                            update_hover(&exit_hover, PointerHover::default(), cx);
+                        });
                     },
                 )
                 .size_full(),
-            )
-            .child(hit_areas);
+            );
+        let mut tooltip = el_tooltip()
+            .id(ElementId::NamedChild(
+                Arc::new(id.clone()),
+                "value-tooltip".into(),
+            ))
+            .trigger(TooltipTrigger::Focus)
+            .enterable(false)
+            .visible(hovered.index.is_some())
+            .placement(PopupPlacement::BottomStart)
+            .offset(12.)
+            .content(content.unwrap_or_else(|| div().into_any_element()));
+        if let Some(position) = hovered.index.map(|_| hovered.position) {
+            tooltip = tooltip.pointer_anchor(position);
+        }
+        let plot = tooltip.child(plot);
+
         let axis_label = |text: SharedString| {
             div()
                 .min_w_0()
@@ -739,7 +1391,7 @@ impl RenderOnce for Chart {
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .text_size(px(tokens::font_size::EXTRA_SMALL))
-                .text_color(colors.text_regular)
+                .text_color(axis_label_color)
                 .child(text)
         };
         let chart = if horizontal {
@@ -763,20 +1415,24 @@ impl RenderOnce for Chart {
             // Reserve half a label above and below the grid so the label
             // centers, including both endpoints, match the painted ticks.
             let tick_height = px(16.);
-            let axis = |(low, high, norm): Domain, format: ValueFormatter, right: bool| {
+            let axis = |scale: &AxisScale, formatter: Option<ValueFormatter>, right: bool| {
                 div()
                     .flex()
                     .flex_col()
                     .justify_between()
                     .h(px(height) + tick_height)
-                    .children((0..=4).map(|tick| {
-                        let value = (high - (high - low) * f64::from(tick) / 4.) * norm;
-                        axis_label(format(value.clamp(-f64::MAX, f64::MAX)).into())
+                    .children(scale.ticks.iter().rev().enumerate().map(|(tick, value)| {
+                        let text = format_axis_value(*value, scale.decimals, formatter);
+                        let label = axis_label(text.into())
                             .h(tick_height)
-                            .line_height(tick_height)
-                            .when(right, |label| {
-                                label.debug_selector(move || format!("native-chart-secondary-tick-{tick}"))
+                            .line_height(tick_height);
+                        if right {
+                            label.debug_selector(move || {
+                                format!("native-chart-secondary-tick-{tick}")
                             })
+                        } else {
+                            label
+                        }
                     }))
             };
             let max_labels = 7;
@@ -785,7 +1441,7 @@ impl RenderOnce for Chart {
                 .w_full()
                 .flex()
                 .gap(px(6.))
-                .child(axis(domain, format, false))
+                .child(axis(&scale, axis_formatter, false))
                 .child(
                     div()
                         .flex_1()
@@ -802,14 +1458,16 @@ impl RenderOnce for Chart {
                             },
                         ))),
                 )
-                .children(secondary_axis.map(|(format, domain)| {
-                    axis(domain, format, true).debug_selector(|| "native-chart-secondary-axis".into())
+                .children(secondary_scale.map(|scale| {
+                    axis(&scale, secondary_formatter, true)
+                        .debug_selector(|| "native-chart-secondary-axis".into())
                 }))
         };
         root.child(chart).children(legend.then_some(key))
     }
 }
 
+#[cfg(test)]
 fn category_summary(
     label: &str,
     index: usize,
@@ -818,7 +1476,10 @@ fn category_summary(
     secondary: Option<(&ChartSeries, ValueFormatter)>,
 ) -> String {
     let mut summary = label.to_owned();
-    let values = series.iter().map(|series| (series, format)).chain(secondary);
+    let values = series
+        .iter()
+        .map(|series| (series, format))
+        .chain(secondary);
     for (series, format) in values {
         if let Some(value) = series.value(index) {
             summary.push_str(" · ");
@@ -865,7 +1526,10 @@ mod tests {
     #[test]
     fn combined_plot_keeps_counts_and_percentages_on_independent_scales() {
         let counts = [ChartSeries::new("Requests", [6000., 3000.])];
-        let rates = [ChartSeries::with_gaps("Errors", [Some(2.), None, Some(100.)])];
+        let rates = [ChartSeries::with_gaps(
+            "Errors",
+            [Some(2.), None, Some(100.)],
+        )];
         assert_eq!(normalized_domain(&counts, 2, false), Some((0., 1., 6000.)));
         assert_eq!(normalized_domain(&rates, 2, false), Some((0., 1., 2.)));
         assert_eq!(rates[0].value(1), None);
@@ -888,6 +1552,54 @@ mod tests {
     }
 
     #[test]
+    fn axis_ticks_use_nice_values_and_consistent_precision() {
+        let counts = AxisScale::new((0., 1., 20.), 4);
+        assert_eq!(counts.ticks, [0., 5., 10., 15., 20.]);
+        assert_eq!(counts.decimals, 0);
+        let labels = counts
+            .ticks
+            .iter()
+            .map(|value| format_axis_value(*value, counts.decimals, None))
+            .collect::<Vec<_>>();
+        assert_eq!(labels, ["0", "5", "10", "15", "20"]);
+
+        let rates = AxisScale::new((0., 0.58, 1.), 4);
+        assert_eq!(rates.decimals, 1);
+        let labels = rates
+            .ticks
+            .iter()
+            .map(|value| format_axis_value(*value, rates.decimals, None))
+            .collect::<Vec<_>>();
+        assert_eq!(labels, ["0.0", "0.2", "0.4", "0.6"]);
+    }
+
+    #[test]
+    fn default_tooltip_values_drop_float_noise() {
+        assert_eq!(default_value_format(12.), "12");
+        assert_eq!(default_value_format(12.345_678_9), "12.3457");
+        assert_eq!(default_value_format(0.1 + 0.2), "0.3");
+        assert_eq!(default_value_format(-0.), "0");
+    }
+
+    #[test]
+    fn palettes_follow_the_theme_and_keep_explicit_overrides() {
+        let chart = el_line_chart();
+        let light = palette_color(Theme::light().colors(), &chart, 0);
+        let dark = palette_color(Theme::dark().colors(), &chart, 0);
+        assert_ne!(light, dark);
+
+        let custom: Hsla = gpui::rgb(0xf2_4d4d).into();
+        let chart = el_line_chart().palette([custom]);
+        assert_eq!(palette_color(Theme::light().colors(), &chart, 0), custom);
+    }
+
+    #[test]
+    fn all_zero_series_keep_a_readable_domain() {
+        let input = [ChartSeries::new("Flat", [0., 0., 0.])];
+        assert_eq!(normalized_domain(&input, 3, false), Some((0., 1., 1.)));
+    }
+
+    #[test]
     fn pie_hit_testing_matches_the_painted_sectors_and_hole() {
         let bounds = Bounds::new(point(px(50.), px(30.)), size(px(240.), px(200.)));
         let center = bounds.center();
@@ -905,8 +1617,17 @@ mod tests {
     #[test]
     fn chart_marks_keep_contrast_with_host_surface_and_transparent_overrides() {
         for (theme, surface) in [(Theme::light(), 0x141414), (Theme::dark(), 0xf8f8f8)] {
-            let colors = theme.high_contrast(true).surface_color(gpui::rgb(surface)).colors();
-            let mark = accessible_color(colors, Hsla { a: 0., ..colors.surface });
+            let colors = theme
+                .high_contrast(true)
+                .surface_color(gpui::rgb(surface))
+                .colors();
+            let mark = accessible_color(
+                colors,
+                Hsla {
+                    a: 0.,
+                    ..colors.surface
+                },
+            );
             assert_eq!(mark.a, 1.);
             assert!(SemanticColors::contrast_ratio(mark, colors.surface) >= 3.);
         }

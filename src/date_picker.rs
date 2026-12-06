@@ -1579,7 +1579,7 @@ fn render_range_field(
         .borderless(true)
         .disabled(disabled)
         .readonly(readonly)
-        .on_mouse_down_filter({
+        .onmousedown({
             let state = state.clone();
             move |_, window, cx| {
                 // Input consumes the click after placing its caret. Open here,
@@ -1940,7 +1940,7 @@ impl RenderOnce for DatePicker {
                 let state = state.clone();
                 move |reported, _, cx| state.update(cx, |state, _| state.accept_input(reported))
             })
-            .on_mouse_down_filter({
+            .onmousedown({
                 let state = state.clone();
                 move |_, window, cx| {
                     if !disabled && !readonly {

@@ -18,6 +18,17 @@ use style::{Paint, Palette};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+fn is_han(character: char) -> bool {
+    matches!(
+        character,
+        '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{20000}'..='\u{2ffff}'
+            | '\u{30000}'..='\u{323af}'
+    )
+}
+
 /// Creates a Button with the default Element Plus type, size and shape.
 ///
 /// A call-site ID is provided by default. Set an explicit [`Button::id`] for
@@ -346,19 +357,38 @@ impl RenderOnce for Button {
             self.icon
         };
         let accessibility_label = self.accessibility_label.or_else(|| self.label.clone());
+        let cjk_label = self
+            .label
+            .as_ref()
+            .is_some_and(|label| label.chars().any(is_han));
         let content = self.content.or_else(|| {
             self.label.map(|label| {
                 if self.auto_insert_space {
                     let mut chars = label.chars();
-                    let is_han = |ch| matches!(ch, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2ffff}' | '\u{30000}'..='\u{323af}');
                     if let (Some(a), Some(b), None) = (chars.next(), chars.next(), chars.next())
-                        && is_han(a) && is_han(b)
+                        && is_han(a)
+                        && is_han(b)
                     {
                         return format!("{a} {b}").into_any_element();
                     }
                 }
                 label.into_any_element()
             })
+        });
+        // Chinese fallback fonts render one pixel low against the centered line
+        // box. Offset only the label so icons and the button frame keep
+        // centering.
+        let content = content.map(|content| {
+            if cjk_label {
+                div()
+                    .debug_selector(|| "button-cjk-content".into())
+                    .relative()
+                    .top(px(-1.))
+                    .child(content)
+                    .into_any_element()
+            } else {
+                content
+            }
         });
         let circle = self.shape == ButtonShape::Circle && !link;
         let radius = px(metrics.radius);
@@ -605,6 +635,36 @@ mod tests {
         let danger = view.debug_bounds("danger-small").expect("danger button");
         assert_eq!(default.size.height, danger.size.height);
         assert_eq!(default.top(), danger.top());
+    }
+
+    #[gpui::test]
+    fn chinese_labels_are_nudged_up_without_moving_latin_labels(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .debug_selector(|| "cjk-button".into())
+                            .child(Button::new("cjk-button").label("确定")),
+                    )
+                    .child(Button::new("latin-button").label("OK"))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(300.), px(200.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let button = view.debug_bounds("cjk-button").expect("cjk button");
+        let content = view
+            .debug_bounds("button-cjk-content")
+            .expect("cjk content wrapper");
+        assert!(content.center().y < button.center().y);
+        assert!(is_han('确') && is_han('定'));
+        assert!(!is_han('O') && !is_han('K'));
     }
 
     #[gpui::test]

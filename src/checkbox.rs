@@ -526,6 +526,7 @@ pub struct CheckboxGroup {
     direction: Option<Direction>,
     size: Option<CheckboxSize>,
     disabled: Option<bool>,
+    wrap: bool,
     border: Option<bool>,
     active_color: Option<Hsla>,
     inactive_color: Option<Hsla>,
@@ -556,6 +557,12 @@ impl CheckboxGroup {
     }
     pub fn vertical(self) -> Self {
         self.direction(Direction::Vertical)
+    }
+
+    /// Lets a horizontal group wrap instead of overflowing a narrow host.
+    pub fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
+        self
     }
 
     /// Sets the size of every checkbox that does not choose its own.
@@ -773,6 +780,7 @@ impl CheckboxGroup {
 impl RenderOnce for CheckboxGroup {
     fn render(mut self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let direction = self.direction.unwrap_or(Direction::Horizontal);
+        let wrap = self.wrap;
         // Connected button groups join their items; plain groups keep the
         // upstream 30px spacing.
         let gap = self.gap.unwrap_or(if self.button { 0. } else { 30. });
@@ -788,6 +796,9 @@ impl RenderOnce for CheckboxGroup {
         let group = div()
             .flex()
             .flex_none()
+            .when(direction == Direction::Horizontal && wrap, |el| {
+                el.flex_wrap()
+            })
             .when(direction == Direction::Vertical, |el| el.flex_col())
             .gap(px(gap))
             .when(button, |el| {

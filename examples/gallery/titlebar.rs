@@ -114,6 +114,7 @@ impl Gallery {
             );
         let bar = el_titlebar()
             .id("gallery-titlebar")
+            .bottom_shadow(true)
             .left(left)
             .right(tools)
             .onclose(|_, window, _| window.remove_window());

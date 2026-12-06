@@ -29,7 +29,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, BoxShadow, CursorStyle, ElementId, Entity, FocusHandle, IntoElement,
+    AnyElement, App, BoxShadow, CursorStyle, ElementId, Entity, FocusHandle, Hsla, IntoElement,
     KeyDownEvent, RenderOnce, SharedString, Window, div, prelude::*, px,
 };
 
@@ -106,7 +106,11 @@ pub struct SettingsList {
     items: Vec<SettingsItem>,
     onreorder: Option<ReorderHandler>,
     font_size: Option<f32>,
+    description_font_size: Option<f32>,
     radius: Option<f32>,
+    background: Option<Hsla>,
+    hover: Option<Hsla>,
+    border: Option<Hsla>,
 }
 
 impl Default for SettingsList {
@@ -126,7 +130,11 @@ impl SettingsList {
             items: Vec::new(),
             onreorder: None,
             font_size: None,
+            description_font_size: None,
             radius: None,
+            background: None,
+            hover: None,
+            border: None,
         }
     }
 
@@ -148,9 +156,36 @@ impl SettingsList {
         self
     }
 
+    /// Overrides the row description size; it defaults to one pixel under the
+    /// title size.
+    pub fn description_font_size(mut self, size: f32) -> Self {
+        self.description_font_size = (size.is_finite() && size > 0.).then_some(size);
+        self
+    }
+
     /// Overrides the card corner radius.
     pub fn radius(mut self, radius: f32) -> Self {
         self.radius = (radius.is_finite() && radius >= 0.).then_some(radius);
+        self
+    }
+
+    /// Overrides the list surface. Hosts that place lists on an elevated page
+    /// use a fill step rather than the default white surface.
+    pub fn background_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.background = Some(color.into());
+        self
+    }
+
+    /// Overrides the row hover and drag-target fill. It must stay visible
+    /// against a custom [`Self::background_color`].
+    pub fn hover_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.hover = Some(color.into());
+        self
+    }
+
+    /// Overrides the list border, its header divider, and its row dividers.
+    pub fn border_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.border = Some(color.into());
         self
     }
 
@@ -197,6 +232,9 @@ impl RenderOnce for SettingsList {
         let header_action = self.header_action;
         let onreorder = self.onreorder;
         let reorder_enabled = onreorder.is_some();
+        let background = self.background;
+        let row_hover = self.hover.unwrap_or(colors.surface_muted);
+        let border = self.border.unwrap_or(colors.border_light);
         let order: Rc<Vec<SharedString>> = Rc::new(
             self.items
                 .iter()
@@ -215,8 +253,8 @@ impl RenderOnce for SettingsList {
             .w_full()
             .rounded(px(self.radius.unwrap_or(tokens::radius::BASE)))
             .border_1()
-            .border_color(colors.border_light)
-            .bg(colors.surface)
+            .border_color(border)
+            .bg(background.unwrap_or(colors.surface))
             .overflow_hidden();
 
         if title.is_some() || header_action.is_some() {
@@ -228,7 +266,7 @@ impl RenderOnce for SettingsList {
                 .px(px(ROW_PADDING_X))
                 .py(px(8.))
                 .border_b_1()
-                .border_color(colors.border_light);
+                .border_color(border);
             header = match title {
                 Some(title) => header.child(
                     div()
@@ -258,6 +296,9 @@ impl RenderOnce for SettingsList {
             .flex_col();
         let count = self.items.len();
         let font_size = self.font_size.unwrap_or(tokens::font_size::BASE);
+        let description_font_size = self
+            .description_font_size
+            .unwrap_or((font_size - 1.).max(10.));
         for (index, item) in self.items.into_iter().enumerate() {
             let key = item.key.clone();
             let expanded = item
@@ -276,7 +317,10 @@ impl RenderOnce for SettingsList {
                 onreorder.as_ref(),
                 locale,
                 colors,
+                row_hover,
+                border,
                 font_size,
+                description_font_size,
                 window,
                 cx,
             ));
@@ -300,7 +344,10 @@ fn render_row(
     onreorder: Option<&ReorderHandler>,
     locale: Locale,
     colors: SemanticColors,
+    row_hover: Hsla,
+    row_border: Hsla,
     font_size: f32,
+    description_font_size: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -435,7 +482,7 @@ fn render_row(
         copy = copy.child(
             div()
                 .min_w_0()
-                .text_size(px((font_size - 1.).max(10.)))
+                .text_size(px(description_font_size))
                 .text_color(if disabled {
                     colors.text_disabled
                 } else {
@@ -486,7 +533,7 @@ fn render_row(
                 let preview = title.clone();
                 handle = handle
                     .cursor(CursorStyle::OpenHand)
-                    .hover(move |style| style.bg(colors.surface_muted))
+                    .hover(move |style| style.bg(row_hover))
                     .on_drag(
                         SettingsDrag {
                             list: drag_token,
@@ -548,14 +595,12 @@ fn render_row(
         .flex()
         .flex_col()
         .border_b_1()
-        .border_color(colors.border_light)
+        .border_color(row_border)
         .when(index.saturating_add(1) >= count, |el| el.border_b_0())
-        .when(!disabled, |el| {
-            el.hover(move |style| style.bg(colors.surface_muted))
-        })
+        .when(!disabled, |el| el.hover(move |style| style.bg(row_hover)))
         .when(focusable, |el| {
             el.focus_visible(move |style| {
-                style.bg(colors.surface_muted).shadow(vec![BoxShadow {
+                style.bg(row_hover).shadow(vec![BoxShadow {
                     color: colors.focus,
                     offset: gpui::point(px(0.), px(0.)),
                     blur_radius: px(0.),
@@ -643,7 +688,7 @@ fn render_row(
                 let after = source
                     .zip(target)
                     .is_some_and(|(source, target)| source < target);
-                let style = style.bg(colors.surface_muted);
+                let style = style.bg(row_hover);
                 let style = if after {
                     style.border_b_2()
                 } else {
@@ -831,6 +876,29 @@ mod tests {
         assert_eq!(item.expanded, Some(true));
         assert!(item.onexpand.is_some());
         assert!(item.disabled);
+    }
+
+    #[test]
+    fn surface_and_hover_overrides_are_opt_in() {
+        let default = SettingsList::new();
+        assert!(default.background.is_none());
+        assert!(default.hover.is_none());
+        assert!(default.border.is_none());
+        assert!(default.description_font_size.is_none());
+        assert_eq!(default.radius, None);
+
+        let custom = SettingsList::new()
+            .background_color(gpui::rgb(0xe7e7e6))
+            .hover_color(gpui::rgb(0xefefef))
+            .border_color(gpui::rgb(0xe2e2e0))
+            .description_font_size(10.)
+            .radius(8.);
+        assert!(custom.background.is_some());
+        assert!(custom.hover.is_some());
+        assert!(custom.border.is_some());
+        assert_eq!(custom.description_font_size, Some(10.));
+        assert_eq!(custom.radius, Some(8.));
+        assert_eq!(SettingsList::new().radius(f32::NAN).radius, None);
     }
 
     #[test]

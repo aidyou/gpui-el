@@ -78,6 +78,10 @@ pub struct Tooltip {
     show_after: Duration,
     hide_after: Duration,
     auto_close: Duration,
+    /// Places the popup at a window-space point instead of the trigger bounds.
+    /// Owners that track a pointer (for example charts) pass the latest cursor
+    /// position with [`Tooltip::pointer_anchor`].
+    pointer_anchor: Option<gpui::Point<Pixels>>,
     accessibility_label: Option<SharedString>,
     /// Focusable trigger/container for [`TooltipTrigger::Focus`].
     focus_handle: Option<FocusHandle>,
@@ -123,6 +127,7 @@ impl Default for Tooltip {
             show_after: Duration::from_millis(100),
             hide_after: Duration::from_millis(200),
             auto_close: Duration::ZERO,
+            pointer_anchor: None,
             accessibility_label: None,
             focus_handle: None,
             content_focus: None,
@@ -258,6 +263,15 @@ impl Tooltip {
 
     pub fn auto_close(mut self, duration: Duration) -> Self {
         self.auto_close = duration;
+        self
+    }
+
+    /// Anchors the popup to a window-space point instead of the trigger's
+    /// bounds. Pair it with [`Tooltip::visible`] when the owner tracks the
+    /// pointer itself; the value is used on every render, so the popup follows
+    /// the latest position.
+    pub fn pointer_anchor(mut self, position: gpui::Point<Pixels>) -> Self {
+        self.pointer_anchor = Some(position);
         self
     }
 
@@ -843,7 +857,8 @@ impl RenderOnce for Tooltip {
             };
         }
         if open && let Some(target) = state.read(cx).target_bounds {
-            let target = state.read(cx).pointer_anchor.map_or(target, |position| {
+            let anchor = self.pointer_anchor.or(state.read(cx).pointer_anchor);
+            let target = anchor.map_or(target, |position| {
                 Bounds::new(position, gpui::size(px(0.), px(0.)))
             });
             let viewport = window.viewport_size();
@@ -1044,6 +1059,15 @@ mod tests {
         assert_eq!(
             Tooltip::default().show_after(Duration::ZERO).show_after,
             Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn pointer_anchor_keeps_the_requested_window_position() {
+        let anchor = gpui::point(px(42.), px(84.));
+        assert_eq!(
+            Tooltip::default().pointer_anchor(anchor).pointer_anchor,
+            Some(anchor)
         );
     }
 

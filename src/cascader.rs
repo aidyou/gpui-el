@@ -891,7 +891,7 @@ impl RenderOnce for Cascader {
                     state.update(cx, |state, cx| state.accept_input(reported, window, cx))
                 }
             })
-            .on_mouse_down_filter({
+            .onmousedown({
                 let state = state.clone();
                 move |_, window, cx| {
                     if !disabled {

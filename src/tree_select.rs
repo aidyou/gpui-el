@@ -686,7 +686,7 @@ impl RenderOnce for TreeSelect {
                 let state = state.clone();
                 move |reported, _, cx| state.update(cx, |state, _| state.accept_input(reported))
             })
-            .on_mouse_down_filter({
+            .onmousedown({
                 let state = state.clone();
                 move |_, window, cx| {
                     if !disabled {

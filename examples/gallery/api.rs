@@ -317,6 +317,12 @@ const SETTINGS_LIST: &[Row] = &[
         "为每行提供唯一稳定键，可添加说明、左侧图标或头像，以及右侧控件。",
     ),
     (
+        "background_color, hover_color, border_color, description_font_size, radius",
+        "Hsla / Hsla / Hsla / f32 / f32 · theme",
+        "Override the grouped surface, row hover fill, hairlines, description size, and corner radius for host panes that sit on a custom background.",
+        "当宿主面板使用自定义背景时，覆盖分组底色、行悬停填充、细线、说明字号与圆角。",
+    ),
+    (
         "SettingsItem::details, expanded, disabled",
         "IntoElement / bool / bool · none / uncontrolled / false",
         "Add a disclosure region. Passing expanded controls its state. Disabled blocks disclosure and reordering; the host controls any embedded actions separately.",
@@ -367,6 +373,12 @@ const CARD: &[Row] = &[
         "f32 / Option<f32> · 20 / —",
         "Set region padding in logical pixels and optionally cap the scrolling body height.",
         "设置区域逻辑像素内边距，并可选择限制可滚动正文高度。",
+    ),
+    (
+        "background_color, border_color, radius",
+        "Hsla / Hsla / f32 · theme",
+        "Override the card surface, hairline, and corner radius for host panes that sit on a custom background.",
+        "当宿主面板使用自定义背景时，覆盖卡片底色、细线与圆角。",
     ),
     (
         "shadow, always_shadow, hover_shadow, never_shadow",
@@ -1805,8 +1817,8 @@ const INPUT: &[Row] = &[
     (
         "clearable",
         "bool · false",
-        "Adds a clear button at the right edge, shown on focus or by hovering it.",
-        "在右缘添加清空按钮，聚焦或悬停该按钮时显示。",
+        "Adds a clear button at the right edge, shown on focus or by hovering it. A readonly field keeps the button so the host can clear a picker value.",
+        "在右缘添加清空按钮，聚焦或悬停该按钮时显示。只读字段仍保留该按钮，供宿主清空选择值。",
     ),
     (
         "password, show_password",
@@ -1857,6 +1869,12 @@ const INPUT_EVENTS: &[Row] = &[
         "&mut Window, &mut App",
         "The field gained or lost focus.",
         "字段获得或失去焦点。",
+    ),
+    (
+        "onmousedown",
+        "&MouseDownEvent, &mut Window, &mut App -> bool",
+        "Intercepts a press before the field takes focus; return true to consume it, such as arming a shortcut recorder.",
+        "在字段获得焦点前拦截按下事件；返回 true 表示已消费，例如开始录制快捷键。",
     ),
     (
         "onclear",
@@ -3350,6 +3368,12 @@ const CHECKBOX_GROUP: &[Row] = &[
         "按行或列排列子项。",
     ),
     (
+        "wrap",
+        "bool · false",
+        "Let a horizontal group wrap onto more lines when the host is narrow instead of overflowing it.",
+        "横向分组在宿主过窄时自动换行，避免溢出。",
+    ),
+    (
         "gap",
         "f32 · 30",
         "The space between siblings, from upstream's margin-right.",
@@ -3801,10 +3825,10 @@ const TITLEBAR: &[Row] = &[
         "构建自绘窗口标题栏，提供可拖动的左/中插槽与受保护的右侧工具插槽；组件跟随明暗主题。",
     ),
     (
-        "TitleBar::height, show_controls, native_controls, draggable, window_radius, glass",
+        "TitleBar::height, show_controls, native_controls, draggable, window_radius, glass, bottom_shadow",
         "f32 / bool / u32 · 28 (macOS) / 32 (Windows) / 40 (other)",
-        "Set the bar height, platform controls, drag behavior, integer top-corner radius (`0` keeps native square corners), and translucent material. `native_controls(false)` keeps app-drawn buttons on Windows so close can run a host handler such as hide-to-tray. Glass needs a blurred window background.",
-        "设置高度、平台控件、拖动行为、整数顶部圆角（`0` 保留原生方角）与半透明材质。`native_controls(false)` 在 Windows 保留自绘按钮，使关闭可以执行隐藏到托盘等宿主逻辑。玻璃效果需要模糊窗口背景。",
+        "Set the bar height, platform controls, drag behavior, integer top-corner radius (`0` keeps native square corners), translucent material, and an optional 3px downward shadow. `native_controls(false)` keeps app-drawn buttons on Windows so close can run a host handler such as hide-to-tray. Glass needs a blurred window background.",
+        "设置高度、平台控件、拖动行为、整数顶部圆角（`0` 保留原生方角）、半透明材质与可选的 3px 向下阴影。`native_controls(false)` 在 Windows 保留自绘按钮，使关闭可以执行隐藏到托盘等宿主逻辑。玻璃效果需要模糊窗口背景。",
     ),
     (
         "background, border_color, content_inset, center_flex",

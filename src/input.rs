@@ -795,7 +795,9 @@ impl Input {
         self
     }
 
-    pub(crate) fn on_mouse_down_filter(
+    /// Intercepts a press before the field takes focus. Return `true` to
+    /// consume the press, for example to arm an external capture mode.
+    pub fn onmousedown(
         mut self,
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) -> bool + 'static,
     ) -> Self {
@@ -2117,7 +2119,9 @@ impl RenderOnce for Input {
                     .into_any_element(),
             );
         }
-        if clearable && !disabled && !readonly {
+        // A readonly field can still be cleared by the host, matching the web
+        // `clearable` control on a readonly input.
+        if clearable && !disabled {
             suffix_items.push(
                 div()
                     .id(ElementId::NamedChild(Arc::new(id.clone()), "clear".into()))
@@ -2138,7 +2142,7 @@ impl RenderOnce for Input {
                         move |_event, window, cx| {
                             cx.stop_propagation();
                             let props = state.read(cx).props.borrow().clone();
-                            if props.disabled || props.readonly || props.value.is_empty() {
+                            if props.disabled || props.value.is_empty() {
                                 return;
                             }
                             let focus = state.read(cx).focus.clone();

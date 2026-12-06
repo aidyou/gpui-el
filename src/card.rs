@@ -6,7 +6,8 @@
 //! vertical scrolling; an ordinary card leaves scrolling to its container.
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use crate::{Locale, Theme, tokens};
@@ -40,6 +41,9 @@ pub struct Card {
     padding: f32,
     body_max_height: Option<f32>,
     shadow: CardShadow,
+    background: Option<Hsla>,
+    border: Option<Hsla>,
+    radius: Option<f32>,
     accessibility_label: Option<SharedString>,
 }
 
@@ -65,6 +69,9 @@ impl Card {
             padding: 16.,
             body_max_height: None,
             shadow: CardShadow::Always,
+            background: None,
+            border: None,
+            radius: None,
             accessibility_label: None,
         }
     }
@@ -122,6 +129,25 @@ impl Card {
         self
     }
 
+    /// Overrides the card surface. Hosts that group cards on an elevated page
+    /// use a fill step rather than the default white surface.
+    pub fn background_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.background = Some(color.into());
+        self
+    }
+
+    /// Overrides the card border and its header/footer dividers.
+    pub fn border_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.border = Some(color.into());
+        self
+    }
+
+    /// Overrides the card corner radius in logical pixels.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = (radius.is_finite() && radius >= 0.).then_some(radius);
+        self
+    }
+
     pub fn shadow(mut self, shadow: CardShadow) -> Self {
         self.shadow = shadow;
         self
@@ -162,6 +188,7 @@ impl RenderOnce for Card {
         // text title and a 32 LP action row from inflating the card.
         let region_vertical = 8.;
         let shadow = theme.shadow_light();
+        let border = self.border.unwrap_or(colors.border_light);
         let mut root = div()
             .id(self.id.clone())
             .debug_selector(|| "card".into())
@@ -169,10 +196,10 @@ impl RenderOnce for Card {
             .aria_label(self.accessible_name(locale))
             .flex()
             .flex_col()
-            .rounded(px(tokens::radius::BASE))
+            .rounded(px(self.radius.unwrap_or(tokens::radius::BASE)))
             .border_1()
-            .border_color(colors.border_light)
-            .bg(colors.surface)
+            .border_color(border)
+            .bg(self.background.unwrap_or(colors.surface))
             .text_color(colors.text_primary)
             .overflow_hidden();
         match self.shadow {
@@ -190,7 +217,7 @@ impl RenderOnce for Card {
                     .flex()
                     .items_center()
                     .border_b_1()
-                    .border_color(colors.border_light)
+                    .border_color(border)
                     .child(header),
             );
         } else if let Some(label) = self.header_label {
@@ -203,7 +230,7 @@ impl RenderOnce for Card {
                     .flex()
                     .items_center()
                     .border_b_1()
-                    .border_color(colors.border_light)
+                    .border_color(border)
                     .text_size(px(tokens::font_size::MEDIUM))
                     .line_height(px(22.))
                     .font_weight(tokens::FONT_WEIGHT_PRIMARY)
@@ -236,7 +263,7 @@ impl RenderOnce for Card {
                     .flex()
                     .items_center()
                     .border_t_1()
-                    .border_color(colors.border_light)
+                    .border_color(border)
                     .child(footer),
             );
         } else if let Some(label) = self.footer_label {
@@ -249,7 +276,7 @@ impl RenderOnce for Card {
                     .flex()
                     .items_center()
                     .border_t_1()
-                    .border_color(colors.border_light)
+                    .border_color(border)
                     .child(label),
             );
         }
@@ -269,6 +296,23 @@ mod tests {
         assert!(card.header.is_none());
         assert!(card.body.is_none());
         assert!(card.footer.is_none());
+    }
+
+    #[test]
+    fn surface_and_radius_overrides_are_opt_in() {
+        let default = el_card();
+        assert!(default.background.is_none());
+        assert!(default.border.is_none());
+        assert!(default.radius.is_none());
+
+        let custom = el_card()
+            .background_color(gpui::rgb(0xe7e7e6))
+            .border_color(gpui::rgb(0xe2e2e0))
+            .radius(8.);
+        assert!(custom.background.is_some());
+        assert!(custom.border.is_some());
+        assert_eq!(custom.radius, Some(8.));
+        assert_eq!(el_card().radius(-1.).radius, None);
     }
 
     #[gpui::test]

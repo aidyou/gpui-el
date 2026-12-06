@@ -72,6 +72,7 @@ pub struct TitleBar {
     native_controls: bool,
     draggable: bool,
     glass: bool,
+    bottom_shadow: bool,
     window_radius: u32,
     background: Option<Hsla>,
     border_color: Option<Hsla>,
@@ -100,6 +101,7 @@ impl TitleBar {
             native_controls: true,
             draggable: true,
             glass: false,
+            bottom_shadow: false,
             window_radius: tokens::radius::WINDOW as u32,
             background: None,
             border_color: None,
@@ -216,6 +218,16 @@ impl TitleBar {
     /// compositors.
     pub fn glass(mut self, glass: bool) -> Self {
         self.glass = glass;
+        self
+    }
+
+    /// Adds a 3 logical-pixel downward gradient shadow below the bar.
+    ///
+    /// The shadow is off by default and resolves from the active theme so it
+    /// stays visible in both light and dark appearances. It paints outside the
+    /// titlebar's declared height and does not consume pointer input.
+    pub fn bottom_shadow(mut self, enabled: bool) -> Self {
+        self.bottom_shadow = enabled;
         self
     }
 
@@ -462,6 +474,12 @@ fn window_button(
         .into_any_element()
 }
 
+fn titlebar_shadow_color(theme: &Theme) -> Hsla {
+    // A black fade reads on both surfaces: the light bar needs a faint edge,
+    // while the dark bar needs more opacity to separate it from the content.
+    Hsla::from(rgb(0)).opacity(if theme.dark { 0.55 } else { 0.12 })
+}
+
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
@@ -614,6 +632,23 @@ impl RenderOnce for TitleBar {
                 el.border_b_1()
                     .border_color(self.border_color.unwrap_or(colors.border_light))
             })
+            .when(self.bottom_shadow, |el| {
+                let shadow = titlebar_shadow_color(&theme);
+                el.child(gpui::deferred(
+                    div()
+                        .debug_selector(|| "titlebar-shadow".into())
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(self.height))
+                        .h(px(3.))
+                        .bg(gpui::linear_gradient(
+                            0.,
+                            gpui::linear_color_stop(shadow, 0.),
+                            gpui::linear_color_stop(shadow.opacity(0.), 1.),
+                        )),
+                ))
+            })
             .child(
                 div()
                     .id("titlebar-drag-area")
@@ -727,6 +762,37 @@ mod tests {
         assert!(view.debug_bounds("titlebar-left").is_some());
         assert!(view.debug_bounds("titlebar-center").is_some());
         assert!(view.debug_bounds("titlebar-right").is_some());
+        assert!(view.debug_bounds("titlebar-shadow").is_none());
+    }
+
+    #[gpui::test]
+    fn bottom_shadow_is_opt_in_and_starts_below_the_bar(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Shadowed;
+        impl gpui::Render for Shadowed {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_titlebar()
+                    .id("shadowed-titlebar")
+                    .height(40.)
+                    .bottom_shadow(true)
+                    .left("Title")
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Shadowed);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bar = view.debug_bounds("titlebar").expect("titlebar");
+        let shadow = view
+            .debug_bounds("titlebar-shadow")
+            .expect("titlebar shadow");
+        assert_eq!(shadow.size.height, px(3.));
+        assert_eq!(shadow.top(), bar.bottom());
+        assert_eq!(shadow.left(), bar.left());
+        assert_eq!(shadow.right(), bar.right());
+        assert_eq!(titlebar_shadow_color(&Theme::light()).a, 0.12);
+        assert_eq!(titlebar_shadow_color(&Theme::dark()).a, 0.55);
     }
 
     #[gpui::test]

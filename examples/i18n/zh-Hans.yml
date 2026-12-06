@@ -47,7 +47,7 @@ infinite_scroll_intro: 在接近滚动边界时加载更多数据，支持禁用
 table_intro: 用条纹、边框、固定表头和状态色展示类型化的行列数据。
 tag_intro: 用标签标记内容，或用可选择标签切换选中状态。
 menu_intro: 试用嵌套菜单、可折叠侧栏和横向菜单。
-titlebar_intro: 用左/中/右插槽构建自绘窗口标题栏，支持平台原生控件、拖动、双击缩放、圆角与明暗玻璃材质。
+titlebar_intro: 用左/中/右插槽构建自绘窗口标题栏，支持平台原生控件、拖动、双击缩放、圆角、明暗玻璃材质与可选 3px 向下阴影。
 breadcrumb_intro: 用分隔符、图标分隔符与链接项显示当前页面位置。
 dropdown_intro: 用悬停/点击/右键切换命令菜单，支持尺寸、分裂按钮与键盘导航。
 steps_intro: 用水平/垂直步骤、状态、描述、图标与连接线进度引导流程。
@@ -169,7 +169,7 @@ menu_page: Menu 菜单
 titlebar_page: TitleBar 标题栏
 titlebar_demo: 交互式标题栏
 titlebar_open: 打开标题栏窗口
-titlebar_demo_note: 在窗口内拖动标题栏、双击缩放、使用平台控件，并切换透明/不透明、圆角/直角、插槽、控件与拖动。
+titlebar_demo_note: 在窗口内拖动标题栏、双击缩放、使用平台控件，并切换透明/不透明、圆角/直角、插槽、控件、拖动与底部阴影。
 titlebar_left: 工作区
 titlebar_center: 居中
 titlebar_right: 工具

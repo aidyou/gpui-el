@@ -421,8 +421,12 @@ fn gallery_chart_page_draws_native_plots(cx: &mut gpui::TestAppContext) {
         assert!(bounds.size.width > px(0.));
         assert!(bounds.size.height >= px(220.));
     }
-    let axis = view.debug_bounds("native-chart-secondary-axis").expect("secondary axis");
-    let plot = view.debug_bounds("native-chart-combined-plot").expect("combined plot");
+    let axis = view
+        .debug_bounds("native-chart-secondary-axis")
+        .expect("secondary axis");
+    let plot = view
+        .debug_bounds("native-chart-combined-plot")
+        .expect("combined plot");
     assert!(axis.origin.x >= plot.origin.x + plot.size.width);
     assert_eq!(plot.size.height, px(220.));
     for (tick, selector) in [
@@ -431,16 +435,68 @@ fn gallery_chart_page_draws_native_plots(cx: &mut gpui::TestAppContext) {
         "native-chart-secondary-tick-2",
         "native-chart-secondary-tick-3",
         "native-chart-secondary-tick-4",
-    ].into_iter().enumerate() {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let label = view.debug_bounds(selector).expect(selector);
-        assert_eq!(label.center().y, plot.origin.y + plot.size.height * (tick as f32 / 4.));
+        assert_eq!(
+            label.center().y,
+            plot.origin.y + plot.size.height * (tick as f32 / 4.)
+        );
     }
-    let center = view.debug_bounds("native-pie-plot").expect("pie plot").center();
-    view.simulate_mouse_move(center + gpui::point(px(75.), px(0.)), None, Default::default());
+    let center = view
+        .debug_bounds("native-pie-plot")
+        .expect("pie plot")
+        .center();
+    view.simulate_mouse_move(
+        center + gpui::point(px(75.), px(0.)),
+        None,
+        Default::default(),
+    );
     view.update(|window, cx| window.draw(cx).clear(cx));
     view.update(|window, cx| window.draw(cx).clear(cx));
     assert!(view.debug_bounds("tooltip-popup").is_some());
     view.simulate_mouse_move(center, None, Default::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("tooltip-popup").is_none());
+}
+
+#[gpui::test]
+fn gallery_cartesian_tooltip_follows_pointer_and_hides_on_exit(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        let gallery = Gallery {
+            page: Page::Chart,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(1800.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let plot = view
+        .debug_bounds("native-chart-combined-plot")
+        .expect("combined plot");
+    view.simulate_mouse_move(plot.center(), None, Default::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let popup = view.debug_bounds("tooltip-popup").expect("tooltip popup");
+    assert!(popup.origin.x >= plot.center().x - px(1.));
+    assert!(popup.origin.y > plot.center().y);
+
+    let moved = plot.center() + gpui::point(px(40.), px(10.));
+    view.simulate_mouse_move(moved, None, Default::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let followed = view.debug_bounds("tooltip-popup").expect("tooltip popup");
+    assert!(followed.origin.x > popup.origin.x);
+    assert!(followed.origin.y > popup.origin.y);
+
+    view.simulate_mouse_move(
+        plot.origin - gpui::point(px(20.), px(0.)),
+        None,
+        Default::default(),
+    );
     view.update(|window, cx| window.draw(cx).clear(cx));
     assert!(view.debug_bounds("tooltip-popup").is_none());
 }

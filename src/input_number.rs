@@ -23,8 +23,8 @@
 use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, KeyUpEvent, MouseButton, RenderOnce,
-    SharedString, Task, TextAlign, Window, div, prelude::*, px, rgb,
+    AnyElement, App, CursorStyle, ElementId, FocusHandle, IntoElement, KeyUpEvent, MouseButton,
+    RenderOnce, SharedString, Task, TextAlign, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{FormHandle, FormValidateTrigger, Icon, InputSize, Locale, Theme, el_icon, el_input};
@@ -969,6 +969,7 @@ impl RenderOnce for InputNumber {
                 .w(px(height))
                 .bg(control_bg)
                 .text_color(control_color)
+                .cursor(CursorStyle::Arrow)
                 .track_focus(&focus)
                 .tab_stop(false)
                 .aria_label(label)
@@ -982,6 +983,7 @@ impl RenderOnce for InputNumber {
                 if direction > 0 {
                     control = control
                         .top(px(1.))
+                        .border_l_1()
                         .border_b_1()
                         .border_color(control_border)
                         .rounded_tr(px(4.));
@@ -1328,6 +1330,9 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         let increase = view.debug_bounds("input-number-increase").unwrap();
         let decrease = view.debug_bounds("input-number-decrease").unwrap();
+        assert_eq!(increase.left(), decrease.left());
+        assert_eq!(increase.right(), decrease.right());
+        assert_eq!(increase.bottom(), decrease.top());
         view.simulate_click(increase.center(), gpui::Modifiers::default());
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(*value.borrow(), Some(5.), "increase control");
