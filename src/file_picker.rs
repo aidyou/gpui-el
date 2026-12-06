@@ -751,7 +751,9 @@ impl Render for FilePickerDialog {
                     .flex_1()
                     .min_h_0()
                     .gap(px(8.))
-                    .when(window.viewport_size().width >= px(420.), |el| el.child(sidebar))
+                    .when(window.viewport_size().width >= px(420.), |el| {
+                        el.child(sidebar)
+                    })
                     .child(list),
             )
     }
@@ -859,14 +861,17 @@ fn search_entries(
                 continue;
             }
             let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             let is_dir = kind.is_dir() || (kind.is_symlink() && path.is_dir());
             // Do not recurse through symlinks: they can leave the search root or loop.
             if kind.is_dir() && depth < MAX_DEPTH {
                 pending.push_back((path.clone(), depth + 1));
             }
             if name.to_lowercase().contains(&needle)
-                && (is_dir || (mode == FilePickerMode::Files && matches_extension(&path, extensions)))
+                && (is_dir
+                    || (mode == FilePickerMode::Files && matches_extension(&path, extensions)))
             {
                 results.push(Entry {
                     name: relative_label(root, &path),
@@ -1150,7 +1155,9 @@ impl RenderOnce for FilePicker {
                 "Document"
             }))
             .onclick(move |_, window, cx| {
-                if native && open_native_picker(spec.clone(), native_title.clone(), width, window, cx) {
+                if native
+                    && open_native_picker(spec.clone(), native_title.clone(), width, window, cx)
+                {
                     return;
                 }
                 trigger_state.update(cx, |state, cx| {
@@ -1248,10 +1255,15 @@ fn open_native_picker(
     let dismiss = state.clone();
     let confirm = state.clone();
     let dialog = cx.new(|_| DialogWindowState::default());
-    let (width, height) = parent.display(cx).map_or((width, PICKER_HEIGHT), |display| {
-        let size = display.visible_bounds().size;
-        (width.min(f32::from(size.width)), PICKER_HEIGHT.min(f32::from(size.height)))
-    });
+    let (width, height) = parent
+        .display(cx)
+        .map_or((width, PICKER_HEIGHT), |display| {
+            let size = display.visible_bounds().size;
+            (
+                width.min(f32::from(size.width)),
+                PICKER_HEIGHT.min(f32::from(size.height)),
+            )
+        });
     el_dialog_window(dialog)
         .title(title)
         .size(width, height)
@@ -1313,11 +1325,16 @@ mod tests {
         let nested = temp.path().join("src").join("ui");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(nested.join("main.rs"), "fn main() {}").unwrap();
-        let entries = search_entries(temp.path(), "main", &["rs".into()], FilePickerMode::Files).unwrap();
+        let entries =
+            search_entries(temp.path(), "main", &["rs".into()], FilePickerMode::Files).unwrap();
         let entry = entries.iter().find(|entry| entry.name.ends_with("main.rs"));
         assert!(entry.is_some_and(|entry| !entry.is_dir));
         assert!(entry.unwrap().name.contains("src"));
-        assert_eq!(entries.len(), 1, "unmatched top-level folders are not results");
+        assert_eq!(
+            entries.len(),
+            1,
+            "unmatched top-level folders are not results"
+        );
     }
 
     #[gpui::test]
@@ -1358,7 +1375,8 @@ mod tests {
         let target = temp.path().join("projects").join("自动化");
         std::fs::create_dir_all(&target).unwrap();
         std::fs::write(temp.path().join("自动化.txt"), "x").unwrap();
-        let entries = search_entries(temp.path(), "自动化", &[], FilePickerMode::Directories).unwrap();
+        let entries =
+            search_entries(temp.path(), "自动化", &[], FilePickerMode::Directories).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, target);
         assert!(entries[0].is_dir);

@@ -5,16 +5,28 @@
 //! hover. Series colors default to a light/dark-aware categorical palette and
 //! can be overridden with [`Chart::palette`], [`ChartSeries::color`], or the
 //! axis/grid/crosshair color methods on [`Chart`].
+//!
+//! Legends can sit on any side, align start/center/end, and page vertically
+//! when they run out of room. Clicking a legend item toggles its series or pie
+//! slice. Pies can sort by value, merge their tail into one "Other" slice, and
+//! pop a slice outward with a short animation. Dense vertical bars keep a
+//! minimum bar width and expose a pannable data zoom with 1×–32× zoom controls.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, HitboxBehavior, Hsla,
-    MouseExitEvent, MouseMoveEvent, PathBuilder, Pixels, Point, RenderOnce, SharedString, Window,
-    canvas, div, fill, point, prelude::*, px, rgb, size,
+    AnyElement, App, Bounds, DispatchPhase, Div, ElementId, Entity, HitboxBehavior, Hsla,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, PathBuilder, Pixels, Point,
+    RenderOnce, ScrollHandle, SharedString, Window, canvas, div, fill, point, prelude::*, px,
+    relative, rgb, size,
 };
 
-use crate::{PopupPlacement, SemanticColors, Theme, TooltipTrigger, el_tooltip, tokens};
+use crate::{
+    PopupPlacement, SemanticColors, Theme, TooltipTrigger, el_tooltip,
+    motion::{self, MotionSpeed},
+    tokens,
+};
 
 /// One series, aligned to the chart's category labels. `None` denotes a gap.
 #[derive(Clone)]
@@ -61,6 +73,33 @@ pub enum BarLayout {
     Stacked,
 }
 
+/// Places the legend around the plot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LegendPosition {
+    Top,
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+
+/// Aligns a horizontal legend left/center/right or a vertical legend top/middle/bottom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LegendAlign {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+/// Orders pie slices by the order supplied by the caller or by descending value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PieSort {
+    #[default]
+    Data,
+    Descending,
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     Line { smooth: bool },
@@ -92,6 +131,12 @@ pub struct Chart {
     series: Vec<ChartSeries>,
     height: f32,
     legend: bool,
+    legend_position: LegendPosition,
+    legend_align: LegendAlign,
+    pie_sort: PieSort,
+    pie_max_slices: Option<usize>,
+    pie_other_label: SharedString,
+    data_zoom: Option<bool>,
     accessibility_label: Option<SharedString>,
     empty_text: SharedString,
     format: ValueFormatter,
@@ -135,6 +180,12 @@ impl Chart {
             series: Vec::new(),
             height: 220.,
             legend: true,
+            legend_position: LegendPosition::Bottom,
+            legend_align: LegendAlign::Start,
+            pie_sort: PieSort::Data,
+            pie_max_slices: None,
+            pie_other_label: "Other".into(),
+            data_zoom: None,
             accessibility_label: None,
             empty_text: "—".into(),
             format: default_value_format,
@@ -174,8 +225,48 @@ impl Chart {
         self
     }
 
+    /// Shows or hides the legend entirely. Enabled by default.
     pub fn legend(mut self, visible: bool) -> Self {
         self.legend = visible;
+        self
+    }
+
+    /// Places the legend above, below, left or right of the plot.
+    pub fn legend_position(mut self, position: LegendPosition) -> Self {
+        self.legend_position = position;
+        self
+    }
+
+    /// Aligns a horizontal legend left/center/right or a vertical legend top/middle/bottom.
+    pub fn legend_align(mut self, align: LegendAlign) -> Self {
+        self.legend_align = align;
+        self
+    }
+
+    /// Orders pie slices by descending value. Labels move with their values.
+    pub fn pie_sort(mut self, sort: PieSort) -> Self {
+        self.pie_sort = sort;
+        self
+    }
+
+    /// Keeps the largest `max` pie slices and merges the rest into the "other"
+    /// slice. The total shown is `max + 1`; zero disables the cap.
+    pub fn pie_max_slices(mut self, max: usize) -> Self {
+        self.pie_max_slices = (max > 0).then_some(max);
+        self
+    }
+
+    /// Sets the label used by the aggregated pie slice. Defaults to "Other".
+    pub fn pie_other_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.pie_other_label = label.into();
+        self
+    }
+
+    /// Forces the horizontal data zoom on or off. By default it appears only
+    /// for dense vertical bar charts. The strip can be dragged to pan and its
+    /// −/+ controls zoom from 1× to 32×.
+    pub fn data_zoom(mut self, visible: bool) -> Self {
+        self.data_zoom = Some(visible);
         self
     }
 
@@ -352,7 +443,16 @@ fn accessible_color(colors: SemanticColors, mut color: Hsla) -> Hsla {
     }
 }
 
-fn normalized_domain(series: &[ChartSeries], n: usize, stacked: bool) -> Option<(f64, f64, f64)> {
+fn normalized_domain(series: &[ChartSeries], n: usize, stacked: bool) -> Option<Domain> {
+    normalized_domain_for(series.iter(), n, stacked)
+}
+
+fn normalized_domain_for<'a>(
+    series: impl IntoIterator<Item = &'a ChartSeries>,
+    n: usize,
+    stacked: bool,
+) -> Option<Domain> {
+    let series = series.into_iter().collect::<Vec<_>>();
     let max_abs = series
         .iter()
         .flat_map(|s| s.values.iter().take(n))
@@ -580,28 +680,90 @@ fn saturating_mul(value: f64, norm: f64) -> f64 {
     }
 }
 
-fn pie_fractions(series: &ChartSeries, n: usize) -> Vec<(usize, f64)> {
-    let values = series
+const OTHER_SLICE: usize = usize::MAX;
+const PIE_EXPLODE: f32 = 8.;
+
+#[derive(Clone, Debug)]
+struct PieEntry {
+    key: usize,
+    label: SharedString,
+    value: f64,
+}
+
+fn pie_entries(chart: &Chart) -> Vec<PieEntry> {
+    let Some(series) = chart.series.first() else {
+        return Vec::new();
+    };
+    let mut entries = series
         .values
         .iter()
-        .take(n)
+        .take(chart.labels.len())
         .enumerate()
         .filter_map(|(index, value)| {
-            value
-                .filter(|value| *value > 0.)
-                .map(|value| (index, value))
+            let value = value.filter(|value| *value > 0.)?;
+            Some(PieEntry {
+                key: index,
+                label: chart.labels.get(index)?.clone(),
+                value,
+            })
         })
         .collect::<Vec<_>>();
-    let max = values.iter().map(|(_, value)| *value).fold(0., f64::max);
-    let sum: f64 = values.iter().map(|(_, value)| value / max).sum();
-    values
-        .into_iter()
-        .map(|(index, value)| (index, (value / max) / sum))
+    if let Some(max) = chart.pie_max_slices
+        && entries.len() > max
+    {
+        let mut ranked = (0..entries.len()).collect::<Vec<_>>();
+        let value = |index: usize| entries.get(index).map_or(0., |entry| entry.value);
+        ranked.sort_by(|a, b| value(*b).total_cmp(&value(*a)).then_with(|| a.cmp(b)));
+        let keep = ranked.into_iter().take(max).collect::<HashSet<usize>>();
+        let mut kept = Vec::with_capacity(max + 1);
+        let mut other = 0.;
+        for (index, entry) in entries.into_iter().enumerate() {
+            if keep.contains(&index) {
+                kept.push(entry);
+            } else {
+                other += entry.value;
+            }
+        }
+        if other > 0. {
+            kept.push(PieEntry {
+                key: OTHER_SLICE,
+                label: chart.pie_other_label.clone(),
+                value: other,
+            });
+        }
+        entries = kept;
+    }
+    if chart.pie_sort == PieSort::Descending {
+        entries.sort_by(|a, b| b.value.total_cmp(&a.value).then_with(|| a.key.cmp(&b.key)));
+    }
+    entries
+}
+
+fn pie_slices(entries: &[PieEntry]) -> Vec<(usize, f64)> {
+    let max = entries.iter().map(|entry| entry.value).fold(0., f64::max);
+    let sum = entries.iter().map(|entry| entry.value / max).sum::<f64>();
+    if !max.is_finite() || max <= 0. || !sum.is_finite() || sum <= 0. {
+        return Vec::new();
+    }
+    entries
+        .iter()
+        .map(|entry| (entry.key, (entry.value / max) / sum))
         .collect()
 }
 
+fn pie_slice_offset(turn: f64, explode: f32) -> Point<Pixels> {
+    // `turn` is a fraction of a full turn, 0 on the top of the pie and
+    // growing clockwise.
+    let angle = turn * std::f64::consts::TAU;
+    let distance = PIE_EXPLODE * explode;
+    point(
+        px(distance * angle.sin() as f32),
+        px(-distance * angle.cos() as f32),
+    )
+}
+
 fn pie_radius(bounds: Bounds<Pixels>) -> Pixels {
-    bounds.size.width.min(bounds.size.height) / 2. - px(2.)
+    bounds.size.width.min(bounds.size.height) / 2. - px(PIE_EXPLODE + 2.)
 }
 
 fn pie_slice_at(
@@ -609,29 +771,38 @@ fn pie_slice_at(
     hole: f32,
     slices: &[(usize, f64)],
     position: Point<Pixels>,
+    expanded: Option<usize>,
+    explode: f32,
 ) -> Option<usize> {
     let radius = f32::from(pie_radius(bounds));
-    let delta = position - bounds.center();
-    let (x, y) = (f32::from(delta.x), f32::from(delta.y));
-    let distance = x.hypot(y);
-    if radius <= 0. || distance > radius || distance < radius * hole {
+    if radius <= 0. {
         return None;
     }
-    let turn = if distance == 0. {
-        0.
-    } else {
-        ((f64::from(y).atan2(f64::from(x)) + std::f64::consts::FRAC_PI_2) / std::f64::consts::TAU)
-            .rem_euclid(1.)
-    };
-    let mut end = 0.;
-    for &(index, fraction) in slices {
-        end += fraction;
-        if turn < end {
-            return Some(index);
+    let mut start = 0.;
+    for &(key, fraction) in slices {
+        let center = if expanded == Some(key) {
+            bounds.center() + pie_slice_offset(start + fraction / 2., explode)
+        } else {
+            bounds.center()
+        };
+        let delta = position - center;
+        let (x, y) = (f32::from(delta.x), f32::from(delta.y));
+        let distance = x.hypot(y);
+        if distance <= radius && distance >= radius * hole {
+            let turn = if distance == 0. {
+                0.
+            } else {
+                ((f64::from(y).atan2(f64::from(x)) + std::f64::consts::FRAC_PI_2)
+                    / std::f64::consts::TAU)
+                    .rem_euclid(1.)
+            };
+            if turn >= start && turn < start + fraction {
+                return Some(key);
+            }
         }
+        start += fraction;
     }
-    // A sum of normalized fractions can fall just short of one turn.
-    slices.last().map(|&(index, _)| index)
+    None
 }
 
 fn segment(window: &mut Window, start: Point<Pixels>, end: Point<Pixels>, color: Hsla) {
@@ -743,6 +914,7 @@ fn paint_line(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_cartesian(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -751,6 +923,7 @@ fn paint_cartesian(
     chart: &Chart,
     colors: SemanticColors,
     hover: Option<PointerHover>,
+    hidden: &HashSet<usize>,
 ) {
     let n = chart.labels.len();
     let width = bounds.size.width;
@@ -811,20 +984,29 @@ fn paint_cartesian(
     match chart.kind {
         Kind::Line { smooth } => {
             for (index, series) in chart.series.iter().enumerate() {
+                if hidden.contains(&index) {
+                    continue;
+                }
                 let color = series_color(colors, chart, index, series);
                 paint_line(window, bounds, scale, (series, n, smooth), color);
             }
         }
         Kind::Bar { layout, .. } => {
+            let visible = chart
+                .series
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !hidden.contains(index))
+                .collect::<Vec<_>>();
             let k = if layout == BarLayout::Stacked {
                 1
             } else {
-                chart.series.len()
+                visible.len().max(1)
             } as f32;
             let thickness = 0.72 / n as f32 / k;
             for i in 0..n {
                 let (mut upper, mut lower) = (0., 0.);
-                for (j, series) in chart.series.iter().enumerate() {
+                for &(series_index, series) in &visible {
                     let Some(value) = series
                         .value(i)
                         .map(|value| value / scale.norm)
@@ -842,7 +1024,11 @@ fn paint_cartesian(
                     };
                     let left = (i as f32 + 0.14) / n as f32
                         + if layout == BarLayout::Grouped {
-                            j as f32 * thickness
+                            visible
+                                .iter()
+                                .position(|(index, _)| *index == series_index)
+                                .unwrap_or(0) as f32
+                                * thickness
                         } else {
                             0.
                         };
@@ -860,7 +1046,7 @@ fn paint_cartesian(
                     } else {
                         (at(left, 1. - max), at(right, 1. - min))
                     };
-                    let color = series_color(colors, chart, j, series);
+                    let color = series_color(colors, chart, series_index, series);
                     window.paint_quad(fill(
                         Bounds {
                             origin: from,
@@ -870,7 +1056,9 @@ fn paint_cartesian(
                     ));
                 }
             }
-            if let (Some(scale), Some((series, _))) = (secondary, &chart.secondary_line) {
+            if let (Some(scale), Some((series, _))) = (secondary, &chart.secondary_line)
+                && !hidden.contains(&chart.series.len())
+            {
                 let color = series_color(colors, chart, chart.series.len(), series);
                 paint_line(window, bounds, scale, (series, n, false), color);
             }
@@ -899,6 +1087,9 @@ fn paint_cartesian(
 
         if matches!(chart.kind, Kind::Line { .. }) {
             for (index, series) in chart.series.iter().enumerate() {
+                if hidden.contains(&index) {
+                    continue;
+                }
                 let Some(value) = series.value(category) else {
                     continue;
                 };
@@ -942,6 +1133,86 @@ impl Default for PointerHover {
             position: point(px(0.), px(0.)),
         }
     }
+}
+
+struct ChartInteraction {
+    hidden_series: HashSet<usize>,
+    hidden_slices: HashSet<usize>,
+    legend_page: usize,
+    pie_focus: Option<usize>,
+    pie_open: bool,
+    pie_explode_from: f32,
+    pie_explode_started: f64,
+    scroll: ScrollHandle,
+    zoom: f32,
+    pending_scroll: Option<f32>,
+}
+
+impl Default for ChartInteraction {
+    fn default() -> Self {
+        Self {
+            hidden_series: HashSet::new(),
+            hidden_slices: HashSet::new(),
+            legend_page: 0,
+            pie_focus: None,
+            pie_open: false,
+            pie_explode_from: 0.,
+            pie_explode_started: 0.,
+            scroll: ScrollHandle::new(),
+            zoom: 1.,
+            pending_scroll: None,
+        }
+    }
+}
+
+fn pie_explode_progress(
+    focus: Option<usize>,
+    open: bool,
+    from: f32,
+    started: f64,
+    now: f64,
+    reduced: bool,
+    speed: MotionSpeed,
+) -> f32 {
+    let target = if open { 1. } else { 0. };
+    if focus.is_none() || reduced {
+        return target;
+    }
+    let duration = speed.scale(0.2);
+    if duration <= 0. {
+        return target;
+    }
+    let t = ((now - started) / duration).clamp(0., 1.) as f32;
+    from + (target - from) * motion::element_plus(t)
+}
+
+fn activate_pie_slice(
+    state: &mut ChartInteraction,
+    key: usize,
+    now: f64,
+    reduced: bool,
+    speed: MotionSpeed,
+) {
+    let explode = pie_explode_progress(
+        state.pie_focus,
+        state.pie_open,
+        state.pie_explode_from,
+        state.pie_explode_started,
+        now,
+        reduced,
+        speed,
+    );
+    let same = state.pie_focus == Some(key);
+    let open = if same { !state.pie_open } else { true };
+    let from = if same { explode } else { 0. };
+    state.pie_focus = Some(key);
+    state.pie_open = open;
+    state.pie_explode_from = if reduced {
+        if open { 1. } else { 0. }
+    } else {
+        from
+    };
+    state.pie_explode_started = now;
 }
 
 fn update_hover(hover: &Entity<PointerHover>, next: PointerHover, cx: &mut App) {
@@ -1014,6 +1285,7 @@ fn category_tooltip_content(
     label: SharedString,
     index: usize,
     secondary: Option<(&ChartSeries, ValueFormatter)>,
+    hidden: &HashSet<usize>,
 ) -> AnyElement {
     let mut content = div().flex().flex_col().gap(px(4.)).child(
         div()
@@ -1022,6 +1294,9 @@ fn category_tooltip_content(
             .child(label),
     );
     for (series_index, series) in chart.series.iter().enumerate() {
+        if hidden.contains(&series_index) {
+            continue;
+        }
         let Some(value) = series.value(index) else {
             continue;
         };
@@ -1033,6 +1308,7 @@ fn category_tooltip_content(
         ));
     }
     if let Some((series, format)) = secondary
+        && !hidden.contains(&chart.series.len())
         && let Some(value) = series.value(index)
     {
         content = content.child(tooltip_row(
@@ -1045,53 +1321,595 @@ fn category_tooltip_content(
     content.into_any_element()
 }
 
+fn pie_entry_color(colors: SemanticColors, chart: &Chart, key: usize) -> Hsla {
+    if key == OTHER_SLICE {
+        colors.text_secondary
+    } else {
+        palette_color(colors, chart, key)
+    }
+}
+
 fn pie_tooltip_content(
     colors: SemanticColors,
     chart: &Chart,
-    label: SharedString,
-    index: usize,
+    entry: &PieEntry,
     fraction: f64,
-    format: ValueFormatter,
 ) -> AnyElement {
-    let Some(series) = chart.series.first() else {
-        return div().into_any_element();
-    };
-    let Some(value) = series.value(index) else {
-        return div().into_any_element();
-    };
     div()
         .flex()
-        .flex_col()
-        .gap(px(4.))
+        .items_center()
+        .gap(px(6.))
+        .min_w(px(132.))
         .child(
             div()
+                .size(px(8.))
+                .rounded_full()
+                .bg(pie_entry_color(colors, chart, entry.key)),
+        )
+        .child(
+            div()
+                .text_color(colors.text_regular)
+                .whitespace_nowrap()
+                .child(entry.label.clone()),
+        )
+        .child(
+            div()
+                .ml_auto()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(colors.text_primary)
-                .child(label),
+                .child(format!(
+                    "{} ({:.1}%)",
+                    (chart.format)(entry.value),
+                    fraction * 100.
+                )),
         )
-        .child(tooltip_row(
-            colors,
-            palette_color(colors, chart, index),
-            series.label.clone(),
-            format!("{} ({:.1}%)", format(value), fraction * 100.),
-        ))
         .into_any_element()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegendMarker {
+    Square,
+    Circle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegendToggle {
+    Series,
+    Slice,
+}
+
+#[derive(Clone)]
+struct LegendEntrySpec {
+    color: Hsla,
+    label: SharedString,
+    active: bool,
+    index: usize,
+}
+
+fn legend_toggle(state: &mut ChartInteraction, target: LegendToggle, index: usize) {
+    let hidden = match target {
+        LegendToggle::Series => &mut state.hidden_series,
+        LegendToggle::Slice => &mut state.hidden_slices,
+    };
+    if !hidden.remove(&index) {
+        hidden.insert(index);
+        if target == LegendToggle::Slice && state.pie_focus == Some(index) {
+            state.pie_focus = None;
+            state.pie_open = false;
+            state.pie_explode_from = 0.;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn legend_arrow(
+    interaction: Entity<ChartInteraction>,
+    id: ElementId,
+    color: Hsla,
+    label: &'static str,
+    up: bool,
+    enabled: bool,
+    pages: usize,
+    page: usize,
+) -> impl IntoElement {
+    let interaction = interaction;
+    let aria = if up {
+        "Previous legend items"
+    } else {
+        "Next legend items"
+    };
+    div()
+        .id(id)
+        .debug_selector(move || {
+            if up {
+                "native-chart-legend-page-up".into()
+            } else {
+                "native-chart-legend-page-down".into()
+            }
+        })
+        .w_full()
+        .h(px(14.))
+        .flex()
+        .justify_center()
+        .items_center()
+        .role(gpui::Role::Button)
+        .aria_label(aria)
+        .text_size(px(tokens::font_size::EXTRA_SMALL))
+        .text_color(color)
+        .when(!enabled, |el| el.opacity(0.3))
+        .when(enabled, |el| el.cursor_pointer())
+        .child(label)
+        .on_click(move |_, _, cx| {
+            if !enabled {
+                return;
+            }
+            interaction.update(cx, |state, cx| {
+                state.legend_page = if up {
+                    page.saturating_sub(1)
+                } else {
+                    (page + 1).min(pages.saturating_sub(1))
+                };
+                cx.notify();
+            });
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn legend_panel(
+    interaction: Entity<ChartInteraction>,
+    id: &ElementId,
+    colors: SemanticColors,
+    entries: &[LegendEntrySpec],
+    toggle: LegendToggle,
+    marker: LegendMarker,
+    position: LegendPosition,
+    align: LegendAlign,
+    height: f32,
+    page: usize,
+) -> Div {
+    let item = |entry: &LegendEntrySpec, vertical: bool| {
+        let interaction = interaction.clone();
+        let index = entry.index;
+        div()
+            .id(ElementId::NamedChild(
+                Arc::new(id.clone()),
+                format!("legend-{index}").into(),
+            ))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .role(gpui::Role::Button)
+            .cursor_pointer()
+            .when(vertical, |el| el.w_full())
+            .text_size(px(tokens::font_size::EXTRA_SMALL))
+            .text_color(colors.text_regular)
+            .when(!entry.active, |el| el.opacity(0.35))
+            .child(
+                div()
+                    .size(px(8.))
+                    .bg(entry.color)
+                    .when(marker == LegendMarker::Circle, |el| el.rounded_full())
+                    .when(marker == LegendMarker::Square, |el| el.rounded_sm()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .when(vertical, |el| el.flex_1())
+                    .child(entry.label.clone()),
+            )
+            .on_click(move |_, _, cx| {
+                interaction.update(cx, |state, cx| {
+                    legend_toggle(state, toggle, index);
+                    cx.notify();
+                });
+            })
+    };
+    if matches!(position, LegendPosition::Top | LegendPosition::Bottom) {
+        let mut panel = div().w_full().flex().flex_wrap().gap(px(8.));
+        panel = match align {
+            LegendAlign::Start => panel.justify_start(),
+            LegendAlign::Center => panel.justify_center(),
+            LegendAlign::End => panel.justify_end(),
+        };
+        return panel.children(entries.iter().map(|entry| item(entry, false)));
+    }
+
+    let rows = (((height - 32.) / 22.).floor() as usize).max(1);
+    // Side legends page by whole rows; horizontal legends wrap instead.
+    let pages = entries.len().div_ceil(rows).max(1);
+    let page = page.min(pages.saturating_sub(1));
+    let start = page * rows;
+    let end = entries.len().min(start + rows);
+    let shown = entries.get(start..end).unwrap_or(&[]);
+    let paginated = entries.len() > rows;
+    let mut panel = div()
+        .w(px(136.))
+        .h(px(height))
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(4.));
+    panel = match align {
+        LegendAlign::Start => panel.justify_start(),
+        LegendAlign::Center => panel.justify_center(),
+        LegendAlign::End => panel.justify_end(),
+    };
+    if paginated {
+        panel = panel.child(legend_arrow(
+            interaction.clone(),
+            ElementId::NamedChild(Arc::new(id.clone()), "legend-page-up".into()),
+            colors.text_secondary,
+            "▲",
+            true,
+            page > 0,
+            pages,
+            page,
+        ));
+    }
+    panel = panel.children(shown.iter().map(|entry| item(entry, true)));
+    if paginated {
+        panel = panel.child(legend_arrow(
+            interaction,
+            ElementId::NamedChild(Arc::new(id.clone()), "legend-page-down".into()),
+            colors.text_secondary,
+            "▼",
+            false,
+            page + 1 < pages,
+            pages,
+            page,
+        ));
+    }
+    panel
+}
+
+fn place_legend(
+    root: gpui::Stateful<Div>,
+    chart: impl IntoElement,
+    legend: Option<Div>,
+    position: LegendPosition,
+) -> AnyElement {
+    let chart = chart.into_any_element();
+    let Some(legend) = legend else {
+        return root.child(chart).into_any_element();
+    };
+    match position {
+        LegendPosition::Top => root.child(legend).child(chart).into_any_element(),
+        LegendPosition::Bottom => root.child(chart).child(legend).into_any_element(),
+        LegendPosition::Left => root
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(legend)
+                    .child(div().flex_1().min_w_0().child(chart)),
+            )
+            .into_any_element(),
+        LegendPosition::Right => root
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(chart))
+                    .child(legend),
+            )
+            .into_any_element(),
+    }
+}
+
+const MIN_BAR_WIDTH: f32 = 3.;
+const BAR_SLOT_FACTOR: f32 = 0.72 * 0.92;
+
+fn dense_plot_width(chart: &Chart, n: usize) -> Option<f32> {
+    // Widen the scrollable content until every bar keeps the minimum width.
+    if !matches!(
+        chart.kind,
+        Kind::Bar {
+            horizontal: false,
+            ..
+        }
+    ) {
+        return None;
+    }
+    let visible = chart.data_zoom.unwrap_or(n >= 48);
+    if !visible || n == 0 {
+        return None;
+    }
+    let k = if matches!(
+        chart.kind,
+        Kind::Bar {
+            layout: BarLayout::Stacked,
+            ..
+        }
+    ) {
+        1
+    } else {
+        chart.series.len().max(1)
+    };
+    Some((n as f32 * k as f32 * MIN_BAR_WIDTH / BAR_SLOT_FACTOR).ceil())
+}
+
+#[cfg(test)]
+fn bar_pixel_width(content_width: f32, n: usize, k: usize) -> f32 {
+    content_width * BAR_SLOT_FACTOR / (n.max(1) as f32 * k.max(1) as f32)
+}
+
+fn set_data_zoom(scroll: &ScrollHandle, bounds: Bounds<Pixels>, x: Pixels) -> bool {
+    let viewport = bounds.size.width;
+    let max = scroll.max_offset().x;
+    let content = viewport + max;
+    if max <= px(0.) || content <= px(0.) || viewport <= px(0.) {
+        return false;
+    }
+    let fraction = (f32::from(x - bounds.origin.x) / f32::from(viewport)).clamp(0., 1.);
+    let offset = (content * fraction - viewport / 2.).clamp(px(0.), max);
+    scroll.set_offset(point(-offset, scroll.offset().y));
+    true
+}
+
+const MAX_DATA_ZOOM: f32 = 32.;
+
+fn next_data_zoom(zoom: f32, factor: f32) -> f32 {
+    (zoom * factor).clamp(1., MAX_DATA_ZOOM)
+}
+
+fn zoom_target_offset(
+    base_width: f32,
+    old_zoom: f32,
+    new_zoom: f32,
+    viewport: f32,
+    scroll_position: f32,
+) -> f32 {
+    let old_content = (base_width * old_zoom).max(1.);
+    let target_content = (base_width * new_zoom).max(1.);
+    let center = ((scroll_position + viewport / 2.) / old_content).clamp(0., 1.);
+    let visible = (viewport / target_content).clamp(0., 1.);
+    let start = (center - visible / 2.).clamp(0., 1. - visible);
+    start * target_content
+}
+
+fn zoom_chart(
+    interaction: &Entity<ChartInteraction>,
+    scroll: &ScrollHandle,
+    base_width: f32,
+    factor: f32,
+    cx: &mut App,
+) {
+    if !base_width.is_finite() || base_width <= 0. {
+        return;
+    }
+    let old_zoom = interaction.read(cx).zoom;
+    let new_zoom = next_data_zoom(old_zoom, factor);
+    if (new_zoom - old_zoom).abs() < 1e-4 {
+        return;
+    }
+    let viewport = f32::from(scroll.bounds().size.width);
+    let scroll_position = f32::from(-scroll.offset().x);
+    let target = zoom_target_offset(base_width, old_zoom, new_zoom, viewport, scroll_position);
+    interaction.update(cx, |state, cx| {
+        state.zoom = new_zoom;
+        state.pending_scroll = Some(target);
+        cx.notify();
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn zoom_button(
+    interaction: Entity<ChartInteraction>,
+    id: ElementId,
+    scroll: ScrollHandle,
+    colors: SemanticColors,
+    base_width: f32,
+    factor: f32,
+    enabled: bool,
+    debug: &'static str,
+    label: &'static str,
+    aria: &'static str,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(move || debug.into())
+        .size(px(18.))
+        .flex()
+        .justify_center()
+        .items_center()
+        .rounded_sm()
+        .border_1()
+        .border_color(colors.border)
+        .role(gpui::Role::Button)
+        .aria_label(aria)
+        .text_size(px(tokens::font_size::EXTRA_SMALL))
+        .text_color(if enabled {
+            colors.text_regular
+        } else {
+            colors.text_placeholder
+        })
+        .when(!enabled, |el| el.opacity(0.45))
+        .when(enabled, |el| {
+            el.cursor_pointer()
+                .hover(move |style| style.border_color(colors.brand).text_color(colors.brand))
+        })
+        .child(label)
+        .on_click(move |_, _, cx| {
+            if enabled {
+                zoom_chart(&interaction, &scroll, base_width, factor, cx);
+            }
+        })
+}
+
+fn data_zoom(
+    interaction: Entity<ChartInteraction>,
+    id: ElementId,
+    scroll: ScrollHandle,
+    colors: SemanticColors,
+    base_width: f32,
+    zoom: f32,
+) -> impl IntoElement {
+    // A compact ECharts-style brush with explicit zoom controls.
+    let can_zoom_out = zoom > 1.001;
+    let can_zoom_in = zoom < MAX_DATA_ZOOM - 0.001;
+    let canvas_interaction = interaction.clone();
+    div()
+        .debug_selector(|| "native-chart-data-zoom".into())
+        .w_full()
+        .mt(px(2.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(tokens::font_size::EXTRA_SMALL))
+                        .text_color(colors.text_secondary)
+                        .child(format!("{zoom:.1}×")),
+                )
+                .child(zoom_button(
+                    interaction.clone(),
+                    ElementId::NamedChild(Arc::new(id.clone()), "zoom-out".into()),
+                    scroll.clone(),
+                    colors,
+                    base_width,
+                    1. / 1.5,
+                    can_zoom_out,
+                    "native-chart-zoom-out",
+                    "−",
+                    "Zoom out",
+                ))
+                .child(zoom_button(
+                    interaction,
+                    ElementId::NamedChild(Arc::new(id), "zoom-in".into()),
+                    scroll.clone(),
+                    colors,
+                    base_width,
+                    1.5,
+                    can_zoom_in,
+                    "native-chart-zoom-in",
+                    "+",
+                    "Zoom in",
+                )),
+        )
+        .child(
+            div().h(px(14.)).w_full().child(
+                canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, cx| {
+                        let pending = canvas_interaction.read(cx).pending_scroll;
+                        if let Some(target) = pending {
+                            let max = f32::from(scroll.max_offset().x);
+                            if max > 0. {
+                                let target = target.clamp(0., max);
+                                scroll.set_offset(point(-px(target), scroll.offset().y));
+                                canvas_interaction.update(cx, |state, _| {
+                                    state.pending_scroll = None;
+                                });
+                                window.refresh();
+                            }
+                        }
+                        let viewport = bounds.size.width;
+                        let max = scroll.max_offset().x;
+                        let content = viewport + max;
+                        let thumb = if content > px(0.) {
+                            px(
+                                (f32::from(viewport) * f32::from(viewport) / f32::from(content))
+                                    .clamp(8., f32::from(viewport)),
+                            )
+                        } else {
+                            viewport
+                        };
+                        let left = if max > px(0.) {
+                            -scroll.offset().x / max * (viewport - thumb)
+                        } else {
+                            px(0.)
+                        };
+                        let track = colors.border_light;
+                        window.paint_quad(
+                            fill(bounds, track).corner_radii(px(tokens::radius::SMALL)),
+                        );
+                        window.paint_quad(
+                            fill(
+                                Bounds::new(
+                                    bounds.origin + point(left, px(0.)),
+                                    size(thumb, bounds.size.height),
+                                ),
+                                colors.brand.opacity(0.55),
+                            )
+                            .corner_radii(px(tokens::radius::SMALL)),
+                        );
+
+                        let down_scroll = scroll.clone();
+                        let down_hitbox = hitbox.clone();
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                            if event.button != MouseButton::Left || !down_hitbox.is_hovered(window)
+                            {
+                                return;
+                            }
+                            if set_data_zoom(&down_scroll, bounds, event.position.x) {
+                                window.refresh();
+                            }
+                            if phase == DispatchPhase::Bubble {
+                                cx.stop_propagation();
+                            }
+                        });
+                        let move_scroll = scroll;
+                        window.on_mouse_event(move |event: &MouseMoveEvent, _, window, _| {
+                            if event.pressed_button != Some(MouseButton::Left)
+                                || !hitbox.is_hovered(window)
+                            {
+                                return;
+                            }
+                            if set_data_zoom(&move_scroll, bounds, event.position.x) {
+                                window.refresh();
+                            }
+                        });
+                    },
+                )
+                .size_full(),
+            ),
+        )
 }
 
 impl RenderOnce for Chart {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = Theme::current(cx).colors();
         let labels = self.labels.clone();
-        let format = self.format;
         let empty_text = self.empty_text.clone();
         let id = self.id.clone();
         let accessibility_label = self.accessibility_label.clone();
         let height = self.height;
         let legend = self.legend;
+        let legend_position = self.legend_position;
+        let legend_align = self.legend_align;
         let selector = match self.kind {
             Kind::Line { .. } => "native-line-chart",
             Kind::Bar { .. } => "native-bar-chart",
             Kind::Pie { .. } => "native-pie-chart",
+        };
+        let interaction = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(id.clone()), "interaction".into()),
+            cx,
+            |_, _| ChartInteraction::default(),
+        );
+        let (hidden_series, hidden_slices, legend_page, scroll, zoom) = {
+            let state = interaction.read(cx);
+            (
+                state.hidden_series.clone(),
+                state.hidden_slices.clone(),
+                state.legend_page,
+                state.scroll.clone(),
+                state.zoom,
+            )
         };
         let mut root = div()
             .id(id.clone())
@@ -1106,44 +1924,50 @@ impl RenderOnce for Chart {
         let empty = || {
             div()
                 .h(px(height))
+                .w_full()
                 .flex()
                 .justify_center()
                 .items_center()
                 .child(empty_text.clone())
         };
+
         if let Kind::Pie { hole } = self.kind {
-            let slices = self
-                .series
-                .first()
-                .map(|s| pie_fractions(s, labels.len()))
-                .unwrap_or_default();
-            if slices.is_empty() {
-                return root.child(empty());
-            }
-            let summary = |index, fraction: f64| {
-                let label = labels.get(index)?;
-                let value = self.series.first()?.value(index)?;
-                Some(format!(
-                    "{label}: {} ({:.1}%)",
-                    format(value),
-                    fraction * 100.
-                ))
-            };
-            let slice_colors = slices
+            let entries = pie_entries(&self);
+            let legend_entries = entries
                 .iter()
-                .map(|&(index, _)| palette_color(colors, &self, index))
+                .map(|entry| LegendEntrySpec {
+                    color: pie_entry_color(colors, &self, entry.key),
+                    label: entry.label.clone(),
+                    active: !hidden_slices.contains(&entry.key),
+                    index: entry.key,
+                })
                 .collect::<Vec<_>>();
-            let key = div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .children(slices.iter().filter_map(|&(index, fraction)| {
-                    Some(legend_item(
-                        colors,
-                        palette_color(colors, &self, index),
-                        summary(index, fraction)?,
-                    ))
-                }));
+            let legend = (legend && !legend_entries.is_empty()).then(|| {
+                legend_panel(
+                    interaction.clone(),
+                    &id,
+                    colors,
+                    &legend_entries,
+                    LegendToggle::Slice,
+                    LegendMarker::Circle,
+                    legend_position,
+                    legend_align,
+                    height,
+                    legend_page,
+                )
+            });
+            if entries.is_empty() {
+                return place_legend(root, empty(), legend, legend_position);
+            }
+            let visible = entries
+                .into_iter()
+                .filter(|entry| !hidden_slices.contains(&entry.key))
+                .collect::<Vec<_>>();
+            let slices = pie_slices(&visible);
+            let slice_colors = visible
+                .iter()
+                .map(|entry| pie_entry_color(colors, &self, entry.key))
+                .collect::<Vec<_>>();
             let hover = window.use_keyed_state(
                 ElementId::NamedChild(Arc::new(id.clone()), "slice-hover".into()),
                 cx,
@@ -1151,36 +1975,103 @@ impl RenderOnce for Chart {
             );
             let hovered = *hover.read(cx);
             let content = hovered.index.and_then(|active| {
-                let &(index, fraction) = slices.iter().find(|&&(index, _)| index == active)?;
-                Some(pie_tooltip_content(
-                    colors,
-                    &self,
-                    labels.get(index)?.clone(),
-                    index,
-                    fraction,
-                    format,
-                ))
+                let fraction = slices
+                    .iter()
+                    .find(|(key, _)| *key == active)
+                    .map(|(_, fraction)| *fraction)?;
+                let entry = visible.iter().find(|entry| entry.key == active)?;
+                Some(pie_tooltip_content(colors, &self, entry, fraction))
             });
             let paint_hover = hover.clone();
             let paint_slices = slices.clone();
             let paint_colors = slice_colors.clone();
+            let paint_interaction = interaction.clone();
+            let prepaint_interaction = interaction.clone();
+            let pie_exploded = {
+                let state = interaction.read(cx);
+                let explode = pie_explode_progress(
+                    state.pie_focus,
+                    state.pie_open,
+                    state.pie_explode_from,
+                    state.pie_explode_started,
+                    motion::elapsed(),
+                    Theme::motion_reduced(cx),
+                    Theme::current(cx).motion_speed,
+                );
+                explode > 0.5
+            };
             let plot = div()
                 .id("pie-plot")
                 .debug_selector(|| "native-pie-plot".into())
+                .when(interaction.read(cx).pie_open, |el| {
+                    el.debug_selector(|| "native-pie-open".into())
+                })
+                .when(pie_exploded, |el| {
+                    el.debug_selector(|| "native-pie-exploded".into())
+                })
+                .cursor_pointer()
                 .h(px(height))
                 .w_full()
                 .child(
                     canvas(
-                        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                        move |bounds, hitbox, window, _cx| {
+                        move |bounds, window, cx| {
+                            let now = motion::elapsed();
+                            let reduced = Theme::motion_reduced(cx);
+                            let speed = Theme::current(cx).motion_speed;
+                            let state = prepaint_interaction.read(cx);
+                            let explode = pie_explode_progress(
+                                state.pie_focus,
+                                state.pie_open,
+                                state.pie_explode_from,
+                                state.pie_explode_started,
+                                now,
+                                reduced,
+                                speed,
+                            );
+                            if !reduced
+                                && (explode - if state.pie_open { 1. } else { 0. }).abs() > 0.001
+                            {
+                                window.request_animation_frame();
+                            }
+                            window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                        },
+                        move |bounds, hitbox, window, cx| {
+                            let now = motion::elapsed();
+                            let reduced = Theme::motion_reduced(cx);
+                            let speed = Theme::current(cx).motion_speed;
+                            let (focus, explode) = {
+                                let state = paint_interaction.read(cx);
+                                let mutate = pie_explode_progress(
+                                    state.pie_focus,
+                                    state.pie_open,
+                                    state.pie_explode_from,
+                                    state.pie_explode_started,
+                                    now,
+                                    reduced,
+                                    speed,
+                                );
+                                let focus = state.pie_focus.filter(|key| {
+                                    paint_slices.iter().any(|(slice, _)| slice == key)
+                                });
+                                (focus, mutate)
+                            };
                             let radius = pie_radius(bounds);
                             if radius > px(0.) {
-                                let center = bounds.center();
                                 let mut start = -std::f64::consts::FRAC_PI_2;
-                                for (&(_, fraction), color) in
+                                for (&(key, fraction), color) in
                                     paint_slices.iter().zip(paint_colors.iter())
                                 {
                                     let sweep = fraction * std::f64::consts::TAU;
+                                    let center = if focus == Some(key) {
+                                        bounds.center()
+                                            + pie_slice_offset(
+                                                (start + std::f64::consts::FRAC_PI_2 + sweep / 2.)
+                                                    / std::f64::consts::TAU,
+                                                explode,
+                                            )
+                                    } else {
+                                        bounds.center()
+                                    };
                                     sector(
                                         window,
                                         center,
@@ -1194,16 +2085,40 @@ impl RenderOnce for Chart {
                                 }
                             }
                             let move_hover = paint_hover.clone();
+                            let move_hitbox = hitbox.clone();
+                            let move_slices = paint_slices.clone();
+                            let move_interaction = paint_interaction.clone();
                             window.on_mouse_event(
                                 move |event: &MouseMoveEvent, phase, window, cx| {
-                                    let active = hitbox
+                                    let now = motion::elapsed();
+                                    let reduced = Theme::motion_reduced(cx);
+                                    let speed = Theme::current(cx).motion_speed;
+                                    let (focus, explode) = {
+                                        let state = move_interaction.read(cx);
+                                        let explode = pie_explode_progress(
+                                            state.pie_focus,
+                                            state.pie_open,
+                                            state.pie_explode_from,
+                                            state.pie_explode_started,
+                                            now,
+                                            reduced,
+                                            speed,
+                                        );
+                                        let focus = state.pie_focus.filter(|key| {
+                                            move_slices.iter().any(|(slice, _)| slice == key)
+                                        });
+                                        (focus, explode)
+                                    };
+                                    let active = move_hitbox
                                         .is_hovered(window)
                                         .then(|| {
                                             pie_slice_at(
                                                 bounds,
                                                 hole,
-                                                &paint_slices,
+                                                &move_slices,
                                                 event.position,
+                                                focus,
+                                                explode,
                                             )
                                         })
                                         .flatten()
@@ -1216,6 +2131,56 @@ impl RenderOnce for Chart {
                                     if phase == DispatchPhase::Bubble && active.index.is_some() {
                                         cx.stop_propagation();
                                     }
+                                },
+                            );
+                            let click_slices = paint_slices;
+                            let click_interaction = paint_interaction;
+                            let click_hitbox = hitbox;
+                            window.on_mouse_event(
+                                move |event: &MouseDownEvent, phase, window, cx| {
+                                    // MouseDown is delivered in both capture and
+                                    // bubble phases; toggle the slice only once.
+                                    if phase != DispatchPhase::Capture
+                                        || event.button != MouseButton::Left
+                                        || !click_hitbox.contains(&event.position)
+                                    {
+                                        return;
+                                    }
+                                    let now = motion::elapsed();
+                                    let reduced = Theme::motion_reduced(cx);
+                                    let speed = Theme::current(cx).motion_speed;
+                                    let (focus, explode) = {
+                                        let state = click_interaction.read(cx);
+                                        let explode = pie_explode_progress(
+                                            state.pie_focus,
+                                            state.pie_open,
+                                            state.pie_explode_from,
+                                            state.pie_explode_started,
+                                            now,
+                                            reduced,
+                                            speed,
+                                        );
+                                        let focus = state.pie_focus.filter(|key| {
+                                            click_slices.iter().any(|(slice, _)| slice == key)
+                                        });
+                                        (focus, explode)
+                                    };
+                                    let Some(key) = pie_slice_at(
+                                        bounds,
+                                        hole,
+                                        &click_slices,
+                                        event.position,
+                                        focus,
+                                        explode,
+                                    ) else {
+                                        return;
+                                    };
+                                    click_interaction.update(cx, |state, cx| {
+                                        activate_pie_slice(state, key, now, reduced, speed);
+                                        cx.notify();
+                                    });
+                                    window.refresh();
+                                    cx.stop_propagation();
                                 },
                             );
                             let exit_hover = paint_hover;
@@ -1240,9 +2205,7 @@ impl RenderOnce for Chart {
             if let Some(position) = hovered.index.map(|_| hovered.position) {
                 tooltip = tooltip.pointer_anchor(position);
             }
-            return root
-                .child(tooltip.child(plot))
-                .children(legend.then_some(key));
+            return place_legend(root, tooltip.child(plot), legend, legend_position);
         }
 
         let stacked = matches!(
@@ -1259,37 +2222,71 @@ impl RenderOnce for Chart {
                 ..
             }
         );
-        let Some(domain) = normalized_domain(&self.series, labels.len(), stacked) else {
-            return root.child(empty());
+        let mut legend_entries = self
+            .series
+            .iter()
+            .enumerate()
+            .map(|(index, series)| LegendEntrySpec {
+                color: series_color(colors, &self, index, series),
+                label: series.label.clone(),
+                active: !hidden_series.contains(&index),
+                index,
+            })
+            .collect::<Vec<_>>();
+        if let Some((series, _)) = &self.secondary_line {
+            let index = self.series.len();
+            legend_entries.push(LegendEntrySpec {
+                color: series_color(colors, &self, index, series),
+                label: series.label.clone(),
+                active: !hidden_series.contains(&index),
+                index,
+            });
+        }
+        let legend = (legend && !legend_entries.is_empty()).then(|| {
+            legend_panel(
+                interaction.clone(),
+                &id,
+                colors,
+                &legend_entries,
+                LegendToggle::Series,
+                LegendMarker::Square,
+                legend_position,
+                legend_align,
+                height,
+                legend_page,
+            )
+        });
+        let domain = normalized_domain_for(
+            self.series
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !hidden_series.contains(index))
+                .map(|(_, series)| series),
+            labels.len(),
+            stacked,
+        );
+        let Some(domain) = domain else {
+            return place_legend(root, empty(), legend, legend_position);
         };
         let tick_count = self.tick_count;
         let scale = AxisScale::new(domain, tick_count);
-        let secondary = self.secondary_line.as_ref().and_then(|(series, format)| {
-            if !matches!(
-                self.kind,
-                Kind::Bar {
-                    horizontal: false,
-                    ..
+        let secondary = self
+            .secondary_line
+            .as_ref()
+            .filter(|_| !hidden_series.contains(&self.series.len()))
+            .and_then(|(series, format)| {
+                if !matches!(
+                    self.kind,
+                    Kind::Bar {
+                        horizontal: false,
+                        ..
+                    }
+                ) {
+                    return None;
                 }
-            ) {
-                return None;
-            }
-            normalized_domain(std::slice::from_ref(series), labels.len(), false)
-                .map(|domain| (series, *format, AxisScale::new(domain, tick_count)))
-        });
-        let key = div().flex().flex_wrap().gap(px(8.)).children(
-            self.series
-                .iter()
-                .chain(secondary.as_ref().map(|(series, _, _)| *series))
-                .enumerate()
-                .map(|(index, series)| {
-                    legend_item(
-                        colors,
-                        series_color(colors, &self, index, series),
-                        series.label.clone(),
-                    )
-                }),
-        );
+                normalized_domain(std::slice::from_ref(series), labels.len(), false)
+                    .map(|domain| (series, *format, AxisScale::new(domain, tick_count)))
+            });
         let hover = window.use_keyed_state(
             ElementId::NamedChild(Arc::new(id.clone()), "value-hover".into()),
             cx,
@@ -1306,15 +2303,19 @@ impl RenderOnce for Chart {
                 secondary
                     .as_ref()
                     .map(|(series, format, _)| (*series, *format)),
+                &hidden_series,
             ))
         });
         let axis_formatter = self.resolved_axis_formatter();
         let axis_label_color = self.axis_label_color.unwrap_or(colors.text_secondary);
+        let label_count = labels.len();
+        let dense_width = dense_plot_width(&self, label_count);
         let secondary_formatter = secondary.as_ref().map(|(_, format, _)| *format);
         let secondary_scale = secondary.as_ref().map(|(_, _, scale)| scale.clone());
         let paint_scale = scale.clone();
         let paint_secondary = secondary_scale.clone();
         let paint_hover = hover.clone();
+        let paint_hidden = hidden_series.clone();
         let plot = div()
             .relative()
             .when(secondary_scale.is_some(), |plot| {
@@ -1335,20 +2336,15 @@ impl RenderOnce for Chart {
                             &self,
                             colors,
                             Some(*paint_hover.read(cx)).filter(|hover| hover.index.is_some()),
-                        );
-                        let count = self.labels.len();
-                        let horizontal = matches!(
-                            self.kind,
-                            Kind::Bar {
-                                horizontal: true,
-                                ..
-                            }
+                            &paint_hidden,
                         );
                         let move_hover = paint_hover.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                             let active = hitbox
                                 .is_hovered(window)
-                                .then(|| category_at(bounds, count, event.position, horizontal))
+                                .then(|| {
+                                    category_at(bounds, label_count, event.position, horizontal)
+                                })
                                 .flatten()
                                 .map(|index| PointerHover {
                                     index: Some(index),
@@ -1435,35 +2431,93 @@ impl RenderOnce for Chart {
                         }
                     }))
             };
-            let max_labels = 7;
-            let stride = labels.len().div_ceil(max_labels).max(1);
+            let dense = dense_width.is_some();
+            let base_width = dense_width.unwrap_or(0.);
+            let content_width = base_width * zoom;
+            let x_labels = if dense {
+                let slot = content_width / labels.len() as f32;
+                let stride = (72. / slot).ceil().max(1.) as usize;
+                div()
+                    .relative()
+                    .w(px(content_width))
+                    .h(tick_height)
+                    .overflow_hidden()
+                    .children(
+                        labels
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| index % stride == 0)
+                            .map(|(index, label)| {
+                                div()
+                                    .absolute()
+                                    .top(px(0.))
+                                    .left(px(index as f32 * slot))
+                                    .w(px(slot * stride as f32))
+                                    .text_center()
+                                    .child(axis_label(label.clone()))
+                            }),
+                    )
+            } else {
+                let stride = labels.len().div_ceil(7).max(1);
+                div()
+                    .flex()
+                    .children(labels.iter().enumerate().map(|(index, label)| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_center()
+                            .children((index % stride == 0).then(|| axis_label(label.clone())))
+                    }))
+            };
+            let mut scroller = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(id.clone()),
+                    "zoom-viewport".into(),
+                ))
+                .overflow_x_scroll()
+                .track_scroll(&scroll);
+            if dense {
+                scroller = scroller.on_scroll(move |_, window, _| window.refresh());
+            }
+            let content = div()
+                .debug_selector(|| "native-chart-zoom-content".into())
+                .flex()
+                .flex_col()
+                .child(plot)
+                .child(x_labels);
+            let content = if dense {
+                content.w(px(content_width)).min_w(relative(1.))
+            } else {
+                content.w_full()
+            };
+            let scroller = scroller.child(content);
+            let x_area = div()
+                .flex_1()
+                .min_w_0()
+                .pt(tick_height / 2.)
+                .child(scroller)
+                .when(dense, |el| {
+                    el.child(data_zoom(
+                        interaction.clone(),
+                        id.clone(),
+                        scroll.clone(),
+                        colors,
+                        base_width,
+                        zoom,
+                    ))
+                });
             div()
                 .w_full()
                 .flex()
                 .gap(px(6.))
                 .child(axis(&scale, axis_formatter, false))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .pt(tick_height / 2.)
-                        .child(plot)
-                        .child(div().flex().children(labels.into_iter().enumerate().map(
-                            |(index, label)| {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_center()
-                                    .children((index % stride == 0).then(|| axis_label(label)))
-                            },
-                        ))),
-                )
+                .child(x_area)
                 .children(secondary_scale.map(|scale| {
                     axis(&scale, secondary_formatter, true)
                         .debug_selector(|| "native-chart-secondary-axis".into())
                 }))
         };
-        root.child(chart).children(legend.then_some(key))
+        place_legend(root, chart, legend, legend_position)
     }
 }
 
@@ -1489,21 +2543,6 @@ fn category_summary(
         }
     }
     summary
-}
-
-fn legend_item(
-    colors: SemanticColors,
-    color: Hsla,
-    text: impl Into<SharedString>,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .text_size(px(tokens::font_size::EXTRA_SMALL))
-        .text_color(colors.text_regular)
-        .child(div().size(px(8.)).rounded_sm().bg(color))
-        .child(text.into())
 }
 
 #[cfg(test)]
@@ -1604,7 +2643,16 @@ mod tests {
         let bounds = Bounds::new(point(px(50.), px(30.)), size(px(240.), px(200.)));
         let center = bounds.center();
         let slices = [(1, 0.5), (3, 0.5)];
-        let hit = |x, y, hole| pie_slice_at(bounds, hole, &slices, center + point(px(x), px(y)));
+        let hit = |x, y, hole| {
+            pie_slice_at(
+                bounds,
+                hole,
+                &slices,
+                center + point(px(x), px(y)),
+                None,
+                0.,
+            )
+        };
         assert_eq!(hit(75., 0., 0.55), Some(1));
         assert_eq!(hit(-75., 0., 0.55), Some(3));
         assert_eq!(hit(0., -75., 0.55), Some(1));
@@ -1640,7 +2688,270 @@ mod tests {
             [f64::NAN, -1., 0., f64::MAX, f64::MAX, f64::INFINITY],
         );
         assert_eq!(input.value(0), None);
-        assert_eq!(pie_fractions(&input, 6), [(3, 0.5), (4, 0.5)]);
-        assert!(pie_fractions(&input, 3).is_empty());
+        let chart = el_pie_chart()
+            .labels(["0", "1", "2", "3", "4", "5"])
+            .series(input.clone());
+        assert_eq!(pie_slices(&pie_entries(&chart)), [(3, 0.5), (4, 0.5)]);
+        let short = el_pie_chart().labels(["0", "1", "2"]).series(input);
+        assert!(pie_entries(&short).is_empty());
+    }
+
+    #[test]
+    fn pie_sorting_keeps_labels_attached_to_their_values() {
+        let chart = el_pie_chart()
+            .pie_sort(PieSort::Descending)
+            .labels(["A", "B", "C"])
+            .series(ChartSeries::new("", [5., 20., 10.]));
+        let entries = pie_entries(&chart);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.label.as_ref(), entry.value))
+                .collect::<Vec<_>>(),
+            [("B", 20.), ("C", 10.), ("A", 5.)]
+        );
+        assert_eq!(
+            pie_slices(&entries),
+            [
+                (1, 0.5714285714285714),
+                (2, 0.2857142857142857),
+                (0, 0.14285714285714285)
+            ]
+        );
+    }
+
+    #[test]
+    fn pie_cap_merges_the_smallest_tail_into_other() {
+        let chart = el_pie_chart()
+            .pie_sort(PieSort::Descending)
+            .pie_max_slices(2)
+            .pie_other_label("Other")
+            .labels(["A", "B", "C", "D", "E"])
+            .series(ChartSeries::new("", [3., 1., 8., 4., 2.]));
+        let entries = pie_entries(&chart);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.key, entry.label.as_ref(), entry.value))
+                .collect::<Vec<_>>(),
+            [(2, "C", 8.), (OTHER_SLICE, "Other", 6.), (3, "D", 4.)]
+        );
+    }
+
+    #[test]
+    fn dense_bars_keep_the_minimum_pixel_width() {
+        let chart = el_bar_chart()
+            .data_zoom(true)
+            .series(ChartSeries::new("Requests", [1.]));
+        let width = dense_plot_width(&chart, 10_000).unwrap();
+        assert!(bar_pixel_width(width, 10_000, 1) >= MIN_BAR_WIDTH - 1e-3);
+    }
+
+    #[test]
+    fn legend_clicks_toggle_without_touching_other_series() {
+        let mut state = ChartInteraction::default();
+        legend_toggle(&mut state, LegendToggle::Series, 2);
+        assert!(state.hidden_series.contains(&2));
+        assert!(!state.hidden_series.contains(&1));
+        legend_toggle(&mut state, LegendToggle::Series, 2);
+        assert!(state.hidden_series.is_empty());
+        legend_toggle(&mut state, LegendToggle::Slice, 2);
+        assert!(state.hidden_slices.contains(&2));
+        assert!(state.hidden_series.is_empty());
+    }
+
+    struct ChartHarness(fn() -> Chart);
+
+    impl gpui::Render for ChartHarness {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            (self.0)()
+        }
+    }
+
+    #[gpui::test]
+    fn pie_legend_paginates_when_the_side_column_runs_out_of_room(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_pie_chart()
+                    .legend_position(LegendPosition::Right)
+                    .legend_align(LegendAlign::Center)
+                    .height(180.)
+                    .labels((0..12).map(|index| index.to_string()))
+                    .series(ChartSeries::new("", (1..=12).map(f64::from)))
+            })
+        });
+        view.simulate_resize(size(px(520.), px(320.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("native-chart-legend-page-down").is_some());
+    }
+
+    #[gpui::test]
+    fn pie_click_opens_exactly_one_slice(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme::light());
+        let (_, view) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_pie_chart()
+                    .id("pie-click")
+                    .legend(false)
+                    .height(180.)
+                    .labels(["A", "B", "C", "D"])
+                    .series(ChartSeries::new("", [1., 1., 1., 1.]))
+            })
+        });
+        view.simulate_resize(size(px(420.), px(320.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let plot = view.debug_bounds("native-pie-plot").expect("pie plot");
+        view.simulate_click(
+            plot.center() + point(px(30.), px(0.)),
+            gpui::Modifiers::default(),
+        );
+        view.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(view.debug_bounds("native-pie-open").is_some());
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        view.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(view.debug_bounds("native-pie-exploded").is_some());
+    }
+
+    #[gpui::test]
+    fn dense_bar_renders_the_data_zoom(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_bar_chart()
+                    .data_zoom(true)
+                    .height(180.)
+                    .labels((0..120).map(|index| index.to_string()))
+                    .series(ChartSeries::new(
+                        "Requests",
+                        (0..120).map(|index| 20. + (index % 9) as f64),
+                    ))
+            })
+        });
+        view.simulate_resize(size(px(420.), px(320.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("native-chart-data-zoom").is_some());
+        assert!(view.debug_bounds("native-chart-zoom-in").is_some());
+        assert!(view.debug_bounds("native-chart-zoom-out").is_some());
+    }
+
+    #[gpui::test]
+    fn dense_bar_zoom_buttons_widen_the_scrollable_plot(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_bar_chart()
+                    .data_zoom(true)
+                    .height(180.)
+                    .labels((0..120).map(|index| index.to_string()))
+                    .series(ChartSeries::new(
+                        "Requests",
+                        (0..120).map(|index| 20. + (index % 9) as f64),
+                    ))
+            })
+        });
+        view.simulate_resize(size(px(420.), px(320.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let before = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        let zoom_in = view.debug_bounds("native-chart-zoom-in").expect("zoom in");
+        view.simulate_click(zoom_in.center(), gpui::Modifiers::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let after = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        assert!(
+            after.size.width > before.size.width,
+            "{before:?} -> {after:?}"
+        );
+        assert!(
+            after.origin.x < before.origin.x,
+            "zoom should keep the viewport center: {before:?} -> {after:?}"
+        );
+        let zoom_out = view
+            .debug_bounds("native-chart-zoom-out")
+            .expect("zoom out");
+        view.simulate_click(zoom_out.center(), gpui::Modifiers::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let restored = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        assert!((restored.size.width - before.size.width).abs() < px(0.5));
+    }
+
+    #[test]
+    fn data_zoom_keeps_the_center_and_clamps_the_scale() {
+        assert_eq!(next_data_zoom(1., 1.5), 1.5);
+        assert_eq!(next_data_zoom(1., 1. / 1.5), 1.);
+        assert_eq!(next_data_zoom(MAX_DATA_ZOOM, 2.), MAX_DATA_ZOOM);
+        let target = zoom_target_offset(1_000., 1., 2., 200., 400.);
+        assert!((target - 900.).abs() < 0.01, "{target}");
+    }
+
+    #[test]
+    fn pie_slice_offsets_follow_the_sector_center() {
+        for (turn, dx, dy) in [
+            (0., 0., -8.),
+            (0.25, 8., 0.),
+            (0.5, 0., 8.),
+            (0.75, -8., 0.),
+        ] {
+            let offset = pie_slice_offset(turn, 1.);
+            assert!((f32::from(offset.x) - dx).abs() < 0.01);
+            assert!((f32::from(offset.y) - dy).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn pie_activation_toggles_once_and_keeps_the_interrupted_progress() {
+        let mut state = ChartInteraction::default();
+        activate_pie_slice(&mut state, 3, 0., false, MotionSpeed::Normal);
+        assert_eq!(state.pie_focus, Some(3));
+        assert!(state.pie_open);
+        assert_eq!(state.pie_explode_from, 0.);
+
+        activate_pie_slice(&mut state, 3, 0.1, false, MotionSpeed::Normal);
+        assert!(!state.pie_open);
+        assert!(state.pie_explode_from > 0.);
+
+        activate_pie_slice(&mut state, 3, 0.2, false, MotionSpeed::Normal);
+        assert!(state.pie_open);
+        assert!(state.pie_explode_from < 1.);
+    }
+
+    #[test]
+    fn pie_explosion_eases_between_closed_and_open() {
+        let start = pie_explode_progress(Some(1), true, 0., 0., 0., false, MotionSpeed::Normal);
+        let middle = pie_explode_progress(Some(1), true, 0., 0., 0.1, false, MotionSpeed::Normal);
+        let end = pie_explode_progress(Some(1), true, 0., 0., 1., false, MotionSpeed::Normal);
+        assert_eq!(start, 0.);
+        assert!(middle > 0. && middle < 1.);
+        assert_eq!(end, 1.);
+        assert_eq!(
+            pie_explode_progress(None, false, 0.7, 0., 0., false, MotionSpeed::Normal),
+            0.
+        );
+        assert_eq!(
+            pie_explode_progress(Some(1), true, 0., 0., 0., true, MotionSpeed::Normal),
+            1.
+        );
     }
 }

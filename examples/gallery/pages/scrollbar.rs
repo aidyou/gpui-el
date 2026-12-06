@@ -256,9 +256,17 @@ div().relative().h(px(200.))
     .child(el_scrollbar().id("overlay").overlay(handle));"#,
                 {
                     let handle = self.scrollbar.overlay_handle.clone();
-                    div().relative().h(px(200.))
-                        .child(div().id("overlay-viewport").size_full().overflow_y_scroll()
-                            .track_scroll(&handle).child(list(&self.scrollbar.items)))
+                    div()
+                        .relative()
+                        .h(px(200.))
+                        .child(
+                            div()
+                                .id("overlay-viewport")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&handle)
+                                .child(list(&self.scrollbar.items)),
+                        )
                         .child(el_scrollbar().id("overlay-example").overlay(handle))
                         .into_any_element()
                 },

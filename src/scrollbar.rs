@@ -539,7 +539,9 @@ impl RenderOnce for Scrollbar {
         let (thumb_idle, thumb_hover) = if colors.high_contrast {
             (colors.text_primary, colors.text_primary)
         } else {
-            let idle = self.inactive_color.unwrap_or_else(|| thumb_base.opacity(0.3));
+            let idle = self
+                .inactive_color
+                .unwrap_or_else(|| thumb_base.opacity(0.3));
             let hover = self.active_color.unwrap_or_else(|| thumb_base.opacity(0.5));
             (idle, hover)
         };
@@ -558,12 +560,16 @@ impl RenderOnce for Scrollbar {
 
         let mut root = div()
             .id(id.clone())
-            .when(self.overlay, |el| el.absolute().inset_0().h(viewport.height))
+            .when(self.overlay, |el| {
+                el.absolute().inset_0().h(viewport.height)
+            })
             .when(!self.overlay, |el| {
                 // Without a maximum height, the wrapped viewport fills its parent.
                 el.relative()
                     .when_some(self.height, |el, height| el.h(px(height)))
-                    .when(self.height.is_none() && self.max_height.is_none(), |el| el.h_full())
+                    .when(self.height.is_none() && self.max_height.is_none(), |el| {
+                        el.h_full()
+                    })
                     .when_some(self.max_height, |el, max| el.max_h(px(max)))
             })
             .min_w_0()
@@ -1546,7 +1552,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn overlay_reports_only_pointer_scrolling_without_owning_the_viewport(cx: &mut gpui::TestAppContext) {
+    fn overlay_reports_only_pointer_scrolling_without_owning_the_viewport(
+        cx: &mut gpui::TestAppContext,
+    ) {
         struct Harness {
             handle: ScrollHandle,
             events: Rc<std::cell::Cell<usize>>,
@@ -1554,12 +1562,27 @@ mod tests {
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
                 let events = self.events.clone();
-                div().relative().w(px(300.)).h(px(200.))
-                    .child(div().id("host").size_full().overflow_y_scroll()
-                        .track_scroll(&self.handle).child(div().h(px(600.))))
-                    .child(div().absolute().inset_0().child(el_scrollbar()
-                        .id("overlay").always(true).overlay(self.handle.clone())
-                        .onscroll(move |_, _, _| events.set(events.get() + 1))))
+                div()
+                    .relative()
+                    .w(px(300.))
+                    .h(px(200.))
+                    .child(
+                        div()
+                            .id("host")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.handle)
+                            .child(div().h(px(600.))),
+                    )
+                    .child(
+                        div().absolute().inset_0().child(
+                            el_scrollbar()
+                                .id("overlay")
+                                .always(true)
+                                .overlay(self.handle.clone())
+                                .onscroll(move |_, _, _| events.set(events.get() + 1)),
+                        ),
+                    )
             }
         }
         let handle = ScrollHandle::new();
@@ -1580,7 +1603,9 @@ mod tests {
             window.draw(cx).clear(cx);
         });
         assert_eq!(events.get(), 0);
-        let track = view.debug_bounds("scrollbar-track-v").expect("host has an overlay track");
+        let track = view
+            .debug_bounds("scrollbar-track-v")
+            .expect("host has an overlay track");
         let click = gpui::point(track.center().x, track.origin.y + track.size.height * 0.75);
         view.simulate_mouse_move(click, None, Default::default());
         view.run_until_parked();
@@ -1588,7 +1613,12 @@ mod tests {
         view.simulate_mouse_down(click, MouseButton::Left, Default::default());
         view.run_until_parked();
         view.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(handle.offset().y < px(-30.), "track={track:?}, handle={:?}, offset={:?}", handle.bounds(), handle.offset());
+        assert!(
+            handle.offset().y < px(-30.),
+            "track={track:?}, handle={:?}, offset={:?}",
+            handle.bounds(),
+            handle.offset()
+        );
         assert_eq!(events.get(), 1);
     }
 

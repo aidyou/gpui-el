@@ -1,7 +1,7 @@
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use gpui_el::{Icon, IconPack, Locale, el_button, el_space, el_titlebar, tokens};
 
-use crate::{Gallery, copy::Copy};
+use crate::{Gallery, copy::Copy, dark_shell};
 
 impl Gallery {
     pub(crate) fn titlebar(&self, s: &'static Copy, cx: &Context<Self>, locale: Locale) -> Div {
@@ -15,7 +15,11 @@ impl Gallery {
                 .accessibility_label(label)
                 .when(show_tooltip, |el| el.tooltip(label))
         };
-        let muted = rgb(if self.dark { 0x8d9095 } else { 0x909399 });
+        let muted = rgb(if self.dark {
+            dark_shell::MUTED
+        } else {
+            0x909399
+        });
         let left = div()
             .min_w_0()
             .flex()
@@ -118,6 +122,12 @@ impl Gallery {
             .left(left)
             .right(tools)
             .onclose(|_, window, _| window.remove_window());
+        let bar = if self.dark {
+            bar.background(rgb(dark_shell::TITLEBAR).into())
+                .border_color(rgb(dark_shell::TITLEBAR_BORDER).into())
+        } else {
+            bar
+        };
         div().flex_shrink_0().child(bar)
     }
 }

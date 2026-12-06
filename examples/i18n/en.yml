@@ -155,6 +155,9 @@ chart_page: Charts
 chart_line: Line and smooth curves
 chart_bar: Stacked columns
 chart_pie: Doughnut chart
+chart_pie_other: Pie ranking and Other
+chart_dense: 10k bars with data zoom
+chart_other: Other
 statistic_page: Statistic
 skeleton_page: Skeleton
 timeline_page: Timeline
@@ -566,6 +569,9 @@ capsule_sizes: Heights
 capsule_colors: Host palette
 capsule_disabled: Disabled
 capsule_wrapped: Wrapping in a narrow form
+capsule_widths: Width modes
+capsule_width_auto: Auto width
+capsule_width_fill: Fill parent
 capsule_frequency: Execution frequency
 capsule_daily: Daily
 capsule_interval: Interval

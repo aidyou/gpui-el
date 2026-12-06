@@ -1816,6 +1816,9 @@ impl Element for ScrolledText {
     }
 }
 
+// 500 ms on, 500 ms off: the conventional one-blink-per-second caret.
+const CARET_BLINK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+
 fn caret_blink(
     entity: &gpui::Entity<InputState>,
     enabled: bool,
@@ -1831,7 +1834,7 @@ fn caret_blink(
             let executor = cx.background_executor().clone();
             cx.spawn(async move |cx| {
                 loop {
-                    executor.timer(std::time::Duration::from_millis(500)).await;
+                    executor.timer(CARET_BLINK_INTERVAL).await;
                     let running = cx.update(|cx| {
                         let Some(entity) = weak.upgrade() else { return false; };
                         let state = entity.read(cx);
@@ -2946,7 +2949,9 @@ impl RenderOnce for Input {
                             let focused = state.focus.is_focused(window);
                             let props = state.props.borrow().clone();
                             let show_caret = caret_visible(focused, props.disabled, props.readonly);
-                            let blink = show_caret && window.is_window_active() && !Theme::motion_reduced(cx);
+                            // A caret is essential input feedback, so it keeps
+                            // blinking even when decorative motion is reduced.
+                            let blink = show_caret;
                             let paint_caret = caret_blink(&caret_state, blink, scrollbar_owner, cx);
                             let state = caret_state.read(cx);
                             let display = if textarea {
@@ -3480,7 +3485,11 @@ mod tests {
     }
 
     #[gpui::test]
-    fn caret_blink_cycles_once_per_second_and_resets_when_stopped(cx: &mut gpui::TestAppContext) {
+    fn caret_blink_cycles_once_per_second_even_with_reduced_motion(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
         struct Harness(gpui::Entity<InputState>);
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {

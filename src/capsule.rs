@@ -31,7 +31,41 @@ impl CapsuleOption {
     }
 }
 
+/// How the capsule track sizes itself inside its parent.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CapsuleWidth {
+    /// Stretch the track to the parent's width.
+    Fill,
+    /// Size the track to the total width of its options.
+    #[default]
+    Auto,
+}
+
 type SelectHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+
+fn capsule_item_colors(
+    is_selected: bool,
+    disabled: bool,
+    primary: Hsla,
+    on_primary: Hsla,
+    regular: Hsla,
+    disabled_color: Hsla,
+) -> (Option<Hsla>, Hsla) {
+    if disabled {
+        (
+            is_selected.then(|| primary.opacity(0.65)),
+            if is_selected {
+                on_primary
+            } else {
+                disabled_color
+            },
+        )
+    } else if is_selected {
+        (Some(primary), on_primary)
+    } else {
+        (None, regular)
+    }
+}
 
 #[derive(Default)]
 struct CapsuleState {
@@ -45,6 +79,7 @@ pub struct CapsuleSegments {
     id: ElementId,
     options: Vec<CapsuleOption>,
     selected: Option<SharedString>,
+    width: CapsuleWidth,
     height: f32,
     font_size: Option<f32>,
     disabled: bool,
@@ -68,6 +103,7 @@ impl Default for CapsuleSegments {
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             options: Vec::new(),
             selected: None,
+            width: CapsuleWidth::Auto,
             height: 30.,
             font_size: None,
             disabled: false,
@@ -104,6 +140,12 @@ impl CapsuleSegments {
 
     pub fn clear_selection(mut self) -> Self {
         self.selected = None;
+        self
+    }
+
+    /// Sets whether the track fills the parent or hugs its options.
+    pub fn width(mut self, width: CapsuleWidth) -> Self {
+        self.width = width;
         self
     }
 
@@ -174,6 +216,7 @@ impl RenderOnce for CapsuleSegments {
             id,
             options,
             selected,
+            width,
             height,
             font_size,
             disabled,
@@ -236,6 +279,7 @@ impl RenderOnce for CapsuleSegments {
         let mut track = div()
             .id(id.clone())
             .min_w_0()
+            .max_w_full()
             .flex()
             .flex_wrap()
             .items_center()
@@ -275,13 +319,28 @@ impl RenderOnce for CapsuleSegments {
                 window.prevent_default();
                 cx.stop_propagation();
                 window.refresh();
-            });
+            })
+            .when(width == CapsuleWidth::Fill, |el| el.w_full())
+            .when(width == CapsuleWidth::Auto, |el| el.flex_none());
+        #[cfg(test)]
+        {
+            let selector = format!("capsule-track-{id}");
+            track = track.debug_selector(move || selector);
+        }
         if let Some(label) = accessibility_label {
             track = track.aria_label(label);
         }
         for (index, option) in options.into_iter().enumerate() {
             let value = option.value.clone();
             let is_selected = selected.as_ref() == Some(&option.value);
+            let (segment_bg, segment_text) = capsule_item_colors(
+                is_selected,
+                disabled,
+                primary,
+                on_primary,
+                regular,
+                disabled_color,
+            );
             let focused = state
                 .read(cx)
                 .focuses
@@ -306,13 +365,7 @@ impl RenderOnce for CapsuleSegments {
                 .rounded(px(height / 2.))
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .text_color(if disabled {
-                    disabled_color
-                } else if is_selected {
-                    on_primary
-                } else {
-                    regular
-                })
+                .text_color(segment_text)
                 .track_focus(&focus)
                 .tab_stop(!disabled && index == roving_index)
                 .role(gpui::Role::RadioButton)
@@ -326,7 +379,7 @@ impl RenderOnce for CapsuleSegments {
                 .when(!disabled && !is_selected, |el| {
                     el.hover(|style| style.bg(hover_bg).text_color(primary))
                 })
-                .when(is_selected && !disabled, |el| el.bg(primary))
+                .when_some(segment_bg, |el, bg| el.bg(bg))
                 .when(focused && !disabled, |el| el.border_color(primary));
             if !disabled && let Some(handler) = onselect.clone() {
                 let click_focus = focus.clone();
@@ -338,7 +391,16 @@ impl RenderOnce for CapsuleSegments {
             }
             track = track.child(item);
         }
-        track.into_any_element()
+        // A block-level flex track with an auto width would fill its parent.
+        // The row frame keeps the track a flex item so Auto can hug its
+        // options; Fill promotes that frame to the parent's full width.
+        div()
+            .flex()
+            .flex_none()
+            .min_w_0()
+            .when(width == CapsuleWidth::Fill, |el| el.w_full())
+            .child(track)
+            .into_any_element()
     }
 }
 
@@ -351,6 +413,79 @@ mod tests {
         let accent = rgb(0x67c23a);
         let widget = el_capsule_segments().active_color(accent);
         assert_eq!(widget.active_color, Some(accent.into()));
+    }
+
+    #[test]
+    fn width_defaults_to_auto_and_supports_fill() {
+        assert_eq!(CapsuleWidth::default(), CapsuleWidth::Auto);
+        let capsule = el_capsule_segments();
+        assert_eq!(capsule.width, CapsuleWidth::Auto);
+        let capsule = capsule.width(CapsuleWidth::Fill);
+        assert_eq!(capsule.width, CapsuleWidth::Fill);
+    }
+
+    #[test]
+    fn disabled_selection_keeps_a_muted_primary() {
+        let primary: Hsla = rgb(0x409eff).into();
+        let on_primary: Hsla = rgb(0xffffff).into();
+        let regular: Hsla = rgb(0x303133).into();
+        let disabled_color: Hsla = rgb(0xa8abb2).into();
+        let (bg, text) =
+            capsule_item_colors(true, true, primary, on_primary, regular, disabled_color);
+        let bg = bg.expect("disabled selected background");
+        assert_eq!(bg.a, 0.65);
+        assert_eq!(text, on_primary);
+        assert_eq!(
+            capsule_item_colors(false, true, primary, on_primary, regular, disabled_color).0,
+            None
+        );
+        assert_eq!(
+            capsule_item_colors(true, false, primary, on_primary, regular, disabled_color).0,
+            Some(primary)
+        );
+    }
+
+    #[gpui::test]
+    fn fill_stretches_to_the_parent_while_auto_hugs_the_options(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let options = || {
+                    [
+                        CapsuleOption::new("daily", "Daily"),
+                        CapsuleOption::new("interval", "Interval"),
+                        CapsuleOption::new("once", "Once"),
+                    ]
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        el_capsule_segments()
+                            .id("auto")
+                            .width(CapsuleWidth::Auto)
+                            .options(options()),
+                    )
+                    .child(
+                        el_capsule_segments()
+                            .id("fill")
+                            .width(CapsuleWidth::Fill)
+                            .options(options()),
+                    )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(400.), px(200.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let auto = view
+            .debug_bounds("capsule-track-auto")
+            .expect("auto capsule track");
+        let fill = view
+            .debug_bounds("capsule-track-fill")
+            .expect("fill capsule track");
+        assert!(auto.size.width < px(400.), "{:?}", auto.size.width);
+        assert_eq!(fill.size.width, px(400.));
     }
 
     #[test]

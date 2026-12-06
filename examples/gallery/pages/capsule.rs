@@ -1,5 +1,7 @@
 use gpui::{Context, div, prelude::*, px, rgb};
-use gpui_el::{CapsuleOption, Space, el_button, el_capsule_segments, el_icon};
+use gpui_el::{
+    CapsuleOption, CapsuleWidth, Space, el_button, el_capsule_segments, el_icon, el_text,
+};
 
 use crate::{
     Gallery,
@@ -12,6 +14,8 @@ pub(crate) struct State {
     sized: String,
     disabled: String,
     wrapped: String,
+    auto_width: String,
+    fill_width: String,
 }
 
 impl Default for State {
@@ -21,6 +25,8 @@ impl Default for State {
             sized: "default".into(),
             disabled: "daily".into(),
             wrapped: "interval".into(),
+            auto_width: "daily".into(),
+            fill_width: "daily".into(),
         }
     }
 }
@@ -47,6 +53,8 @@ impl Gallery {
                             1 => this.capsule.sized = value.to_string(),
                             2 => this.capsule.disabled = value.to_string(),
                             3 => this.capsule.wrapped = value.to_string(),
+                            4 => this.capsule.auto_width = value.to_string(),
+                            5 => this.capsule.fill_width = value.to_string(),
                             _ => unreachable!("unknown capsule demo slot"),
                         }
                         cx.notify();
@@ -102,6 +110,37 @@ impl Gallery {
                 ("monthly", s.capsule_monthly.as_str()),
             ])),
         ));
+        let widths = stack(12.)
+            .child(
+                stack(6.)
+                    .child(el_text().small().label(s.capsule_width_auto.as_str()))
+                    .child(
+                        div().w(px(360.)).max_w_full().child(
+                            field(4, "capsule-auto-width".into(), &self.capsule.auto_width)
+                                .width(CapsuleWidth::Auto)
+                                .options(options([
+                                    ("daily", s.capsule_daily.as_str()),
+                                    ("interval", s.capsule_interval.as_str()),
+                                    ("once", s.capsule_once.as_str()),
+                                ])),
+                        ),
+                    ),
+            )
+            .child(
+                stack(6.)
+                    .child(el_text().small().label(s.capsule_width_fill.as_str()))
+                    .child(
+                        div().w(px(360.)).max_w_full().child(
+                            field(5, "capsule-fill-width".into(), &self.capsule.fill_width)
+                                .width(CapsuleWidth::Fill)
+                                .options(options([
+                                    ("daily", s.capsule_daily.as_str()),
+                                    ("interval", s.capsule_interval.as_str()),
+                                    ("once", s.capsule_once.as_str()),
+                                ])),
+                        ),
+                    ),
+            );
 
         stack(16.)
             .child(self.section(
@@ -124,6 +163,13 @@ impl Gallery {
                 &s.capsule_colors,
                 || "el_capsule_segments()\n    .track_color(rgb(0xe8f4ff))\n    .border_color(rgb(0xb3d8ff))\n    .text_color(rgb(0x1f6feb))\n    .active_color(rgb(0x0969da));".into(),
                 colored.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "capsule-widths",
+                &s.capsule_widths,
+                || "el_capsule_segments(); // CapsuleWidth::Auto\nel_capsule_segments().width(CapsuleWidth::Fill);".into(),
+                widths.into_any_element(),
             ))
             .child(self.section(
                 cx,

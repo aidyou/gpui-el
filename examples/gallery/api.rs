@@ -229,6 +229,12 @@ const AVATAR: &[Row] = &[
         "生成一个 CJK 字符或两个大写 ASCII 字母，并自动计算稳定底色。",
     ),
     (
+        "background_color, text_color",
+        "Hsla · automatic",
+        "Override the surface (including the image backdrop) and the fallback text/icon color.",
+        "覆盖头像表面（含图片底色）以及文字/图标回退颜色。",
+    ),
+    (
         "el_avatar_group(), avatar, avatars",
         "Avatar / IntoIterator<Item = Avatar> · []",
         "Create an overlapping group; group size and shape fill only unspecified avatar values.",
@@ -317,10 +323,16 @@ const SETTINGS_LIST: &[Row] = &[
         "为每行提供唯一稳定键，可添加说明、左侧图标或头像，以及右侧控件。",
     ),
     (
-        "background_color, hover_color, border_color, description_font_size, radius",
-        "Hsla / Hsla / Hsla / f32 / f32 · theme",
-        "Override the grouped surface, row hover fill, hairlines, description size, and corner radius for host panes that sit on a custom background.",
-        "当宿主面板使用自定义背景时，覆盖分组底色、行悬停填充、细线、说明字号与圆角。",
+        "title_content",
+        "IntoElement",
+        "Replace the visible title with custom content while keeping the plain title for accessibility and reorder announcements.",
+        "用自定义内容替换可见标题，同时保留纯文本标题用于可访问名称与排序播报。",
+    ),
+    (
+        "background_color, hover_color, border_color, description_font_size, radius, reorder_icon",
+        "Hsla / Hsla / Hsla / f32 / f32 / fn",
+        "Override the grouped surface, row hover fill, hairlines, description size, and corner radius for host panes that sit on a custom background, and replace the reorder handle glyph.",
+        "当宿主面板使用自定义背景时，覆盖分组底色、行悬停填充、细线、说明字号与圆角，并可替换排序手柄图标。",
     ),
     (
         "SettingsItem::details, expanded, disabled",
@@ -2039,6 +2051,12 @@ const CAPSULE: &[Row] = &[
         "设置选项共用高度与标签字号。默认字号随高度变化，并钳制在 10–13 px。",
     ),
     (
+        "width",
+        "CapsuleWidth · Auto",
+        "Stretch the track to the parent's width with Fill, or hug the options with the default Auto.",
+        "用 Fill 将轨道拉伸到父元素宽度；默认 Auto 则按选项总宽度收缩。",
+    ),
+    (
         "active_color",
         "Hsla · primary",
         "Override the selected segment color.",
@@ -2053,8 +2071,8 @@ const CAPSULE: &[Row] = &[
     (
         "disabled",
         "bool · false",
-        "Block pointer and keyboard activation and remove options from the Tab order.",
-        "阻止指针与键盘激活，并将选项移出 Tab 顺序。",
+        "Block pointer and keyboard activation and remove options from the Tab order. A selected option keeps a muted 65% primary fill.",
+        "阻止指针与键盘激活，并将选项移出 Tab 顺序。选中项保留 65% 主色填充。",
     ),
     (
         "accessibility_label",
@@ -4443,8 +4461,11 @@ const CHART: &[Row] = &[
     ("el_line_chart, el_bar_chart, el_pie_chart, id", "Chart / ElementId", "Create a plot. Assign unique IDs to plots sharing a parent.", "创建图表；同级图表应使用不同 ID。"),
     ("labels, series, ChartSeries::new, ChartSeries::with_gaps, color", "labels / ChartSeries / Option<f64> / Hsla", "Align series samples to category labels; missing and non-finite values are gaps.", "将系列数值与分类标签对齐；缺失和非有限值视为空缺。"),
     ("height, legend, empty_text, accessibility_label, format_value", "220 px / true / — / None / f64::to_string", "Control plot height, legend, empty text, accessible name and number formatting.", "设置绘图区高度、图例、空态、无障碍名称和数值格式。"),
-    ("smooth, horizontal, bar_layout, inner_radius", "false / false / Grouped / 0", "Smooth lines, orient or stack bars, or make a doughnut. Pie uses only the first series; hover a slice for its value and share.", "平滑折线、调整柱形方向或堆叠，或绘制环形图。饼图只使用首个系列，悬停扇区可查看数值和占比。"),
+    ("smooth, horizontal, bar_layout, inner_radius", "false / false / Grouped / 0", "Smooth lines, orient or stack bars, or make a doughnut. Pie uses only the first series; hover for value/share and click to pop a slice outward.", "平滑折线、调整柱形方向或堆叠，或绘制环形图。饼图只使用首个系列，悬停查看数值和占比，点击扇区可弹出。"),
     ("secondary_line", "None / ChartSeries + fn(f64) → String", "Vertical bars only: overlay a line on an independent right axis, with a shared category tooltip.", "仅用于竖向柱状图：在独立的右轴叠加折线，与柱形共用分类提示。"),
+    ("legend_position, legend_align, legend", "Bottom / Start / true", "Place the legend top/bottom/left/right and align it. Click a legend item to hide its series or pie slice; side legends page with ▲/▼.", "设置图例上下左右位置与对齐方式。点击图例可隐藏对应系列或饼图扇区；侧边图例使用 ▲/▼ 分页。"),
+    ("pie_sort, pie_max_slices, pie_other_label", "PieSort / usize / SharedString", "Sort pie slices by value and merge the tail into one aggregated slice without losing label/value pairing.", "按数值排序饼图扇区，并把尾部合并为一个聚合扇区，同时保证名称与数值对应。"),
+    ("data_zoom, smooth, horizontal, bar_layout, inner_radius", "Option<bool> / false / false / Grouped / 0", "Dense vertical bars keep at least 3 px at 1×, scroll horizontally, and expose a draggable data zoom with 1×–32× zoom controls.", "密集竖向柱状图在 1× 下保持至少 3px 柱宽，可横向滚动，并提供可拖动的 dataZoom 与 1×–32× 缩放按钮。"),
 ];
 
 const PROGRESS: &[Row] = &[

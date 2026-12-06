@@ -42,6 +42,24 @@ fn gallery_avatar_assets_are_embedded_and_listed() {
 }
 
 #[gpui::test]
+fn gallery_dark_theme_uses_chatspeed_shell_palette(cx: &mut gpui::TestAppContext) {
+    let gallery = Gallery {
+        dark: true,
+        ..Gallery::default()
+    };
+    cx.update(|cx| gallery.apply_theme(cx));
+    let colors = cx.update(|cx| Theme::current(cx).colors());
+    assert_eq!(
+        gpui_el::SemanticColors::to_u32(colors.brand),
+        dark_shell::ACCENT
+    );
+    assert_eq!(
+        gpui_el::SemanticColors::to_u32(colors.surface),
+        dark_shell::SIDEBAR
+    );
+}
+
+#[gpui::test]
 fn gallery_avatar_page_renders_character_and_group(cx: &mut gpui::TestAppContext) {
     let (_, view) = cx.add_window_view(|_, cx| {
         Locale::English.set(cx);

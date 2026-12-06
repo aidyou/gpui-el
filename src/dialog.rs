@@ -675,7 +675,10 @@ impl Element for WindowDeferred {
             size: size(px(0.).into(), px(0.).into()),
             ..Default::default()
         };
-        let overlay = self.child.as_mut().map(|child| child.request_layout(window, cx));
+        let overlay = self
+            .child
+            .as_mut()
+            .map(|child| child.request_layout(window, cx));
         (window.request_layout(style, [], cx), overlay)
     }
 
@@ -692,7 +695,10 @@ impl Element for WindowDeferred {
             let viewport = window.viewport_size();
             window.compute_layout(
                 layout,
-                size(AvailableSpace::Definite(viewport.width), AvailableSpace::Definite(viewport.height)),
+                size(
+                    AvailableSpace::Definite(viewport.width),
+                    AvailableSpace::Definite(viewport.height),
+                ),
                 cx,
             );
             window.defer_draw(child, Point::default(), self.priority, None);

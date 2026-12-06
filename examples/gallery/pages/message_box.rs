@@ -4,7 +4,7 @@ use gpui_el::{
     el_space, tokens,
 };
 
-use crate::{Gallery, copy::Copy, demo::stack};
+use crate::{Gallery, copy::Copy, dark_shell, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -16,7 +16,11 @@ pub(crate) struct State {
 
 impl Gallery {
     pub(crate) fn message_boxes(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
-        let muted = rgb(if self.dark { 0x8d9095 } else { 0x909399 });
+        let muted = rgb(if self.dark {
+            dark_shell::MUTED
+        } else {
+            0x909399
+        });
         let danger = rgb(if self.dark { 0xf89898 } else { 0xf56c6c });
         let open = |id: &'static str, label: &str, kind: MessageBoxKind| {
             el_button()

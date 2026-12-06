@@ -14,7 +14,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, ElementId, Entity, FontWeight, ImageCacheError, ImageSource,
+    AnyElement, App, ElementId, Entity, FontWeight, Hsla, ImageCacheError, ImageSource,
     ImgResourceLoader, IntoElement, ObjectFit, RenderOnce, SharedString, Window, div, img,
     prelude::*, px, rgb,
 };
@@ -105,6 +105,8 @@ pub struct Avatar {
     text: Option<SharedString>,
     content: Option<AnyElement>,
     fallback: Option<AnyElement>,
+    background: Option<Hsla>,
+    foreground: Option<Hsla>,
     onerror: Option<ErrorHandler>,
 }
 
@@ -131,6 +133,8 @@ impl Avatar {
             text: None,
             content: None,
             fallback: None,
+            background: None,
+            foreground: None,
             onerror: None,
         }
     }
@@ -226,6 +230,19 @@ impl Avatar {
     }
 
     /// Replaces character content with custom GPUI content.
+    /// Overrides the avatar surface, including the image backdrop.
+    pub fn background_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.background = Some(color.into());
+        self
+    }
+
+    /// Overrides the fallback text/icon color; defaults to a contrast color
+    /// derived from the surface.
+    pub fn text_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.foreground = Some(color.into());
+        self
+    }
+
     pub fn content(mut self, content: impl IntoElement) -> Self {
         self.content = Some(content.into_any_element());
         self.label = None;
@@ -308,12 +325,16 @@ impl RenderOnce for Avatar {
         let avatar_color = initials
             .as_ref()
             .map(|initials| auto_avatar_color(initials, &theme));
-        let background: gpui::Hsla = avatar_color
-            .map(|color| rgb(color).into())
-            .unwrap_or(colors.text_disabled);
-        let foreground: gpui::Hsla = avatar_color
-            .map(|color| rgb(avatar_foreground(color)).into())
-            .unwrap_or(colors.on_brand);
+        let background: gpui::Hsla = self.background.unwrap_or_else(|| {
+            avatar_color
+                .map(|color| rgb(color).into())
+                .unwrap_or(colors.text_disabled)
+        });
+        let foreground: gpui::Hsla = self.foreground.unwrap_or_else(|| {
+            avatar_color
+                .map(|color| rgb(avatar_foreground(color)).into())
+                .unwrap_or(colors.on_brand)
+        });
         let fallback = self.fallback_content(foreground);
         let mut root = div()
             .id(self.id.clone())
@@ -710,6 +731,19 @@ impl RenderOnce for AvatarGroup {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn surface_and_text_overrides_are_opt_in() {
+        let default = super::el_avatar();
+        assert!(default.background.is_none());
+        assert!(default.foreground.is_none());
+
+        let custom = super::el_avatar()
+            .background_color(gpui::blue())
+            .text_color(gpui::white());
+        assert!(custom.background.is_some());
+        assert!(custom.foreground.is_some());
+    }
+
     use super::*;
     use std::cell::Cell;
 

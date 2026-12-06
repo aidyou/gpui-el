@@ -37,6 +37,19 @@ mod titlebar;
 
 use copy::{Copy, strings};
 
+/// Dark window chrome sampled from the ChatSpeed main window.
+pub(crate) mod dark_shell {
+    pub const BACKGROUND: u32 = 0x202122;
+    pub const SIDEBAR: u32 = 0x242426;
+    pub const TITLEBAR: u32 = 0x21221e;
+    pub const TITLEBAR_BORDER: u32 = 0x111111;
+    pub const HOVER: u32 = 0x2e2f2c;
+    pub const ACTIVE: u32 = 0x2f3234;
+    pub const FOREGROUND: u32 = 0xe2e2e2;
+    pub const MUTED: u32 = 0x848586;
+    pub const ACCENT: u32 = 0x41b555;
+}
+
 #[derive(Default)]
 struct Gallery {
     dark: bool,
@@ -95,6 +108,11 @@ impl Gallery {
         } else {
             Theme::light()
         };
+        if self.dark {
+            theme.brand_color = Some(rgb(dark_shell::ACCENT).into());
+            theme.surface_color = Some(rgb(dark_shell::SIDEBAR).into());
+            theme.control_color = Some(rgb(dark_shell::SIDEBAR).into());
+        }
         theme.high_contrast = self.high_contrast;
         theme.reduced_motion = self.reduced_motion;
         theme.set(cx);
@@ -595,6 +613,15 @@ impl Render for Gallery {
                     cx.notify();
                 }
             }));
+        let nav = if self.dark {
+            nav.background_color(rgb(dark_shell::SIDEBAR))
+                .text_color(rgb(dark_shell::FOREGROUND))
+                .hover_color(rgb(dark_shell::HOVER))
+                .active_background(rgb(dark_shell::ACTIVE))
+                .active_color(rgb(dark_shell::ACCENT))
+        } else {
+            nav
+        };
         let nav = if narrow {
             nav.entries(Page::ALL.map(item)).into_any_element()
         } else {
@@ -714,6 +741,15 @@ impl Render for Gallery {
                 )
                 .into_any_element()
         };
+        let nav = if self.dark {
+            div()
+                .size_full()
+                .bg(rgb(dark_shell::SIDEBAR))
+                .child(nav)
+                .into_any_element()
+        } else {
+            nav
+        };
         let content = match page {
             Page::Button => self.buttons(s, cx).into_any_element(),
             Page::Calendar => self.calendars(s, cx).into_any_element(),
@@ -820,7 +856,7 @@ impl Render for Gallery {
                 .child(div().flex_1().min_h_0().child(page_view))
                 .into_any_element()
         } else {
-            el_splitter()
+            let splitter = el_splitter()
                 .id("gallery-workspace")
                 .panel(
                     el_splitter_panel()
@@ -829,8 +865,13 @@ impl Render for Gallery {
                         .max(330.)
                         .child(nav),
                 )
-                .panel(el_splitter_panel().min(440.).child(page_view))
-                .into_any_element()
+                .panel(el_splitter_panel().min(440.).child(page_view));
+            let splitter = if self.dark {
+                splitter.line_color(gpui::Hsla::from(rgb(0xffffff)).opacity(0.12))
+            } else {
+                splitter
+            };
+            splitter.into_any_element()
         };
         let gallery = div()
             .id("gallery")
@@ -839,8 +880,16 @@ impl Render for Gallery {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(if self.dark { 0x141414 } else { 0xffffff }))
-            .text_color(rgb(if self.dark { 0xe5eaf3 } else { 0x303133 }))
+            .bg(rgb(if self.dark {
+                dark_shell::BACKGROUND
+            } else {
+                0xffffff
+            }))
+            .text_color(rgb(if self.dark {
+                dark_shell::FOREGROUND
+            } else {
+                0x303133
+            }))
             .text_size(px(tokens::font_size::BASE))
             .child(self.titlebar(s, cx, locale))
             .child(
@@ -848,7 +897,11 @@ impl Render for Gallery {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .bg(rgb(if self.dark { 0x141414 } else { 0xffffff }))
+                    .bg(rgb(if self.dark {
+                        dark_shell::BACKGROUND
+                    } else {
+                        0xffffff
+                    }))
                     .child(workspace),
             )
             .child(self.dialog_overlay(s, cx))

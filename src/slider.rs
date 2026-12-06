@@ -146,6 +146,7 @@ pub struct Slider {
     show_tooltip: bool,
     show_input: bool,
     show_input_controls: bool,
+    input_controls_right: bool,
     input_size: Option<InputSize>,
     step_marks: bool,
     active_color: Option<Hsla>,
@@ -182,6 +183,7 @@ impl Default for Slider {
             show_tooltip: true,
             show_input: false,
             show_input_controls: true,
+            input_controls_right: false,
             input_size: None,
             step_marks: false,
             active_color: None,
@@ -296,6 +298,12 @@ impl Slider {
     /// Shows the InputNumber's increase/decrease controls.
     pub fn show_input_controls(mut self, show: bool) -> Self {
         self.show_input_controls = show;
+        self
+    }
+
+    /// Places the InputNumber controls on the right instead of both sides.
+    pub fn input_controls_right(mut self, right: bool) -> Self {
+        self.input_controls_right = right;
         self
     }
 
@@ -583,6 +591,7 @@ impl RenderOnce for Slider {
             show_tooltip,
             show_input,
             show_input_controls,
+            input_controls_right,
             input_size,
             step_marks,
             active_color,
@@ -670,10 +679,16 @@ impl RenderOnce for Slider {
             .id(ElementId::NamedChild(Arc::new(id.clone()), "runway".into()))
             .relative()
             .when(vertical, |el| {
-                el.w(px(geometry::RUNWAY)).flex_1().min_h_0().my(px(geometry::HANDLE_AREA / 2.))
+                el.w(px(geometry::RUNWAY))
+                    .flex_1()
+                    .min_h_0()
+                    .my(px(geometry::HANDLE_AREA / 2.))
             })
             .when(!vertical, |el| {
-                el.h(px(geometry::RUNWAY)).flex_1().min_w_0().mx(px(geometry::HANDLE_AREA / 2.))
+                el.h(px(geometry::RUNWAY))
+                    .flex_1()
+                    .min_w_0()
+                    .mx(px(geometry::HANDLE_AREA / 2.))
             })
             .rounded(px(geometry::RADIUS))
             .bg(runway_bg)
@@ -1091,6 +1106,7 @@ impl RenderOnce for Slider {
                         .step(step as f64)
                         .size(input_size)
                         .controls(show_input_controls)
+                        .controls_right(input_controls_right)
                         .disabled(disabled)
                         .oninput({
                             let handler = input_oninput.clone();
@@ -1306,7 +1322,8 @@ mod tests {
         // The whole 32 px row is interactive, not only the 6 px runway. This
         // press is above the runway and outside the handle wrapper.
         // The 400 px row reserves 15 px at each runway endpoint.
-        let x = |fraction| px(geometry::HANDLE_AREA / 2. + (400. - geometry::HANDLE_AREA) * fraction);
+        let x =
+            |fraction| px(geometry::HANDLE_AREA / 2. + (400. - geometry::HANDLE_AREA) * fraction);
         view.simulate_mouse_down(
             gpui::point(x(0.05), px(2.)),
             MouseButton::Left,

@@ -239,11 +239,12 @@ impl TitleBar {
         self
     }
 
-    /// Adds a 3 logical-pixel downward gradient shadow below the bar.
+    /// Adds a 3 logical-pixel downward gradient shadow along the bottom edge.
     ///
     /// The shadow is off by default and resolves from the active theme so it
-    /// stays visible in both light and dark appearances. It paints outside the
-    /// titlebar's declared height and does not consume pointer input.
+    /// stays visible in both light and dark appearances. It starts on the
+    /// bottom border and fades into the content below without consuming
+    /// pointer input.
     pub fn bottom_shadow(mut self, enabled: bool) -> Self {
         self.bottom_shadow = enabled;
         self
@@ -493,9 +494,15 @@ fn window_button(
 }
 
 fn titlebar_shadow_color(theme: &Theme) -> Hsla {
-    // A black fade reads on both surfaces: the light bar needs a faint edge,
-    // while the dark bar needs more opacity to separate it from the content.
-    Hsla::from(rgb(0)).opacity(if theme.dark { 0.55 } else { 0.12 })
+    // Mirror the host window: a neutral border tint in light mode and a black
+    // edge in dark mode. The dark chrome is nearly black, so a border-colored
+    // shadow would be indistinguishable; black preserves the reference fade.
+    let color = if theme.dark {
+        rgb(0)
+    } else {
+        rgb(theme.border(false))
+    };
+    Hsla::from(color).opacity(0.55)
 }
 
 impl RenderOnce for TitleBar {
@@ -657,12 +664,12 @@ impl RenderOnce for TitleBar {
                     div()
                         .debug_selector(|| "titlebar-shadow".into())
                         .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(px(self.height))
+                        .top(px(self.height - 1.))
+                        .left(px(1.))
+                        .right(px(1.))
                         .h(px(3.))
                         .bg(gpui::linear_gradient(
-                            0.,
+                            180.,
                             gpui::linear_color_stop(shadow, 0.),
                             gpui::linear_color_stop(shadow.opacity(0.), 1.),
                         )),
@@ -798,7 +805,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn bottom_shadow_is_opt_in_and_starts_below_the_bar(cx: &mut gpui::TestAppContext) {
+    fn bottom_shadow_is_opt_in_and_starts_at_the_bottom_edge(cx: &mut gpui::TestAppContext) {
         cx.set_global(Theme {
             reduced_motion: true,
             ..Theme::light()
@@ -820,11 +827,23 @@ mod tests {
             .debug_bounds("titlebar-shadow")
             .expect("titlebar shadow");
         assert_eq!(shadow.size.height, px(3.));
-        assert_eq!(shadow.top(), bar.bottom());
-        assert_eq!(shadow.left(), bar.left());
-        assert_eq!(shadow.right(), bar.right());
-        assert_eq!(titlebar_shadow_color(&Theme::light()).a, 0.12);
+        assert_eq!(shadow.top(), bar.bottom() - px(1.));
+        assert_eq!(shadow.left(), bar.left() + px(1.));
+        assert_eq!(shadow.right(), bar.right() - px(1.));
+        assert_eq!(titlebar_shadow_color(&Theme::light()).a, 0.55);
         assert_eq!(titlebar_shadow_color(&Theme::dark()).a, 0.55);
+    }
+
+    #[test]
+    fn dark_shadow_keeps_contrast_on_the_gallery_workspace() {
+        let dark = Theme::dark();
+        let shadow = titlebar_shadow_color(&dark);
+        let surface: Hsla = rgb(0x202122).into();
+        let blended = surface.blend(shadow);
+        assert!(
+            surface.l - blended.l > 0.02,
+            "dark titlebar shadow must stay visible on the #202122 gallery surface"
+        );
     }
 
     #[gpui::test]

@@ -309,14 +309,17 @@ pub use button::{
     el_button_group,
 };
 pub use calendar::{Calendar, CalendarCell, CalendarCellKind, el_calendar};
-pub use capsule::{CapsuleOption, CapsuleSegments, el_capsule_segments};
+pub use capsule::{CapsuleOption, CapsuleSegments, CapsuleWidth, el_capsule_segments};
 pub use card::{Card, CardShadow, el_card};
 pub use carousel::{
     Carousel, CarouselArrow, CarouselDirection, CarouselIndicatorPosition, CarouselItem,
     CarouselTrigger, el_carousel, el_carousel_item,
 };
 pub use cascader::{Cascader, CascaderOption, CascaderSelection, el_cascader};
-pub use chart::{BarLayout, Chart, ChartSeries, el_bar_chart, el_line_chart, el_pie_chart};
+pub use chart::{
+    BarLayout, Chart, ChartSeries, LegendAlign, LegendPosition, PieSort, el_bar_chart,
+    el_line_chart, el_pie_chart,
+};
 pub use checkbox::{
     Checkbox, CheckboxGroup, CheckboxOption, CheckboxSize, el_checkbox, el_checkbox_button,
     el_checkbox_group,

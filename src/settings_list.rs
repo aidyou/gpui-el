@@ -105,6 +105,7 @@ pub struct SettingsList {
     header_action: Option<AnyElement>,
     items: Vec<SettingsItem>,
     onreorder: Option<ReorderHandler>,
+    reorder_icon: Option<Rc<dyn Fn() -> AnyElement>>,
     font_size: Option<f32>,
     description_font_size: Option<f32>,
     radius: Option<f32>,
@@ -129,6 +130,7 @@ impl SettingsList {
             header_action: None,
             items: Vec::new(),
             onreorder: None,
+            reorder_icon: None,
             font_size: None,
             description_font_size: None,
             radius: None,
@@ -153,6 +155,13 @@ impl SettingsList {
     /// Overrides the row label size; descriptions follow one pixel smaller.
     pub fn font_size(mut self, size: f32) -> Self {
         self.font_size = (size.is_finite() && size > 0.).then_some(size);
+        self
+    }
+
+    /// Replaces the built-in reorder handle glyph. The icon must inherit the
+    /// handle's text color so disabled rows keep the muted state.
+    pub fn reorder_icon(mut self, icon: impl Fn() -> AnyElement + 'static) -> Self {
+        self.reorder_icon = Some(Rc::new(icon));
         self
     }
 
@@ -232,6 +241,7 @@ impl RenderOnce for SettingsList {
         let header_action = self.header_action;
         let onreorder = self.onreorder;
         let reorder_enabled = onreorder.is_some();
+        let reorder_icon = self.reorder_icon.clone();
         let background = self.background;
         let row_hover = self.hover.unwrap_or(colors.surface_muted);
         let border = self.border.unwrap_or(colors.border_light);
@@ -315,6 +325,7 @@ impl RenderOnce for SettingsList {
                 &state,
                 reorder_enabled,
                 onreorder.as_ref(),
+                reorder_icon.as_ref(),
                 locale,
                 colors,
                 row_hover,
@@ -342,6 +353,7 @@ fn render_row(
     state: &Entity<SettingsListState>,
     reorder_enabled: bool,
     onreorder: Option<&ReorderHandler>,
+    reorder_icon: Option<&Rc<dyn Fn() -> AnyElement>>,
     locale: Locale,
     colors: SemanticColors,
     row_hover: Hsla,
@@ -354,6 +366,7 @@ fn render_row(
     let SettingsItem {
         key,
         title,
+        title_content,
         description,
         description_content,
         leading,
@@ -461,6 +474,7 @@ fn render_row(
         .flex_1()
         .min_w(px(COPY_MIN_WIDTH))
         .gap(px(2.));
+    let custom_title = title_content.is_some();
     copy = copy.child(
         div()
             .debug_selector({
@@ -476,7 +490,8 @@ fn render_row(
                 colors.text_primary
             })
             .whitespace_normal()
-            .child(title.clone()),
+            .when_some(title_content, |el, content| el.child(content))
+            .when(!custom_title, |el| el.child(title.clone())),
     );
     if let Some(description) = description {
         copy = copy.child(
@@ -526,7 +541,10 @@ fn render_row(
                     colors.text_secondary
                 })
                 .on_click(|_, _, cx| cx.stop_propagation())
-                .child(Icon::named("rank").size(14.));
+                .child(reorder_icon.map_or_else(
+                    || Icon::named("rank").size(14.).into_any_element(),
+                    |icon| icon(),
+                ));
             if !disabled {
                 let drag_key = key.clone();
                 let drag_token = token.clone();
@@ -728,6 +746,7 @@ fn render_row(
 pub struct SettingsItem {
     key: SharedString,
     title: SharedString,
+    title_content: Option<AnyElement>,
     description: Option<SharedString>,
     description_content: Option<AnyElement>,
     leading: Option<AnyElement>,
@@ -744,6 +763,7 @@ impl SettingsItem {
         Self {
             key: key.into(),
             title: title.into(),
+            title_content: None,
             description: None,
             description_content: None,
             leading: None,
@@ -753,6 +773,13 @@ impl SettingsItem {
             onexpand: None,
             disabled: false,
         }
+    }
+
+    /// Replaces the visible title while keeping the plain title for
+    /// accessibility and the reorder announcement.
+    pub fn title_content(mut self, content: impl IntoElement) -> Self {
+        self.title_content = Some(content.into_any_element());
+        self
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -858,6 +885,7 @@ mod tests {
     #[test]
     fn item_builders_are_independent() {
         let item = SettingsItem::new("theme", "Theme")
+            .title_content(test_action("T", 40.))
             .description("Light or dark")
             .description_content(test_action("Help", 40.))
             .leading(test_action("L", 16.))
@@ -868,6 +896,7 @@ mod tests {
             .onexpand(|_, _, _| {});
         assert_eq!(item.key.as_ref(), "theme");
         assert_eq!(item.title.as_ref(), "Theme");
+        assert!(item.title_content.is_some());
         assert_eq!(item.description.as_deref(), Some("Light or dark"));
         assert!(item.description_content.is_some());
         assert!(item.leading.is_some());
@@ -885,6 +914,7 @@ mod tests {
         assert!(default.hover.is_none());
         assert!(default.border.is_none());
         assert!(default.description_font_size.is_none());
+        assert!(default.reorder_icon.is_none());
         assert_eq!(default.radius, None);
 
         let custom = SettingsList::new()
@@ -892,11 +922,13 @@ mod tests {
             .hover_color(gpui::rgb(0xefefef))
             .border_color(gpui::rgb(0xe2e2e0))
             .description_font_size(10.)
+            .reorder_icon(|| gpui::div().into_any_element())
             .radius(8.);
         assert!(custom.background.is_some());
         assert!(custom.hover.is_some());
         assert!(custom.border.is_some());
         assert_eq!(custom.description_font_size, Some(10.));
+        assert!(custom.reorder_icon.is_some());
         assert_eq!(custom.radius, Some(8.));
         assert_eq!(SettingsList::new().radius(f32::NAN).radius, None);
     }

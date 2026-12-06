@@ -155,6 +155,9 @@ chart_page: 图表
 chart_line: 折线与平滑曲线
 chart_bar: 堆叠柱状图
 chart_pie: 环形图
+chart_pie_other: 饼图聚合与排序
+chart_dense: 1 万点柱状图与缩放
+chart_other: 其他
 statistic_page: Statistic 统计值
 skeleton_page: Skeleton 骨架屏
 timeline_page: Timeline 时间线
@@ -566,6 +569,9 @@ capsule_sizes: 高度
 capsule_colors: 宿主配色
 capsule_disabled: 禁用
 capsule_wrapped: 窄表单中的换行
+capsule_widths: 宽度模式
+capsule_width_auto: 自动宽度
+capsule_width_fill: 铺满父元素
 capsule_frequency: 执行频率
 capsule_daily: 每天
 capsule_interval: 间隔

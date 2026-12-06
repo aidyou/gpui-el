@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_el::{Space, TitleBar, el_button, el_titlebar, el_window_frame};
 
-use crate::{Gallery, copy::Copy, demo::stack};
+use crate::{Gallery, copy::Copy, dark_shell, demo::stack};
 
 struct TitleBarDemo {
     s: &'static Copy,
@@ -36,8 +36,12 @@ impl Render for TitleBarDemo {
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
-        let background = rgb(if dark { 0x141414 } else { 0xffffff });
-        let muted = rgb(if dark { 0x8d9095 } else { 0x909399 });
+        let background = rgb(if dark {
+            dark_shell::BACKGROUND
+        } else {
+            0xffffff
+        });
+        let muted = rgb(if dark { dark_shell::MUTED } else { 0x909399 });
         let bar = el_titlebar()
             .id("titlebar-demo-bar")
             .glass(self.glass)
@@ -45,6 +49,12 @@ impl Render for TitleBarDemo {
             .show_controls(self.show_controls)
             .draggable(self.draggable)
             .bottom_shadow(self.bottom_shadow);
+        let bar = if dark {
+            bar.background(rgb(dark_shell::TITLEBAR).into())
+                .border_color(rgb(dark_shell::TITLEBAR_BORDER).into())
+        } else {
+            bar
+        };
         let bar = if self.show_slots {
             bar.left(
                 div()
@@ -221,7 +231,11 @@ fn open_titlebar_demo(cx: &mut App, parent: &Window, s: &'static Copy) {
 
 impl Gallery {
     pub(crate) fn titlebars(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
-        let muted = rgb(if self.dark { 0x8d9095 } else { 0x909399 });
+        let muted = rgb(if self.dark {
+            dark_shell::MUTED
+        } else {
+            0x909399
+        });
         self.section(
             cx,
             "titlebar-demo",
