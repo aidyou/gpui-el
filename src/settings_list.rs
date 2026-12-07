@@ -112,6 +112,7 @@ pub struct SettingsList {
     header_action: Option<AnyElement>,
     items: Vec<SettingsItem>,
     virtual_rows: Option<VirtualRows>,
+    fit_content: bool,
     outside_scrollbar: bool,
     onreorder: Option<ReorderHandler>,
     reorder_icon: Option<Rc<dyn Fn() -> AnyElement>>,
@@ -139,6 +140,7 @@ impl SettingsList {
             header_action: None,
             items: Vec::new(),
             virtual_rows: None,
+            fit_content: false,
             outside_scrollbar: false,
             onreorder: None,
             reorder_icon: None,
@@ -235,6 +237,12 @@ impl SettingsList {
         row: impl Fn(usize, &App) -> Option<SettingsItem> + 'static,
     ) -> Self {
         self.virtual_rows = Some(VirtualRows { keys, row: Rc::new(row) });
+        self
+    }
+
+    /// Fits virtual rows to their content, shrinking within a bounded flex column.
+    pub fn fit_content(mut self, fit: bool) -> Self {
+        self.fit_content = fit;
         self
     }
 
@@ -360,10 +368,14 @@ impl RenderOnce for SettingsList {
                         window, cx,
                     )))
                 }).collect()
-            }).track_scroll(&scroll).w_full().flex_1().min_h_0()
+            }).track_scroll(&scroll).w_full().min_h_0()
                 .scrollbar_width(px(0.)).on_scroll(|_, _, cx| cx.stop_propagation());
-            let list = list.flex_1().min_h_0();
-            let root = root.flex().flex_col().h_full().min_h_0();
+            let fit = self.fit_content;
+            let viewport = if fit {
+                viewport.with_sizing_behavior(gpui::ListSizingBehavior::Infer)
+            } else { viewport.flex_1() };
+            let list = list.min_h_0().when(!fit, |el| el.flex_1());
+            let root = root.flex().flex_col().min_h_0().when(!fit, |el| el.h_full());
             let chrome = crate::el_scrollbar().id((self.id.clone(), "chrome"));
             if self.outside_scrollbar {
                 // Align the separate hit region with the list body, not the
@@ -372,8 +384,10 @@ impl RenderOnce for SettingsList {
                 return div()
                     .id((self.id, "outside-scrollbar"))
                     .relative()
-                    .size_full()
+                    .w_full()
+                    .when(!fit, |el| el.h_full())
                     .min_h_0()
+                    .flex().flex_col()
                     .child(root.child(list.child(viewport)))
                     .child(
                         div()
@@ -1026,6 +1040,35 @@ mod tests {
         view.simulate_mouse_move(viewport.center(), None, Default::default());
         draw(view);
         assert!(view.debug_bounds("scrollbar-track-v").is_none());
+    }
+
+    #[gpui::test]
+    fn virtual_fit_content_shrinks_short_lists_and_bounds_long_lists(cx: &mut gpui::TestAppContext) {
+        struct Probe(usize);
+        impl gpui::Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().flex().flex_col().w(px(420.)).h(px(180.))
+                    .child(div().flex_none().h(px(30.)))
+                    .child(el_settings_list().id("fit-list").fit_content(true).outside_scrollbar(true)
+                        .virtual_rows((0..self.0).map(|ix| format!("fit-{ix}").into()).collect(),
+                            |ix, _| Some(SettingsItem::new("unused", format!("Row {ix}")))))
+            }
+        }
+        for count in [1, 100] {
+            let (_, view) = cx.add_window_view(|_, _| Probe(count));
+            draw(view);
+            draw(view);
+            let viewport = view.debug_bounds("settings-list-root").unwrap();
+            if count == 1 {
+                let row = view.debug_bounds("settings-row-fit-0").unwrap();
+                assert_eq!(viewport.size.height, row.size.height + px(2.));
+                assert!(view.debug_bounds("scrollbar-region-v").is_none());
+            } else {
+                assert_eq!(viewport.size.height, px(150.));
+                assert!(view.debug_bounds("settings-row-fit-99").is_none());
+                assert!(view.debug_bounds("scrollbar-region-v").is_some());
+            }
+        }
     }
 
     #[gpui::test]

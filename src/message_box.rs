@@ -74,6 +74,8 @@ pub struct MessageBox {
     confirm_text: Option<SharedString>,
     cancel_text: Option<SharedString>,
     show_cancel: bool,
+    busy: bool,
+    danger: bool,
     inset: Option<f32>,
     chrome_inset: Option<f32>,
     backdrop_radius: Option<f32>,
@@ -94,6 +96,8 @@ impl Default for MessageBox {
             confirm_text: None,
             cancel_text: None,
             show_cancel: true,
+            busy: false,
+            danger: false,
             inset: None,
             chrome_inset: None,
             backdrop_radius: None,
@@ -147,6 +151,18 @@ impl MessageBox {
 
     pub fn show_cancel(mut self, show: bool) -> Self {
         self.show_cancel = show;
+        self
+    }
+
+    /// Disables inline actions and dismissal while an operation is running.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
+
+    /// Marks the built-in inline confirmation action as destructive.
+    pub fn danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
         self
     }
 
@@ -275,7 +291,9 @@ impl RenderOnce for MessageBox {
                     .text_color(rgb(theme.regular_text()))
                     .child(self.message),
             );
-        let confirm_action = self.onconfirm;
+        let busy = self.busy;
+        let danger = self.danger;
+        let confirm_action = self.onconfirm.filter(|_| !busy);
         let cancel_action = self.oncancel;
         let footer_confirm = confirm_action.clone();
         let footer_cancel = cancel_action;
@@ -300,6 +318,7 @@ impl RenderOnce for MessageBox {
                         .id(cancel_id)
                         .focus_handle(cancel_focus)
                         .label(cancel_text)
+                        .disabled(busy)
                         .onclick(move |_, window, cx| {
                             if let Some(handler) = &footer_cancel {
                                 handler(window, cx);
@@ -313,6 +332,8 @@ impl RenderOnce for MessageBox {
                     .id(confirm_id)
                     .focus_handle(footer_confirm_focus.clone())
                     .primary()
+                    .when(danger, |button| button.danger())
+                    .loading(busy)
                     .label(confirm_text)
                     .onclick(move |_, window, cx| {
                         if let Some(handler) = &footer_confirm {
@@ -328,8 +349,11 @@ impl RenderOnce for MessageBox {
             .id(self.id.clone())
             .open(self.open)
             .sheet()
+            .title_divider(false)
             .width(420.)
             .show_close(false)
+            .close_on_press_escape(!busy)
+            .close_on_click_modal(!busy)
             .initial_focus(confirm_focus)
             .title(
                 self.title

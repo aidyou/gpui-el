@@ -120,7 +120,7 @@ pub struct Dialog {
     background: Option<Hsla>,
     radius: Option<f32>,
     border: bool,
-    title_divider: bool,
+    title_divider: Option<bool>,
     fullscreen: bool,
     align_center: bool,
     center: bool,
@@ -168,7 +168,7 @@ impl Default for Dialog {
             background: None,
             radius: None,
             border: false,
-            title_divider: false,
+            title_divider: None,
             fullscreen: false,
             align_center: false,
             center: false,
@@ -307,7 +307,7 @@ impl Dialog {
     /// Draws the title/body divider. Sheets already expose this divider as
     /// window chrome; the option makes floating cards match them.
     pub fn title_divider(mut self, divider: bool) -> Self {
-        self.title_divider = divider;
+        self.title_divider = Some(divider);
         self
     }
 
@@ -1103,17 +1103,17 @@ impl RenderOnce for Dialog {
                 .items_center()
                 .min_h(row_height)
                 .when(sheet, |el| {
-                    el.px(horizontal_inset)
-                        .border_b_1()
-                        .border_color(rgb(theme.border(false)))
+                    el.px(horizontal_inset).when(self.title_divider.unwrap_or(true), |el| {
+                        el.border_b_1().border_color(rgb(theme.border(false)))
+                    })
                 })
                 .when(!sheet, |el| {
                     el.mx(-padding)
                         .px(padding)
-                        .when(self.title_divider, |el| {
+                        .when(self.title_divider.unwrap_or(false), |el| {
                             el.border_b_1().border_color(rgb(theme.border(false)))
                         })
-                        .when(!self.title_divider, |el| el.mb(px(8.).min(padding)))
+                        .when(!self.title_divider.unwrap_or(false), |el| el.mb(px(8.).min(padding)))
                 })
                 .when(draggable && self.open, |el| {
                     let state = state.clone();

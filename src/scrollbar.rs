@@ -553,7 +553,6 @@ struct ScrollbarChrome {
     state: Entity<ScrollbarState>,
     handle: ScrollHandle,
     sink: Rc<Sink>,
-    overlay: bool,
     follow_system_visibility: bool,
     always: bool,
     min_size: f32,
@@ -595,7 +594,6 @@ impl gpui::Render for ScrollbarChrome {
             (idle, hover)
         };
         let min_size = self.min_size;
-        let overlay = self.overlay;
 
         let mut root = div().relative().w_full().h_full().min_w_0().min_h_0();
         let make_track = |axis: Axis, geometry: Thumb| {
@@ -652,8 +650,10 @@ impl gpui::Render for ScrollbarChrome {
                         div()
                             .absolute()
                             .inset_0()
-                            .when(overlay && vertical, |el| el.h(viewport.height))
-                            .when(overlay && !vertical, |el| el.w(viewport.width))
+                            // The fade wrapper has no in-flow children. Use the
+                            // measured viewport so the nested rail cannot collapse.
+                            .when(vertical, |el| el.h(viewport.height))
+                            .when(!vertical, |el| el.w(viewport.width))
                             .debug_selector(move || {
                                 if vertical {
                                     "scrollbar-track-v".into()
@@ -700,6 +700,13 @@ impl gpui::Render for ScrollbarChrome {
                                     .absolute()
                                     .rounded(px(RADIUS))
                                     .bg(track_color)
+                                    .debug_selector(move || {
+                                        if vertical {
+                                            "scrollbar-track-background-v".into()
+                                        } else {
+                                            "scrollbar-track-background-h".into()
+                                        }
+                                    })
                                     .when(vertical, |el| {
                                         el.top(px(INSET))
                                             .bottom(px(INSET))
@@ -1106,7 +1113,6 @@ impl RenderOnce for Scrollbar {
                     state: chrome_state.clone(),
                     handle: chrome_handle.clone(),
                     sink: chrome_sink.clone(),
-                    overlay,
                     follow_system_visibility,
                     always,
                     min_size,
@@ -1120,7 +1126,6 @@ impl RenderOnce for Scrollbar {
                 chrome.state = state.clone();
                 chrome.handle = handle.clone();
                 chrome.sink = sink.clone();
-                chrome.overlay = overlay;
                 chrome.follow_system_visibility = follow_system_visibility;
                 chrome.always = always;
                 chrome.min_size = min_size;
@@ -1796,7 +1801,7 @@ mod tests {
                     .height(200.)
                     .always(true)
                     .handle(self.handle.clone())
-                    .child(div().w(px(400.)).h(px(600.)).child("content"))
+                    .child(div().flex_none().w(px(2000.)).h(px(600.)).child("content"))
             }
         }
         let handle = ScrollHandle::new();
@@ -1820,6 +1825,19 @@ mod tests {
         let track = view
             .debug_bounds("scrollbar-track-v")
             .expect("track should be laid out");
+        let background = view
+            .debug_bounds("scrollbar-track-background-v")
+            .expect("track background should be laid out");
+        assert_eq!(background.size.height, viewport.height - px(2. * INSET));
+        assert_eq!(background.size.width, px(BAR));
+        let horizontal_background = view
+            .debug_bounds("scrollbar-track-background-h")
+            .expect("horizontal track background should be laid out");
+        assert_eq!(
+            horizontal_background.size.width,
+            viewport.width - px(2. * INSET)
+        );
+        assert_eq!(horizontal_background.size.height, px(BAR));
         let click = gpui::point(
             track.origin.x + track.size.width / 2.,
             track.origin.y + track.size.height * 0.75,
