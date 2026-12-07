@@ -1223,7 +1223,9 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                 .child(value.to_string());
             list = list.child(cell);
         }
-        column_lists = column_lists.child(list);
+        column_lists = column_lists.child(crate::el_scrollbar()
+            .id((columns.id.clone(), format!("time-scrollbar-{}-{name}", columns.side)))
+            .always(true).decorate(list, scroll).flex_1());
     }
     column_lists
 }

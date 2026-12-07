@@ -639,6 +639,12 @@ impl RenderOnce for Dropdown {
             row = row.child(item.label);
             menu = menu.child(row);
         }
+        let menu = if self.max_height.is_some() {
+            crate::el_scrollbar().id((self.id.clone(), "menu-scrollbar"))
+                .always(true).decorate(menu, state.read(cx).scroll.clone()).into_any_element()
+        } else {
+            menu.into_any_element()
+        };
         let visible_handler = self.onvisible_change.clone();
         let tooltip = Tooltip::new()
             .id(self.id.clone())

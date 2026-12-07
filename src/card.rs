@@ -238,20 +238,18 @@ impl RenderOnce for Card {
             );
         }
 
-        let mut body = div()
-            .id((self.id.clone(), "body"))
-            .debug_selector(|| "card-body".into())
-            .flex_1()
-            .p(px(padding))
-            .when_some(self.body_max_height, |el, height| {
-                el.max_h(px(height))
-                    .overflow_y_scroll()
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
-            });
+        let mut body = div().flex_1().p(px(padding));
         if let Some(content) = self.body {
             body = body.child(content);
         }
-        root = root.child(body);
+        root = if let Some(height) = self.body_max_height {
+            root.child(crate::el_scrollbar().id((self.id.clone(), "body"))
+                .viewport_debug("card-body").axis(gpui::Axis::Vertical)
+                .always(true).max_height(height).child(body))
+        } else {
+            root.child(body.id((self.id.clone(), "body"))
+                .debug_selector(|| "card-body".into()))
+        };
 
         if let Some(footer) = self.footer {
             root = root.child(

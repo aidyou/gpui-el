@@ -2495,7 +2495,8 @@ impl RenderOnce for Chart {
                 .flex_1()
                 .min_w_0()
                 .pt(tick_height / 2.)
-                .child(scroller)
+                .child(crate::el_scrollbar().id((id.clone(), "zoom-scrollbar"))
+                    .always(true).decorate(scroller, scroll.clone()))
                 .when(dense, |el| {
                     el.child(data_zoom(
                         interaction.clone(),

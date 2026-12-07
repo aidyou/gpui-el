@@ -1260,7 +1260,8 @@ impl RenderOnce for Tree {
                 ),
             );
         }
-        body = body.child(list);
+        body = body.child(crate::el_scrollbar().id((self.id.clone(), "tree-scrollbar"))
+            .always(true).decorate(list, scroll.clone()));
         div()
             .id(self.id)
             .flex()

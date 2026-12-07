@@ -725,7 +725,8 @@ impl RenderOnce for Image {
                     .close_on_click_modal(self.hide_on_click_modal)
                     .close_on_press_escape(self.close_on_press_escape)
                     .accessibility_label(locale.image_preview())
-                    .child(
+                    .child(crate::el_scrollbar().id((self.id.clone(), "preview-chrome"))
+                        .always(true).decorate(
                         div()
                             .id((self.id.clone(), "preview-scroll"))
                             .w_full()
@@ -807,7 +808,8 @@ impl RenderOnce for Image {
                                             }),
                                     ),
                             ),
-                    )
+                        viewer_scroll.clone(),
+                    ))
                     .footer(
                         div()
                             .flex()

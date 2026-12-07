@@ -225,9 +225,8 @@ impl RenderOnce for Aside {
             .when_some(self.end_border, |el, color| {
                 el.border_r_1().border_color(color)
             })
-            .overflow_scroll()
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .children(self.children)
+            .child(crate::el_scrollbar().id("aside-scrollbar").always(true)
+                .children(self.children))
     }
 }
 
@@ -277,10 +276,8 @@ impl RenderOnce for Main {
             .flex_auto()
             .min_w_0()
             .min_h_0()
-            .p(px(self.padding))
-            .overflow_scroll()
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .children(self.children)
+            .child(crate::el_scrollbar().id("main-scrollbar").always(true)
+                .child(div().size_full().p(px(self.padding)).children(self.children)))
     }
 }
 

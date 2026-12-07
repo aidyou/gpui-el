@@ -1268,8 +1268,7 @@ impl RenderOnce for Tabs {
                     hover_background: theme.colors().surface_muted,
                 }));
             }
-            header = header.child(
-                div()
+            let tab_viewport = div()
                     .id(ElementId::NamedChild(
                         Arc::new(self.id.clone()),
                         "nav-scroll".into(),
@@ -1287,7 +1286,11 @@ impl RenderOnce for Tabs {
                             cx.stop_propagation();
                         }
                     })
-                    .child(nav),
+                    .child(nav);
+            header = header.child(
+                div().relative().flex_1().min_w_0().child(tab_viewport)
+                    .child(crate::el_scrollbar().id((self.id.clone(), "nav-chrome"))
+                        .always(true).overlay(scroll.clone())),
             );
             if overflow {
                 header = header.child(tab_scroll_button(TabScrollButton {

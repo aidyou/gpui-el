@@ -270,6 +270,8 @@ impl RenderOnce for Steps {
             && f32::from(window.viewport_size().width)
                 < self.items.len() as f32 * self.space.unwrap_or(116.);
         let vertical = !self.simple && (self.direction == StepsDirection::Vertical || narrow);
+        let scroll = self.simple.then(|| window.use_keyed_state((self.id.clone(), "scroll"), cx,
+            |_, _| gpui::ScrollHandle::new()).read(cx).clone());
         let mut root = div()
             .id(self.id.clone())
             .debug_selector(|| "steps".into())
@@ -283,7 +285,8 @@ impl RenderOnce for Steps {
                     .bg(rgb(theme.fill(crate::theme::Fill::Light)))
             })
             .when(vertical, |el| el.flex_col())
-            .when(self.simple, |el| el.overflow_x_scroll());
+            .when_some(scroll.as_ref(), |el, scroll| el.overflow_x_scroll()
+                .track_scroll(scroll).on_scroll(|_, _, cx| cx.stop_propagation()));
         for (index, item) in self.items.iter().cloned().enumerate() {
             let Some(&status) = statuses.get(index) else {
                 continue;
@@ -477,7 +480,12 @@ impl RenderOnce for Steps {
             step = step.child(div().when(vertical, |el| el.flex()).child(icon).child(main));
             root = root.child(step);
         }
-        root.into_any_element()
+        if let Some(scroll) = scroll {
+            crate::el_scrollbar().id((self.id, "chrome")).always(true)
+                .decorate(root, scroll).into_any_element()
+        } else {
+            root.into_any_element()
+        }
     }
 }
 

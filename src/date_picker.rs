@@ -2043,6 +2043,8 @@ impl RenderOnce for DatePicker {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
+            let scroll = window.use_keyed_state((id.clone(), "panel-scroll"), cx,
+                |_, _| gpui::ScrollHandle::new()).read(cx).clone();
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "date-picker-panel".into())
@@ -2051,6 +2053,7 @@ impl RenderOnce for DatePicker {
                 .max_h((viewport.height - px(8.)).max(px(120.)))
                 .overflow_x_scroll()
                 .overflow_y_scroll()
+                .track_scroll(&scroll)
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .rounded(px(4.))
                 .border_1()
@@ -2253,7 +2256,8 @@ impl RenderOnce for DatePicker {
                         .attach(target, gpui::Anchor::BottomLeft)
                         .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
-                        .child(panel),
+                        .child(crate::el_scrollbar().id((id.clone(), "panel-scrollbar"))
+                            .always(true).decorate(panel, scroll)),
                 )
                 .with_priority(popup_layer),
             );

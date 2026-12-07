@@ -308,16 +308,13 @@ impl RenderOnce for Popconfirm {
                 }
             })
             .child(
-                div()
-                    .id(ElementId::NamedChild(
-                        Arc::new(self.id.clone()),
-                        "question".into(),
-                    ))
-                    .debug_selector(|| "popconfirm-question".into())
-                    .min_w_0()
-                    .max_h(question_height)
-                    .overflow_y_scroll()
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                crate::el_scrollbar()
+                    .id(ElementId::NamedChild(Arc::new(self.id.clone()), "question".into()))
+                    .viewport_debug("popconfirm-question")
+                    .max_height(f32::from(question_height))
+                    .axis(gpui::Axis::Vertical)
+                    .keyboard(false)
+                    .always(true)
                     .child(main),
             )
             .child(

@@ -45,6 +45,13 @@ const DISCLOSURE_SIZE: f32 = 16.;
 const HANDLE_SIZE: f32 = 20.;
 const COPY_MIN_WIDTH: f32 = 140.;
 
+type RowFactory = Rc<dyn Fn(usize, &App) -> Option<SettingsItem>>;
+
+struct VirtualRows {
+    keys: Vec<SharedString>,
+    row: RowFactory,
+}
+
 type ReorderHandler = Rc<dyn Fn(&SharedString, &SharedString, &mut Window, &mut App)>;
 type ExpandHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type ToggleHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -104,6 +111,7 @@ pub struct SettingsList {
     title: Option<SharedString>,
     header_action: Option<AnyElement>,
     items: Vec<SettingsItem>,
+    virtual_rows: Option<VirtualRows>,
     onreorder: Option<ReorderHandler>,
     reorder_icon: Option<Rc<dyn Fn() -> AnyElement>>,
     font_size: Option<f32>,
@@ -129,6 +137,7 @@ impl SettingsList {
             title: None,
             header_action: None,
             items: Vec::new(),
+            virtual_rows: None,
             onreorder: None,
             reorder_icon: None,
             font_size: None,
@@ -214,6 +223,19 @@ impl SettingsList {
         self
     }
 
+    /// Uses a bounded, uniform-height viewport and builds only visible rows.
+    /// Supply stable keys in display order, including rows outside the viewport,
+    /// so reordering and accessibility work across the entire list. The parent
+    /// must give the list a definite height. This replaces eagerly supplied items.
+    pub fn virtual_rows(
+        mut self,
+        keys: Vec<SharedString>,
+        row: impl Fn(usize, &App) -> Option<SettingsItem> + 'static,
+    ) -> Self {
+        self.virtual_rows = Some(VirtualRows { keys, row: Rc::new(row) });
+        self
+    }
+
     /// Enables reordering and reports the dragged row key and the target row
     /// key. The host resolves the target's index, removes the source, and
     /// inserts there. Supplying this callback adds a handle and makes each row
@@ -245,12 +267,11 @@ impl RenderOnce for SettingsList {
         let background = self.background;
         let row_hover = self.hover.unwrap_or(colors.surface_muted);
         let border = self.border.unwrap_or(colors.border_light);
-        let order: Rc<Vec<SharedString>> = Rc::new(
-            self.items
-                .iter()
-                .map(|item| item.key.clone())
-                .collect::<Vec<_>>(),
-        );
+        let (order, row_factory) = if let Some(VirtualRows { keys, row }) = self.virtual_rows {
+            (Rc::new(keys), Some(row))
+        } else {
+            (Rc::new(self.items.iter().map(|item| item.key.clone()).collect()), None)
+        };
         let accessible_name = title
             .clone()
             .unwrap_or_else(|| locale.settings_list_label().into());
@@ -309,6 +330,33 @@ impl RenderOnce for SettingsList {
         let description_font_size = self
             .description_font_size
             .unwrap_or((font_size - 1.).max(10.));
+        if let Some(row_factory) = row_factory {
+            let scroll = window.use_keyed_state((list_id.clone(), "virtual-scroll"), cx, |_, _| {
+                gpui::UniformListScrollHandle::new()
+            }).read(cx).clone();
+            let base = scroll.0.borrow().base_handle.clone();
+            let count = order.len();
+            let viewport = gpui::uniform_list((list_id.clone(), "rows"), count, move |range, window, cx| {
+                range.filter_map(|index| {
+                    let mut item = row_factory(index, cx)?;
+                    item.key = order.get(index)?.clone();
+                    let expanded = item.expanded.unwrap_or_else(|| state.read(cx).expanded.contains(&item.key));
+                    Some(render_row(
+                        &list_id, &token, item, expanded, index, count, &order,
+                        &state, reorder_enabled, onreorder.as_ref(), reorder_icon.as_ref(),
+                        locale, colors, row_hover, border, font_size, description_font_size,
+                        window, cx,
+                    ))
+                }).collect()
+            }).track_scroll(&scroll).w_full().flex_1().min_h_0()
+                .scrollbar_width(px(0.)).on_scroll(|_, _, cx| cx.stop_propagation());
+            return root.flex().flex_col().h_full().min_h_0().child(
+                list.flex_1().min_h_0().child(
+                    crate::el_scrollbar().id((self.id, "chrome")).always(true)
+                        .decorate(viewport, base).flex().flex_col().flex_1(),
+                ),
+            );
+        }
         for (index, item) in self.items.into_iter().enumerate() {
             let key = item.key.clone();
             let expanded = item
@@ -880,6 +928,48 @@ mod tests {
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
         draw(view);
+    }
+
+    #[gpui::test]
+    fn virtual_rows_build_only_the_viewport_and_scroll_to_far_rows(cx: &mut gpui::TestAppContext) {
+        struct Probe(Rc<Cell<usize>>);
+        impl gpui::Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let builds = self.0.clone();
+                div().w(px(420.)).h(px(180.)).child(
+                    el_settings_list().id("large-list").virtual_rows(
+                        (0..2_000).map(|ix| format!("model-{ix}").into()).collect(),
+                        move |ix, _| {
+                            builds.set(builds.get() + 1);
+                            Some(SettingsItem::new("unused", format!("Model {ix}")))
+                        },
+                    ),
+                )
+            }
+        }
+
+        let builds = Rc::new(Cell::new(0));
+        let (_, view) = cx.add_window_view(|_, _| Probe(builds.clone()));
+        draw(view);
+        draw(view);
+        assert!(view.debug_bounds("settings-row-model-0").is_some());
+        assert!(view.debug_bounds("settings-row-model-1999").is_none());
+        assert!(builds.get() < 50, "initial layout built {} rows", builds.get());
+        let viewport = view.debug_bounds("settings-list-root").unwrap();
+        assert_eq!(viewport.size.height, px(180.));
+
+        builds.set(0);
+        view.simulate_event(gpui::ScrollEvent {
+            position: viewport.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-120_000.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(view);
+        draw(view);
+        assert!(view.debug_bounds("settings-row-model-1999").is_some());
+        assert!(builds.get() < 50, "scrolling built {} rows", builds.get());
     }
 
     #[test]

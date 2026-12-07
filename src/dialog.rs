@@ -1206,54 +1206,51 @@ impl RenderOnce for Dialog {
                 )
             }));
         }
+        let body = div()
+            .when(sheet, |el| {
+                el.px(px(tokens::sheet::PADDING_X))
+                    .py(px(tokens::sheet::BODY_PADDING_Y))
+            })
+            .text_size(px(if sheet { tokens::font_size::BASE } else { 14. }))
+            .line_height(px(if sheet { 20. } else { 22. }))
+            .text_color(rgb(theme.regular_text()))
+            .whitespace_normal()
+            .child(self.content);
         panel = panel.child(
-            div()
+            crate::el_scrollbar()
                 .id(child_id("body"))
-                .debug_selector(|| "dialog-body".into())
-                .min_w_0()
-                .min_h_0()
-                .flex_auto()
-                .overflow_scroll()
-                .track_scroll(&state.read(cx).scroll)
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .when(sheet, |el| {
-                    el.px(px(tokens::sheet::PADDING_X))
-                        .py(px(tokens::sheet::BODY_PADDING_Y))
-                })
-                .text_size(px(if sheet { tokens::font_size::BASE } else { 14. }))
-                .line_height(px(if sheet { 20. } else { 22. }))
-                .text_color(rgb(theme.regular_text()))
-                .whitespace_normal()
-                .child(self.content),
+                .viewport_debug("dialog-body")
+                .flex()
+                .always(true)
+                .keyboard(false)
+                .handle(state.read(cx).scroll.clone())
+                .child(body),
         );
         if let Some(footer) = self.footer {
             panel = panel.child(
-                div()
+                div().flex_none().child(crate::el_scrollbar()
                     .id(child_id("footer"))
-                    .debug_selector(|| "dialog-footer".into())
-                    .flex_none()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .when(sheet, |el| {
-                        el.px(px(tokens::sheet::PADDING_X))
-                            .py(px(tokens::sheet::FOOTER_PADDING_Y))
-                            .border_t_1()
-                            .border_color(rgb(theme.border_lighter()))
-                    })
-                    .when(!sheet, |el| el.pt(padding))
-                    .max_h((max_height * 0.45).max(px(32.)).min(max_height))
-                    .overflow_scroll()
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                    .max_height(f32::from((max_height * 0.45).max(px(32.)).min(max_height)))
+                    .keyboard(false)
+                    .always(true)
                     .child(
                         div()
-                            .w_full()
+                            .debug_selector(|| "dialog-footer".into())
                             .flex()
+                            .items_center()
+                            .when(sheet, |el| {
+                                el.px(px(tokens::sheet::PADDING_X))
+                                    .py(px(tokens::sheet::FOOTER_PADDING_Y))
+                                    .border_t_1()
+                                    .border_color(rgb(theme.border_lighter()))
+                            })
+                            .when(!sheet, |el| el.pt(padding))
+                            .w_full()
                             .items_center()
                             .justify_end()
                             .when(self.center, |el| el.justify_center())
                             .child(footer),
-                    ),
+                    )),
             );
         }
         // This marker is only installed for a modal. Keyboard traversal wraps

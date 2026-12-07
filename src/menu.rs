@@ -2118,6 +2118,8 @@ impl Frame {
         } else {
             base
         };
+        let scrollbar_id = (ElementId::from(popup_id.clone()), "scrollbar");
+        let scroll = self.state.read(cx).scrolls.get(&key).cloned().unwrap_or_default();
         let popup = styled
             .relative()
             .opacity(progress)
@@ -2153,10 +2155,7 @@ impl Frame {
             )
             .id(popup_id)
             .overflow_y_scroll()
-            .when_some(
-                self.state.read(cx).scrolls.get(&key).cloned(),
-                |el, scroll| el.track_scroll(&scroll),
-            )
+            .track_scroll(&scroll)
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .occlude()
             .when(self.options.hover(), |el| {
@@ -2214,7 +2213,8 @@ impl Frame {
                     point(offset, px(0.))
                 })
                 .snap_to_window_with_margin(px(4.))
-                .child(popup),
+                .child(crate::el_scrollbar().id(scrollbar_id)
+                    .always(true).decorate(popup, scroll)),
         )
         .with_priority(popup_priority(depth))
         .into_any_element()

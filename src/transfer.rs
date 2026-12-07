@@ -760,7 +760,8 @@ impl RenderOnce for Transfer {
                         .h(px((items.len() - last) as f32 * row_height)),
                 );
             }
-            root = root.child(list);
+            root = root.child(crate::el_scrollbar().id((id.clone(), side))
+                .always(true).decorate(list, scroll));
             let footer = if right {
                 right_footer.take()
             } else {

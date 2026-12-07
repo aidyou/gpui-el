@@ -304,14 +304,17 @@ pub fn el_scrollbar() -> Scrollbar {
 /// hover-only behavior, the desktop overlay reveals the axis that moved and
 /// fades out after 1.5 seconds idle. Hovering an edge or dragging keeps that
 /// axis visible. Wheel events stay within the viewport, including at its edges.
-/// The chrome lives in its own view so scrolling never re-renders the host
-/// content.
+/// Chrome has its own view. Expensive content still needs its own caching
+/// or virtualization; the scrollbar does not provide either.
 #[derive(IntoElement)]
 #[must_use]
 pub struct Scrollbar {
     id: Option<ElementId>,
     height: Option<f32>,
     max_height: Option<f32>,
+    flex: bool,
+    axis: Option<Axis>,
+    viewport_debug: Option<&'static str>,
     always: bool,
     follow_system_visibility: bool,
     native: bool,
@@ -325,6 +328,7 @@ pub struct Scrollbar {
     distance: f32,
     inactive_color: Option<gpui::Hsla>,
     active_color: Option<gpui::Hsla>,
+    track_color: Option<gpui::Hsla>,
 }
 
 impl Default for Scrollbar {
@@ -333,6 +337,9 @@ impl Default for Scrollbar {
             id: None,
             height: None,
             max_height: None,
+            flex: false,
+            axis: None,
+            viewport_debug: None,
             always: false,
             follow_system_visibility: false,
             native: false,
@@ -346,6 +353,7 @@ impl Default for Scrollbar {
             distance: 0.,
             inactive_color: None,
             active_color: None,
+            track_color: None,
         }
     }
 }
@@ -371,6 +379,23 @@ impl Scrollbar {
     /// Scrolls once the content grows past this height in logical pixels.
     pub fn max_height(mut self, max_height: f32) -> Self {
         self.max_height = max_height.is_finite().then_some(max_height);
+        self
+    }
+
+    /// Uses the available flex space instead of assuming a percentage height.
+    pub fn flex(mut self) -> Self {
+        self.flex = true;
+        self
+    }
+
+    /// Restricts the viewport and its thumbs to one axis. By default both axes are enabled.
+    pub fn axis(mut self, axis: Axis) -> Self {
+        self.axis = Some(axis);
+        self
+    }
+
+    pub(crate) fn viewport_debug(mut self, name: &'static str) -> Self {
+        self.viewport_debug = Some(name);
         self
     }
 
@@ -429,6 +454,13 @@ impl Scrollbar {
         self
     }
 
+    pub(crate) fn with_colors(mut self, thumb: Option<gpui::Hsla>, track: Option<gpui::Hsla>) -> Self {
+        self.inactive_color = thumb;
+        self.active_color = thumb;
+        self.track_color = track;
+        self
+    }
+
     /// Sets the minimum thumb length in logical pixels, like `min-size`.
     pub fn min_size(mut self, min_size: f32) -> Self {
         self.min_size = min_size;
@@ -451,6 +483,16 @@ impl Scrollbar {
         self.overlay = true;
         self.handle = Some(handle);
         self
+    }
+
+    /// Attaches shared scrollbar chrome to a viewport whose layout or wheel
+    /// handling must stay with the host (for example, a virtual list).
+    pub(crate) fn decorate(
+        self,
+        viewport: impl IntoElement,
+        handle: ScrollHandle,
+    ) -> gpui::Div {
+        div().relative().min_w_0().min_h_0().child(viewport).child(self.overlay(handle))
     }
 
     /// Reports viewport scrolling in logical pixels. In overlay mode, only
@@ -515,6 +557,7 @@ struct ScrollbarChrome {
     min_size: f32,
     inactive_color: Option<gpui::Hsla>,
     active_color: Option<gpui::Hsla>,
+    track_color: Option<gpui::Hsla>,
 }
 
 impl gpui::Render for ScrollbarChrome {
@@ -579,9 +622,10 @@ impl gpui::Render for ScrollbarChrome {
             let click_chrome = chrome.clone();
             let drag_chrome = chrome.clone();
             let key = if vertical { "vertical" } else { "horizontal" };
-            let track_color = thumb_base.opacity(if engaged { 0.13 } else { 0.07 });
+            let track_color = self.track_color.unwrap_or_else(|| thumb_base.opacity(if engaged { 0.13 } else { 0.07 }));
             div()
                 .id((id.clone(), key))
+                .debug_selector(move || if vertical { "scrollbar-region-v".into() } else { "scrollbar-region-h".into() })
                 .absolute()
                 .when(vertical, |el| el.top_0().bottom_0().right_0().w(px(16.)))
                 .when(!vertical, |el| el.left_0().right_0().bottom_0().h(px(16.)))
@@ -912,6 +956,9 @@ impl RenderOnce for Scrollbar {
             id,
             height,
             max_height,
+            flex,
+            axis,
+            viewport_debug,
             always,
             follow_system_visibility,
             native,
@@ -925,6 +972,7 @@ impl RenderOnce for Scrollbar {
             distance,
             inactive_color,
             active_color,
+            track_color,
         } = self;
         let id = id
             .unwrap_or_else(|| ElementId::CodeLocation(*std::panic::Location::caller()));
@@ -961,8 +1009,9 @@ impl RenderOnce for Scrollbar {
             .when(!overlay, |el| {
                 // Without a maximum height, the wrapped viewport fills its parent.
                 el.relative()
+                    .when(flex, |el| el.flex().flex_col().flex_auto())
                     .when_some(height, |el, height| el.h(px(height)))
-                    .when(height.is_none() && max_height.is_none(), |el| {
+                    .when(!flex && height.is_none() && max_height.is_none(), |el| {
                         el.h_full()
                     })
                     .when_some(max_height, |el, max| el.max_h(px(max)))
@@ -974,14 +1023,18 @@ impl RenderOnce for Scrollbar {
             root = root.child(
                 div()
                     .id((id.clone(), "view"))
+                    .when_some(viewport_debug, |el, name| el.debug_selector(move || name.into()))
                     .w_full()
+                    .when(flex, |el| el.flex_auto())
                     .when_some(height, |el, height| el.h(px(height)))
-                    .when(height.is_none() && max_height.is_none(), |el| {
+                    .when(!flex && height.is_none() && max_height.is_none(), |el| {
                         el.h_full()
                     })
                     .when_some(max_height, |el, max| el.max_h(px(max)))
-                    .overflow_x_scroll()
-                    .overflow_y_scroll()
+                    .min_h_0()
+                    .when(axis != Some(Axis::Vertical), |el| el.overflow_x_scroll())
+                    .when(axis != Some(Axis::Horizontal), |el| el.overflow_y_scroll())
+                    .when(axis.is_some(), |el| el.restrict_scroll_to_axis())
                     .track_scroll(&handle)
                     .when(keyboard, |el| el.track_focus(&focus))
                     .tab_stop(keyboard)
@@ -1057,6 +1110,7 @@ impl RenderOnce for Scrollbar {
                     min_size,
                     inactive_color,
                     active_color,
+                    track_color,
                 }
             });
             chrome.update(cx, |chrome, _| {
@@ -1070,6 +1124,7 @@ impl RenderOnce for Scrollbar {
                 chrome.min_size = min_size;
                 chrome.inactive_color = inactive_color;
                 chrome.active_color = active_color;
+                chrome.track_color = track_color;
             });
             root = root.child(div().absolute().inset_0().child(chrome));
         }
@@ -1540,6 +1595,7 @@ mod tests {
             view.run_until_parked();
             counts.push(renders.get());
         }
+        assert!(handle.offset().y < px(0.), "the wheel must move the viewport");
         assert_eq!(counts[1], counts[5], "child content stays in the promoted scroll layer");
     }
 

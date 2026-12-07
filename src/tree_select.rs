@@ -943,7 +943,8 @@ impl RenderOnce for TreeSelect {
                         .attach(target, gpui::Anchor::BottomLeft)
                         .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
-                        .child(panel),
+                        .child(crate::el_scrollbar().id((id.clone(), "popup-scrollbar"))
+                            .always(true).decorate(panel, state.read(cx).scroll.clone())),
                 )
                 .with_priority(popup_layer),
             );

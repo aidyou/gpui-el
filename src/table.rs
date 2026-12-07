@@ -3631,12 +3631,19 @@ impl<T: 'static> RenderOnce for Table<T> {
                 _ => body,
             };
             if height.is_some() || max_height.is_some() {
-                body.id(body_id)
+                let viewport = body.id(body_id.clone())
                     .overflow_y_scroll()
                     .restrict_scroll_to_axis()
                     .track_scroll(handle)
-                    .when(!show_scrollbar, |el| el.scrollbar_width(px(0.)))
-                    .on_scroll(stop_table_vertical_scroll)
+                    .scrollbar_width(px(0.))
+                    .on_scroll(stop_table_vertical_scroll);
+                div().relative().min_h_0().flex().flex_col()
+                    .when(height.is_some(), |el| el.flex_1())
+                    .child(viewport)
+                    .when(show_scrollbar, |el| el.child(
+                        crate::el_scrollbar().id((body_id, "chrome"))
+                            .always(true).overlay(handle.clone()),
+                    ))
                     .into_any_element()
             } else {
                 body.into_any_element()
@@ -3652,7 +3659,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             let build = build_row.clone();
             let body_id =
                 ElementId::NamedChild(Arc::new(key.clone()), format!("{part}-body").into());
-            gpui::uniform_list(body_id, count, move |range, _, _| {
+            let viewport = gpui::uniform_list(body_id.clone(), count, move |range, _, _| {
                 range
                     .filter_map(|index| {
                         build(index, &columns, include_selection, part, body_row_height)
@@ -3668,9 +3675,16 @@ impl<T: 'static> RenderOnce for Table<T> {
                     (count as f32 * split_row_height).min(max_height.unwrap_or(320.))
                 ))
             })
-            .when(!show_scrollbar, |el| el.scrollbar_width(px(0.)))
-            .on_scroll(stop_table_vertical_scroll)
-            .into_any_element()
+            .scrollbar_width(px(0.))
+            .on_scroll(stop_table_vertical_scroll);
+            div().relative().w_full().min_h_0().flex().flex_col()
+                .when(height.is_some(), |el| el.flex_1())
+                .child(viewport)
+                .when(show_scrollbar, |el| el.child(
+                    crate::el_scrollbar().id((body_id, "chrome")).always(true)
+                        .overlay(handle.0.borrow().base_handle.clone()),
+                ))
+                .into_any_element()
         };
         let static_scroll = window
             .use_keyed_state(
@@ -3798,6 +3812,11 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .track_scroll(&horizontal_handle)
                 .child(center_content)
                 .into_any_element();
+            let center = div().relative().flex_1().min_w_0().flex().flex_col()
+                .when(height.is_some(), |el| el.h_full())
+                .child(center)
+                .child(crate::el_scrollbar().id((key.clone(), "center-scrollbar"))
+                    .always(true).overlay(horizontal_handle));
             div()
                 .flex()
                 .flex_row()
@@ -3813,7 +3832,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                     let build = build_row.clone();
                     move |index| build(index, &all_indices, true, "full", body_row_height)
                 };
-                gpui::uniform_list(body_id, count, move |range, _, _| {
+                let viewport = gpui::uniform_list(body_id.clone(), count, move |range, _, _| {
                     range.filter_map(&row_element).collect()
                 })
                 .track_scroll(&virtual_scroll)
@@ -3825,8 +3844,14 @@ impl<T: 'static> RenderOnce for Table<T> {
                         (count as f32 * split_row_height).min(max_height.unwrap_or(320.))
                     ))
                 })
-                .on_scroll(stop_table_vertical_scroll)
-                .into_any_element()
+                .scrollbar_width(px(0.))
+                .on_scroll(stop_table_vertical_scroll);
+                div().relative().flex().flex_col().min_h_0()
+                    .when(height.is_some(), |el| el.flex_1())
+                    .child(viewport)
+                    .child(crate::el_scrollbar().id((body_id, "chrome")).always(true)
+                        .overlay(virtual_scroll.0.borrow().base_handle.clone()))
+                    .into_any_element()
             } else {
                 let body = div().flex().flex_col().w_full();
                 let body = if count == 0 {
@@ -3842,11 +3867,17 @@ impl<T: 'static> RenderOnce for Table<T> {
                     _ => body,
                 };
                 if height.is_some() || max_height.is_some() {
-                    body.id(body_id)
+                    let viewport = body.id(body_id.clone())
                         .overflow_y_scroll()
                         .restrict_scroll_to_axis()
                         .track_scroll(&static_scroll)
-                        .on_scroll(stop_table_vertical_scroll)
+                        .scrollbar_width(px(0.))
+                        .on_scroll(stop_table_vertical_scroll);
+                    div().relative().flex().flex_col().min_h_0()
+                        .when(height.is_some(), |el| el.flex_1())
+                        .child(viewport)
+                        .child(crate::el_scrollbar().id((body_id, "chrome"))
+                            .always(true).overlay(static_scroll.clone()))
                         .into_any_element()
                 } else {
                     body.into_any_element()
@@ -4229,22 +4260,27 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .when(height.is_some(), |el| el.h_full())
                 .when_some(header, |el, header| el.child(header))
                 .child(body);
+            let viewport = div()
+                .id(ElementId::NamedChild(
+                    Arc::new(key.clone()),
+                    "horizontal-viewport".into(),
+                ))
+                .debug_selector(|| "table-horizontal".into())
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .when(height.is_some(), |el| el.flex_1().min_h_0())
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&horizontal)
+                .child(content);
             table = table.child(
-                div()
-                    .id(ElementId::NamedChild(
-                        Arc::new(key.clone()),
-                        "horizontal-viewport".into(),
-                    ))
-                    .debug_selector(|| "table-horizontal".into())
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .min_w_0()
+                div().relative().w_full().min_w_0().flex().flex_col()
                     .when(height.is_some(), |el| el.flex_1().min_h_0())
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
-                    .track_scroll(&horizontal)
-                    .child(content),
+                    .child(viewport)
+                    .child(crate::el_scrollbar().id((key.clone(), "horizontal-chrome"))
+                        .always(true).overlay(horizontal)),
             );
         }
         if let Some(controls) = controls {

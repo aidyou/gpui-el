@@ -1133,6 +1133,8 @@ impl RenderOnce for ColorPicker {
             let sv_height = state.read(cx).sv_height();
             let focus_color = theme.colors().focus;
             let pure = Color::from_hsv(hue, 1., 1., 1.).hsla();
+            let scroll = window.use_keyed_state((id.clone(), "panel-scroll"), cx,
+                |_, _| gpui::ScrollHandle::new()).read(cx).clone();
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "color-picker-panel".into())
@@ -1147,6 +1149,7 @@ impl RenderOnce for ColorPicker {
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .overflow_y_scroll()
+                .track_scroll(&scroll)
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .occlude();
             let sv = div()
@@ -1628,7 +1631,8 @@ impl RenderOnce for ColorPicker {
                         .attach(target, gpui::Anchor::BottomLeft)
                         .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
-                        .child(panel),
+                        .child(crate::el_scrollbar().id((id.clone(), "panel-scrollbar"))
+                            .always(true).decorate(panel, scroll)),
                 )
                 .with_priority(popup_layer),
             );

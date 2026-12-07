@@ -890,13 +890,9 @@ impl RenderOnce for Drawer {
         let body_size = size;
         panel = panel.child(
             div()
-                .id(child_id("body"))
-                .debug_selector(|| "drawer-body".into())
                 .flex_1()
                 .min_h_0()
-                .p(px(20.))
-                .overflow_y_scroll()
-                .track_scroll(&state.read(cx).scroll)
+                .id(child_id("body-hit-area"))
                 .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                     if !resizable {
                         return;
@@ -919,8 +915,16 @@ impl RenderOnce for Drawer {
                     });
                     cx.stop_propagation();
                 })
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .child(content),
+                .child(
+                    crate::el_scrollbar()
+                        .id(child_id("body"))
+                        .viewport_debug("drawer-body")
+                        .axis(gpui::Axis::Vertical)
+                        .always(true)
+                        .keyboard(false)
+                        .handle(state.read(cx).scroll.clone())
+                        .child(div().p(px(20.)).child(content)),
+                ),
         );
         if let Some(footer) = footer {
             panel = panel.child(
