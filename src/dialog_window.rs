@@ -23,13 +23,13 @@
 //! confirm action receives initial focus. Plain Enter/Space activate the
 //! focused button through GPUI's native button semantics.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, IntoElement, Render,
-    SharedString, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, rgb,
-    size,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, IntoElement, Pixels, Render,
+    ScrollHandle, SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowHandle, WindowKind, WindowOptions, canvas, div, point,
+    prelude::*, px, rgb, size,
 };
 
 use crate::{
@@ -82,9 +82,11 @@ pub struct DialogWindow {
     auto_close: bool,
     dismissible: bool,
     custom_titlebar: bool,
+    titlebar_separator: Option<bool>,
     modal: bool,
     width: f32,
     height: f32,
+    fit_content: bool,
     onconfirm: Option<Handler>,
     oncancel: Option<Handler>,
     ondismiss: Option<Handler>,
@@ -104,9 +106,11 @@ impl DialogWindow {
             auto_close: true,
             dismissible: true,
             custom_titlebar: true,
+            titlebar_separator: None,
             modal: true,
             width: 460.,
             height: 220.,
+            fit_content: false,
             onconfirm: None,
             oncancel: None,
             ondismiss: None,
@@ -187,6 +191,13 @@ impl DialogWindow {
         self
     }
 
+    /// Overrides the divider below the custom titlebar without changing the
+    /// frame or footer. By default, the titlebar follows its platform style.
+    pub fn titlebar_separator(mut self, enabled: bool) -> Self {
+        self.titlebar_separator = Some(enabled);
+        self
+    }
+
     /// Chooses window-modal behavior.
     ///
     /// `true` (default) uses `WindowKind::Dialog`: macOS attaches a sheet,
@@ -202,6 +213,15 @@ impl DialogWindow {
     pub fn size(mut self, width: f32, height: f32) -> Self {
         self.width = width;
         self.height = height;
+        self
+    }
+
+    /// Fits the window height to the laid-out contents at the requested width.
+    /// The requested height is used until the first layout. Content taller than
+    /// the available work area scrolls while the title and actions stay visible.
+    /// Off by default; intended for bodies with an intrinsic height.
+    pub fn fit_content(mut self, fit: bool) -> Self {
+        self.fit_content = fit;
         self
     }
 
@@ -296,6 +316,63 @@ fn positive(value: f32, fallback: f32) -> f32 {
     }
 }
 
+#[derive(Clone, Default)]
+struct FitHeight {
+    scroll: ScrollHandle,
+    last_request: Rc<Cell<Option<Size<Pixels>>>>,
+}
+
+impl FitHeight {
+    fn probe(self) -> impl IntoElement {
+        canvas(
+            |bounds, _, _| bounds.size.height,
+            move |_, body_height, window, cx| {
+                let viewport = window.viewport_size();
+                let body_viewport = self.scroll.bounds().size;
+                if body_viewport.width <= px(0.) {
+                    return;
+                }
+                let center = window.bounds().center();
+                let max_height = cx
+                    .displays()
+                    .into_iter()
+                    .find(|display| display.bounds().contains(&center))
+                    .or_else(|| cx.primary_display())
+                    .map(|display| display.visible_bounds().size.height);
+                // The difference includes the live title/footer sizes and any
+                // client-side frame. The probe is inside the scroll viewport,
+                // so it measures the full body even while it is clipped.
+                let height = fitted_height(
+                    viewport.height,
+                    body_viewport.height,
+                    body_height,
+                    max_height,
+                );
+                let target = size(viewport.width, height);
+                if (height - viewport.height).abs() < px(1.) {
+                    self.last_request.set(None);
+                } else if self.last_request.replace(Some(target)) != Some(target) {
+                    // Do not restart platform layout from inside GPUI painting.
+                    window.on_next_frame(move |window, _| window.resize(target));
+                    window.request_animation_frame();
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
+fn fitted_height(
+    viewport: Pixels,
+    body_viewport: Pixels,
+    body: Pixels,
+    max_height: Option<Pixels>,
+) -> Pixels {
+    let natural = px(f32::from((viewport - body_viewport).max(px(0.)) + body).ceil());
+    max_height.map_or(natural, |limit| natural.min(limit)).max(px(1.))
+}
+
 /// The root view rendered inside a native [`DialogWindow`].
 pub struct DialogWindowView {
     state: Entity<DialogWindowState>,
@@ -309,6 +386,8 @@ pub struct DialogWindowView {
     auto_close: bool,
     dismissible: bool,
     custom_titlebar: bool,
+    titlebar_separator: Option<bool>,
+    fit_height: Option<FitHeight>,
     movable: bool,
     onconfirm: Option<Handler>,
     oncancel: Option<Handler>,
@@ -342,6 +421,8 @@ impl DialogWindowView {
             auto_close: window.auto_close,
             dismissible: window.dismissible,
             custom_titlebar: window.custom_titlebar,
+            titlebar_separator: window.titlebar_separator,
+            fit_height: window.fit_content.then(FitHeight::default),
             movable,
             onconfirm: window.onconfirm,
             oncancel: window.oncancel,
@@ -467,6 +548,7 @@ impl Render for DialogWindowView {
                     el_titlebar()
                         .id("dialog-window-titlebar")
                         .show_controls(false)
+                        .when_some(self.titlebar_separator, |bar, enabled| bar.separator(enabled))
                         .background(rgb(theme.overlay_background()).into())
                         .draggable(self.movable)
                         .window_radius(0)
@@ -506,14 +588,23 @@ impl Render for DialogWindowView {
                 crate::el_scrollbar()
                     .id("dialog-window-body")
                     .flex()
-                    .child(div()
-                        .px(px(tokens::sheet::PADDING_X))
-                        .py(px(tokens::sheet::BODY_PADDING_Y))
-                        .text_size(px(tokens::font_size::BASE))
-                        .line_height(px(20.))
-                        .text_color(regular_text)
-                        .whitespace_normal()
-                        .child(body)),
+                    .when_some(self.fit_height.as_ref(), |scrollbar, fit| {
+                        scrollbar.axis(gpui::Axis::Vertical).handle(fit.scroll.clone())
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .px(px(tokens::sheet::PADDING_X))
+                            .py(px(tokens::sheet::BODY_PADDING_Y))
+                            .text_size(px(tokens::font_size::BASE))
+                            .line_height(px(20.))
+                            .text_color(regular_text)
+                            .whitespace_normal()
+                            .child(body)
+                            .when_some(self.fit_height.clone(), |body, fit| {
+                                body.child(fit.probe())
+                            }),
+                    ),
             )
             .child(if let Some(custom) = custom_footer {
                 div()
@@ -603,6 +694,8 @@ mod tests {
         assert_eq!(builder.title.as_deref(), Some("Delete"));
         assert_eq!(builder.message.as_ref(), "Body");
         assert!(builder.custom_titlebar);
+        assert_eq!(builder.titlebar_separator, None);
+        assert!(!builder.fit_content);
         assert!(builder.modal);
         assert!(builder.auto_close);
         assert!(builder.dismissible);
@@ -628,6 +721,49 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(self.view.clone())
         }
+    }
+
+    #[gpui::test]
+    fn fit_content_requests_the_laid_out_body_height(cx: &mut gpui::TestAppContext) {
+        let state = cx.update(|cx| cx.new(|_| DialogWindowState::default()));
+        let fit = FitHeight::default();
+        let fit_for_view = fit.clone();
+        let body_height = Rc::new(Cell::new(px(64.)));
+        let height_for_view = body_height.clone();
+        let (host, view) = cx.add_window_view(move |_, cx| {
+            let dialog = el_dialog_window(state)
+                .fit_content(true)
+                .titlebar_separator(false)
+                .body(move |_, _| div().h(height_for_view.get()));
+            let view = cx.new(|cx| {
+                let mut view = DialogWindowView::new(dialog, "Native dialog".into(), true, cx);
+                view.fit_height = Some(fit_for_view);
+                view
+            });
+            Harness { view }
+        });
+        let viewport = view.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.viewport_size()
+        });
+        let short = fit.last_request.get().expect("short body should shrink the window");
+        assert_eq!(short.width, viewport.width);
+        assert!(short.height < viewport.height);
+
+        body_height.set(px(144.));
+        view.update(|window, cx| {
+            let dialog = host.read(cx).view.clone();
+            dialog.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        let tall = fit.last_request.get().expect("longer body needs a taller window");
+        assert_eq!(tall.height - short.height, px(80.));
+    }
+
+    #[test]
+    fn content_height_is_bounded_by_the_work_area() {
+        assert_eq!(fitted_height(px(300.), px(200.), px(500.), Some(px(420.))), px(420.));
+        assert_eq!(fitted_height(px(300.), px(200.), px(60.5), None), px(161.));
     }
 
     fn with_dialog(

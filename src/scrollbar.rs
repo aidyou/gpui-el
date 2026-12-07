@@ -1013,7 +1013,7 @@ impl RenderOnce for Scrollbar {
         let mut root = div()
             .id(id.clone())
             .when(overlay, |el| {
-                el.absolute().inset_0().h(viewport.height)
+                el.absolute().inset_0().h(px(height.unwrap_or(f32::from(viewport.height))))
             })
             .when(!overlay, |el| {
                 // Without a maximum height, the wrapped viewport fills its parent.

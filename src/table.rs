@@ -742,6 +742,8 @@ impl Selection {
 
 /// Default hard limit on the UTF-8 Markdown payload sent to the clipboard.
 const COPY_LIMIT: usize = 4 * 1024 * 1024;
+/// Gutter reserved to the right of table content when `outside_scrollbar` is set.
+const OUTSIDE_SCROLLBAR_GUTTER: f32 = 16.;
 const COPY_CELL_LIMIT: usize = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1237,6 +1239,7 @@ pub struct Table<T: 'static> {
     columns_reorderable: bool,
     height: Option<f32>,
     max_height: Option<f32>,
+    outside_scrollbar: bool,
     empty: Option<AnyElement>,
     row_background: Option<RowBackground<T>>,
     row_height: Option<RowHeight<T>>,
@@ -1296,6 +1299,7 @@ impl<T: 'static> Table<T> {
             columns_reorderable: false,
             height: None,
             max_height: None,
+            outside_scrollbar: false,
             empty: None,
             row_background: None,
             row_height: None,
@@ -1504,6 +1508,13 @@ impl<T: 'static> Table<T> {
     /// like `max-height`.
     pub fn max_height(mut self, max_height: f32) -> Self {
         self.max_height = Some(max_height);
+        self
+    }
+
+    /// Reserves a right-edge gutter for the vertical scrollbar instead of
+    /// overlaying the last column or clipping the track against the table edge.
+    pub fn outside_scrollbar(mut self, outside: bool) -> Self {
+        self.outside_scrollbar = outside;
         self
     }
 
@@ -2500,6 +2511,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             columns_reorderable,
             height,
             max_height,
+            outside_scrollbar,
             empty,
             row_background,
             row_height,
@@ -3637,14 +3649,31 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .track_scroll(handle)
                     .scrollbar_width(px(0.))
                     .on_scroll(stop_table_vertical_scroll);
-                div().relative().min_h_0().flex().flex_col()
-                    .when(height.is_some(), |el| el.flex_1())
-                    .child(viewport)
-                    .when(show_scrollbar, |el| el.child(
-                        crate::el_scrollbar().id((body_id, "chrome"))
-                            .always(true).overlay(handle.clone()),
-                    ))
-                    .into_any_element()
+                let frame = div().relative().min_h_0().flex().flex_col()
+                    .when(height.is_some(), |el| el.flex_1());
+                if show_scrollbar && outside_scrollbar {
+                    frame
+                        .child(
+                            div().pr(px(OUTSIDE_SCROLLBAR_GUTTER)).min_h_0().flex().flex_col()
+                                .when(height.is_some(), |el| el.flex_1())
+                                .child(viewport),
+                        )
+                        .child(
+                            div().absolute().top_0().bottom_0().right_0()
+                                .w(px(OUTSIDE_SCROLLBAR_GUTTER))
+                                .child(crate::el_scrollbar().id((body_id, "chrome"))
+                                    .always(true).overlay(handle.clone())),
+                        )
+                        .into_any_element()
+                } else {
+                    frame
+                        .child(viewport)
+                        .when(show_scrollbar, |el| el.child(
+                            crate::el_scrollbar().id((body_id, "chrome"))
+                                .always(true).overlay(handle.clone()),
+                        ))
+                        .into_any_element()
+                }
             } else {
                 body.into_any_element()
             }
@@ -3677,14 +3706,31 @@ impl<T: 'static> RenderOnce for Table<T> {
             })
             .scrollbar_width(px(0.))
             .on_scroll(stop_table_vertical_scroll);
-            div().relative().w_full().min_h_0().flex().flex_col()
-                .when(height.is_some(), |el| el.flex_1())
-                .child(viewport)
-                .when(show_scrollbar, |el| el.child(
-                    crate::el_scrollbar().id((body_id, "chrome")).always(true)
-                        .overlay(handle.0.borrow().base_handle.clone()),
-                ))
-                .into_any_element()
+            let frame = div().relative().w_full().min_h_0().flex().flex_col()
+                .when(height.is_some(), |el| el.flex_1());
+            if show_scrollbar && outside_scrollbar {
+                frame
+                    .child(
+                        div().pr(px(OUTSIDE_SCROLLBAR_GUTTER)).min_h_0().flex().flex_col()
+                            .when(height.is_some(), |el| el.flex_1())
+                            .child(viewport),
+                    )
+                    .child(
+                        div().absolute().top_0().bottom_0().right_0()
+                            .w(px(OUTSIDE_SCROLLBAR_GUTTER))
+                            .child(crate::el_scrollbar().id((body_id, "chrome")).always(true)
+                                .overlay(handle.0.borrow().base_handle.clone())),
+                    )
+                    .into_any_element()
+            } else {
+                frame
+                    .child(viewport)
+                    .when(show_scrollbar, |el| el.child(
+                        crate::el_scrollbar().id((body_id, "chrome")).always(true)
+                            .overlay(handle.0.borrow().base_handle.clone()),
+                    ))
+                    .into_any_element()
+            }
         };
         let static_scroll = window
             .use_keyed_state(
@@ -3876,8 +3922,10 @@ impl<T: 'static> RenderOnce for Table<T> {
                     div().relative().flex().flex_col().min_h_0()
                         .when(height.is_some(), |el| el.flex_1())
                         .child(viewport)
-                        .child(crate::el_scrollbar().id((body_id, "chrome"))
-                            .always(true).overlay(static_scroll.clone()))
+                        .when(!outside_scrollbar, |el| el.child(
+                            crate::el_scrollbar().id((body_id, "chrome"))
+                                .always(true).overlay(static_scroll.clone()),
+                        ))
                         .into_any_element()
                 } else {
                     body.into_any_element()
@@ -4279,8 +4327,19 @@ impl<T: 'static> RenderOnce for Table<T> {
                 div().relative().w_full().min_w_0().flex().flex_col()
                     .when(height.is_some(), |el| el.flex_1().min_h_0())
                     .child(viewport)
-                    .child(crate::el_scrollbar().id((key.clone(), "horizontal-chrome"))
-                        .always(true).overlay(horizontal)),
+                    .when(!outside_scrollbar, |el| el.child(
+                        crate::el_scrollbar().id((key.clone(), "horizontal-chrome"))
+                            .always(true).overlay(horizontal.clone()),
+                    ))
+                    .when(outside_scrollbar, |el| el.child(
+                        div().relative().w_full().h(crate::scrollbar::TRACK_SIZE)
+                            .child(
+                                crate::el_scrollbar().id((key.clone(), "horizontal-chrome"))
+                                    .always(true)
+                                    .height(16.)
+                                    .overlay(horizontal.clone()),
+                            ),
+                    )),
             );
         }
         if let Some(controls) = controls {
