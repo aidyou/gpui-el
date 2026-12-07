@@ -112,6 +112,7 @@ pub struct SettingsList {
     header_action: Option<AnyElement>,
     items: Vec<SettingsItem>,
     virtual_rows: Option<VirtualRows>,
+    outside_scrollbar: bool,
     onreorder: Option<ReorderHandler>,
     reorder_icon: Option<Rc<dyn Fn() -> AnyElement>>,
     font_size: Option<f32>,
@@ -138,6 +139,7 @@ impl SettingsList {
             header_action: None,
             items: Vec::new(),
             virtual_rows: None,
+            outside_scrollbar: false,
             onreorder: None,
             reorder_icon: None,
             font_size: None,
@@ -233,6 +235,14 @@ impl SettingsList {
         row: impl Fn(usize, &App) -> Option<SettingsItem> + 'static,
     ) -> Self {
         self.virtual_rows = Some(VirtualRows { keys, row: Rc::new(row) });
+        self
+    }
+
+    /// Places the virtual list's scrollbar in the caller's trailing gutter,
+    /// outside the card. Leave at least 16 logical pixels clear to the right.
+    /// Has no effect on lists that do not use [`Self::virtual_rows`].
+    pub fn outside_scrollbar(mut self, outside: bool) -> Self {
+        self.outside_scrollbar = outside;
         self
     }
 
@@ -341,21 +351,41 @@ impl RenderOnce for SettingsList {
                     let mut item = row_factory(index, cx)?;
                     item.key = order.get(index)?.clone();
                     let expanded = item.expanded.unwrap_or_else(|| state.read(cx).expanded.contains(&item.key));
-                    Some(render_row(
+                    // Keep the overlay's track out of row hit targets without
+                    // shrinking the viewport or shifting rows when it hides.
+                    Some(div().w_full().min_w_0().px(crate::scrollbar::TRACK_SIZE).child(render_row(
                         &list_id, &token, item, expanded, index, count, &order,
                         &state, reorder_enabled, onreorder.as_ref(), reorder_icon.as_ref(),
                         locale, colors, row_hover, border, font_size, description_font_size,
                         window, cx,
-                    ))
+                    )))
                 }).collect()
             }).track_scroll(&scroll).w_full().flex_1().min_h_0()
                 .scrollbar_width(px(0.)).on_scroll(|_, _, cx| cx.stop_propagation());
-            return root.flex().flex_col().h_full().min_h_0().child(
-                list.flex_1().min_h_0().child(
-                    crate::el_scrollbar().id((self.id, "chrome")).always(true)
-                        .decorate(viewport, base).flex().flex_col().flex_1(),
-                ),
-            );
+            let list = list.flex_1().min_h_0();
+            let root = root.flex().flex_col().h_full().min_h_0();
+            let chrome = crate::el_scrollbar().id((self.id.clone(), "chrome"));
+            if self.outside_scrollbar {
+                // Align the separate hit region with the list body, not the
+                // card header. Keep the card's clipping and viewport intact.
+                let height = base.bounds().size.height;
+                return div()
+                    .id((self.id, "outside-scrollbar"))
+                    .relative()
+                    .size_full()
+                    .min_h_0()
+                    .child(root.child(list.child(viewport)))
+                    .child(
+                        div()
+                            .absolute()
+                            .right(-crate::scrollbar::TRACK_SIZE)
+                            .bottom(px(1.))
+                            .w(crate::scrollbar::TRACK_SIZE)
+                            .h(height)
+                            .child(chrome.overlay(base)),
+                    );
+            }
+            return root.child(list.child(chrome.decorate(viewport, base).flex().flex_col().flex_1()));
         }
         for (index, item) in self.items.into_iter().enumerate() {
             let key = item.key.clone();
@@ -949,14 +979,22 @@ mod tests {
         }
 
         let builds = Rc::new(Cell::new(0));
-        let (_, view) = cx.add_window_view(|_, _| Probe(builds.clone()));
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Probe(builds.clone())
+        });
         draw(view);
         draw(view);
+        assert!(view.debug_bounds("scrollbar-track-v").is_none());
         assert!(view.debug_bounds("settings-row-model-0").is_some());
         assert!(view.debug_bounds("settings-row-model-1999").is_none());
         assert!(builds.get() < 50, "initial layout built {} rows", builds.get());
         let viewport = view.debug_bounds("settings-list-root").unwrap();
         assert_eq!(viewport.size.height, px(180.));
+        let region = view.debug_bounds("scrollbar-region-v").unwrap();
+        let row = view.debug_bounds("settings-row-model-0").unwrap();
+        assert_eq!(region.right() - row.right(), crate::scrollbar::TRACK_SIZE);
+        assert_eq!(row.left() - viewport.left(), viewport.right() - row.right());
 
         builds.set(0);
         view.simulate_event(gpui::ScrollEvent {
@@ -970,6 +1008,73 @@ mod tests {
         draw(view);
         assert!(view.debug_bounds("settings-row-model-1999").is_some());
         assert!(builds.get() < 50, "scrolling built {} rows", builds.get());
+        assert!(view.debug_bounds("scrollbar-track-v").is_some());
+
+        view.executor().advance_clock(std::time::Duration::from_millis(1499));
+        view.run_until_parked();
+        draw(view);
+        assert!(view.debug_bounds("scrollbar-track-v").is_some());
+        view.executor().advance_clock(std::time::Duration::from_millis(1));
+        view.run_until_parked();
+        draw(view);
+        assert!(view.debug_bounds("scrollbar-track-v").is_none());
+
+        let edge = view.debug_bounds("scrollbar-region-v").unwrap().center();
+        view.simulate_mouse_move(edge, None, Default::default());
+        draw(view);
+        assert!(view.debug_bounds("scrollbar-track-v").is_some());
+        view.simulate_mouse_move(viewport.center(), None, Default::default());
+        draw(view);
+        assert!(view.debug_bounds("scrollbar-track-v").is_none());
+    }
+
+    #[gpui::test]
+    fn outside_scrollbar_controls_the_rows_without_overlapping_the_card(cx: &mut gpui::TestAppContext) {
+        struct Probe;
+        impl gpui::Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(420.)).h(px(180.)).pr(crate::scrollbar::TRACK_SIZE).child(
+                    el_settings_list().id("outside-list").title("Models").outside_scrollbar(true)
+                        .virtual_rows((0..100).map(|ix| format!("model-{ix}").into()).collect(),
+                            |ix, _| Some(SettingsItem::new("unused", format!("Model {ix}")))),
+                )
+            }
+        }
+
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Probe
+        });
+        draw(view);
+        draw(view);
+        let card = view.debug_bounds("settings-list-root").unwrap();
+        let header = view.debug_bounds("settings-list-header").unwrap();
+        let region = view.debug_bounds("scrollbar-region-v").unwrap();
+        assert_eq!(region.left(), card.right());
+        assert_eq!(region.top(), header.bottom());
+        assert_eq!(region.bottom(), card.bottom() - px(1.));
+        assert!(view.debug_bounds("settings-row-model-0").is_some());
+
+        view.simulate_mouse_move(region.center(), None, Default::default());
+        draw(view);
+        let thumb = view.debug_bounds("scrollbar-thumb-v").unwrap().center();
+        let end = gpui::point(thumb.x, region.bottom() - px(1.));
+        view.simulate_mouse_down(thumb, gpui::MouseButton::Left, Default::default());
+        view.simulate_mouse_move(end, Some(gpui::MouseButton::Left), Default::default());
+        view.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+        draw(view);
+        assert!(view.debug_bounds("settings-row-model-99").is_some());
+        assert_eq!(view.debug_bounds("settings-list-header"), Some(header));
+
+        view.simulate_event(gpui::ScrollEvent {
+            position: card.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(120_000.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(view);
+        assert!(view.debug_bounds("settings-row-model-0").is_some());
     }
 
     #[test]

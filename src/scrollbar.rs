@@ -71,6 +71,8 @@ pub(crate) fn bounded_offset(handle: &ScrollHandle) -> Point<Pixels> {
 /// Bar metrics from Theme Chalk `scrollbar.scss`.
 const BAR: f32 = 6.;
 const INSET: f32 = 2.;
+/// The track's full width, including its hover and pointer target.
+pub(crate) const TRACK_SIZE: Pixels = px(16.);
 const RADIUS: f32 = 4.;
 /// Upstream `min-size`, the shortest a thumb can get.
 const DEFAULT_MIN_SIZE: f32 = 20.;
@@ -627,8 +629,8 @@ impl gpui::Render for ScrollbarChrome {
                 .id((id.clone(), key))
                 .debug_selector(move || if vertical { "scrollbar-region-v".into() } else { "scrollbar-region-h".into() })
                 .absolute()
-                .when(vertical, |el| el.top_0().bottom_0().right_0().w(px(16.)))
-                .when(!vertical, |el| el.left_0().right_0().bottom_0().h(px(16.)))
+                .when(vertical, |el| el.top_0().bottom_0().right_0().w(TRACK_SIZE))
+                .when(!vertical, |el| el.left_0().right_0().bottom_0().h(TRACK_SIZE))
                 .on_hover(move |hovered, window, cx| {
                     hover_state.update(cx, |state, _| {
                         if vertical {

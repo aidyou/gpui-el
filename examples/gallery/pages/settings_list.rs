@@ -101,12 +101,16 @@ impl Gallery {
                         ),
                     ),
             );
+        let entries = self.settings_list.models;
+        let row_owner = owner.clone();
         let models = el_settings_list()
             .id("settings-models")
             .title(s.settings_models.as_str())
-            .items(self.settings_list.models.iter().map(|&(name, enabled)| {
-                let owner = owner.clone();
-                SettingsItem::new(name, name)
+            .outside_scrollbar(true)
+            .virtual_rows(entries.iter().map(|&(name, _)| name.into()).collect(), move |index, _| {
+                let &(name, enabled) = entries.get(index)?;
+                let owner = row_owner.clone();
+                Some(SettingsItem::new(name, name)
                     .description(s.settings_models_desc.as_str())
                     .leading(el_avatar().size(AvatarSize::Small).text(name))
                     .action(
@@ -127,8 +131,8 @@ impl Gallery {
                                     }
                                 });
                             }),
-                    )
-            }))
+                    ))
+            })
             .onreorder(move |source, target, _, cx| {
                 owner.update(cx, |this, cx| {
                     let models = &mut this.settings_list.models;
@@ -180,15 +184,12 @@ impl Gallery {
                 &s.settings_models,
                 || {
                     r#"el_settings_list().id("models")
-    .items(models.iter().map(|model| {
-        SettingsItem::new(model.id.clone(), model.name.clone())
-            .leading(el_avatar().text(model.name.clone()))
-            .action(model_switch(model))
-    }))
+    .outside_scrollbar(true)
+    .virtual_rows(keys, |index, cx| build_model_row(index, cx))
     .onreorder(|source, target, _, cx| move_model(source, target, cx));"#
                         .into()
                 },
-                models,
+                div().h(px(128.)).pr(px(16.)).child(models),
             ))
             .child(self.section(
                 cx,
