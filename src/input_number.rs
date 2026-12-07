@@ -758,7 +758,7 @@ fn numeric_key_allowed(character: char, draft: &str, props: &NumberProps) -> boo
     }
 }
 
-fn number_width(size: InputSize) -> f32 {
+pub(crate) fn number_width(size: InputSize) -> f32 {
     match size {
         InputSize::Large => 180.,
         InputSize::Default => 150.,

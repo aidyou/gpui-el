@@ -853,7 +853,7 @@ impl RenderOnce for Slider {
                         })
                         .tab_stop(!disabled)
                         .when(!disabled, |el| {
-                            el.cursor(CursorStyle::OpenHand)
+                            el.cursor(CursorStyle::Arrow)
                                 .focus_visible(move |style| {
                                     style.shadow(vec![gpui::BoxShadow {
                                         color: focus_ring,
@@ -1096,14 +1096,18 @@ impl RenderOnce for Slider {
             })
             .child(runway);
         if show_input && !vertical && range.is_none() && !step_marks {
+            // Match the input's actual outer width so its stepper fits inside
+            // the slider. Let the runway, not the number field, absorb shrink.
+            let width = px(crate::input_number::number_width(input_size));
+            let decimal = |value: f32| value.to_string().parse::<f64>().unwrap_or(f64::from(value));
             root = root.child(
-                div().w(px(120.)).ml(px(16.)).child(
+                div().w(width).flex_none().ml(px(16.)).child(
                     el_input_number()
                         .id(ElementId::NamedChild(Arc::new(id.clone()), "input".into()))
-                        .value(single.map(|value| value as f64))
-                        .min(min as f64)
-                        .max(max as f64)
-                        .step(step as f64)
+                        .value(single.map(decimal))
+                        .min(decimal(min))
+                        .max(decimal(max))
+                        .step(decimal(step))
                         .size(input_size)
                         .controls(show_input_controls)
                         .controls_right(input_controls_right)
@@ -1368,6 +1372,35 @@ mod tests {
         );
         assert_eq!(value.get(), 100., "the drag clamps at the maximum");
         assert_eq!(committed.get(), 100.);
+    }
+
+    #[gpui::test]
+    fn default_number_stepper_fits_inside_clipped_slider(cx: &mut gpui::TestAppContext) {
+        struct Harness(Rc<std::cell::Cell<f32>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let reported = self.0.clone();
+                div()
+                    .id("slider-clipped-host")
+                    .w(px(300.))
+                    .overflow_hidden()
+                    .debug_selector(|| "slider-clipped-host".into())
+                    .child(el_slider().id("slider-with-number").value(50.).show_input(true)
+                        .input_controls_right(true).oninput(move |value, _, _| {
+                            if let SliderValue::Single(value) = value {
+                                reported.set(value);
+                            }
+                        }))
+            }
+        }
+        let reported = Rc::new(std::cell::Cell::new(50.));
+        let (_, view) = cx.add_window_view(|_, _| Harness(reported.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let host = view.debug_bounds("slider-clipped-host").unwrap();
+        let control = gpui::point(host.origin.x + host.size.width - px(16.), host.origin.y + px(8.));
+        view.simulate_mouse_down(control, MouseButton::Left, gpui::Modifiers::default());
+        view.simulate_mouse_up(control, MouseButton::Left, gpui::Modifiers::default());
+        assert_eq!(reported.get(), 51.);
     }
 
     #[gpui::test]

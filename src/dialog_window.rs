@@ -506,7 +506,6 @@ impl Render for DialogWindowView {
                 crate::el_scrollbar()
                     .id("dialog-window-body")
                     .flex()
-                    .always(true)
                     .child(div()
                         .px(px(tokens::sheet::PADDING_X))
                         .py(px(tokens::sheet::BODY_PADDING_Y))

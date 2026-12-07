@@ -1221,7 +1221,6 @@ impl RenderOnce for Dialog {
                 .id(child_id("body"))
                 .viewport_debug("dialog-body")
                 .flex()
-                .always(true)
                 .keyboard(false)
                 .handle(state.read(cx).scroll.clone())
                 .child(body),
@@ -1232,7 +1231,6 @@ impl RenderOnce for Dialog {
                     .id(child_id("footer"))
                     .max_height(f32::from((max_height * 0.45).max(px(32.)).min(max_height)))
                     .keyboard(false)
-                    .always(true)
                     .child(
                         div()
                             .debug_selector(|| "dialog-footer".into())
