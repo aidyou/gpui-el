@@ -304,6 +304,8 @@ pub fn el_scrollbar() -> Scrollbar {
 /// hover-only behavior, the desktop overlay reveals the axis that moved and
 /// fades out after 1.5 seconds idle. Hovering an edge or dragging keeps that
 /// axis visible. Wheel events stay within the viewport, including at its edges.
+/// The chrome lives in its own view so scrolling never re-renders the host
+/// content.
 #[derive(IntoElement)]
 #[must_use]
 pub struct Scrollbar {
@@ -389,14 +391,15 @@ impl Scrollbar {
         self
     }
 
+    #[cfg(test)]
     fn shows_thumbs(&self, interactive: bool, system_auto_hide: impl FnOnce() -> bool) -> bool {
-        !self.native
-            && (interactive
-                || if self.follow_system_visibility {
-                    !system_auto_hide()
-                } else {
-                    self.always
-                })
+        thumbs_visible(
+            self.native,
+            interactive,
+            self.follow_system_visibility,
+            self.always,
+            system_auto_hide,
+        )
     }
 
     /// Skips the custom thumbs and leaves the plain overflow container.
@@ -482,6 +485,398 @@ impl ParentElement for Scrollbar {
     }
 }
 
+fn thumbs_visible(
+    native: bool,
+    interactive: bool,
+    follow_system_visibility: bool,
+    always: bool,
+    system_auto_hide: impl FnOnce() -> bool,
+) -> bool {
+    !native
+        && (interactive
+            || if follow_system_visibility {
+                !system_auto_hide()
+            } else {
+                always
+            })
+}
+
+/// The scrollbar chrome renders in its own view so scrolling repaints the
+/// thumbs without rebuilding the host content. The comment keeps the intent
+/// next to the state it protects.
+struct ScrollbarChrome {
+    id: ElementId,
+    state: Entity<ScrollbarState>,
+    handle: ScrollHandle,
+    sink: Rc<Sink>,
+    overlay: bool,
+    follow_system_visibility: bool,
+    always: bool,
+    min_size: f32,
+    inactive_color: Option<gpui::Hsla>,
+    active_color: Option<gpui::Hsla>,
+}
+
+impl gpui::Render for ScrollbarChrome {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let id = self.id.clone();
+        let state = self.state.clone();
+        let handle = self.handle.clone();
+        let sink = self.sink.clone();
+        let chrome = cx.entity();
+        let viewport = handle.bounds().size;
+        let max = handle.max_offset();
+        let position = scrolled_position(&handle);
+        let always_visible = thumbs_visible(
+            false,
+            false,
+            self.follow_system_visibility,
+            self.always,
+            || cx.should_auto_hide_scrollbars(),
+        );
+        let colors = Theme::current(cx).colors();
+        let thumb_base = self.inactive_color.unwrap_or(colors.text_secondary);
+        let (thumb_idle, thumb_hover) = if colors.high_contrast {
+            (colors.text_primary, colors.text_primary)
+        } else {
+            let idle = self
+                .inactive_color
+                .unwrap_or_else(|| thumb_base.opacity(0.3));
+            let hover = self.active_color.unwrap_or_else(|| thumb_base.opacity(0.5));
+            (idle, hover)
+        };
+        let min_size = self.min_size;
+        let overlay = self.overlay;
+
+        let mut root = div().relative().w_full().h_full().min_w_0().min_h_0();
+        let make_track = |axis: Axis, geometry: Thumb| {
+            let vertical = axis == Axis::Vertical;
+            let stored = state.read(cx);
+            let hovered = if vertical {
+                stored.hover_y
+            } else {
+                stored.hover_x
+            };
+            let active = if vertical {
+                stored.activity_y.active()
+            } else {
+                stored.activity_x.active()
+            };
+            let engaged = hovered || stored.drag.is_some_and(|drag| drag.axis == axis);
+            let visible = always_visible || active || engaged;
+            let clickable = visible && geometry.travel > 0.;
+            let hover_state = state.clone();
+            let drag_state = state.clone();
+            let drag_handle = handle.clone();
+            let track_handle = handle.clone();
+            let track_state = state.clone();
+            let track_sink = sink.clone();
+            let hover_chrome = chrome.clone();
+            let click_chrome = chrome.clone();
+            let drag_chrome = chrome.clone();
+            let key = if vertical { "vertical" } else { "horizontal" };
+            let track_color = thumb_base.opacity(if engaged { 0.13 } else { 0.07 });
+            div()
+                .id((id.clone(), key))
+                .absolute()
+                .when(vertical, |el| el.top_0().bottom_0().right_0().w(px(16.)))
+                .when(!vertical, |el| el.left_0().right_0().bottom_0().h(px(16.)))
+                .on_hover(move |hovered, window, cx| {
+                    hover_state.update(cx, |state, _| {
+                        if vertical {
+                            state.hover_y = *hovered;
+                        } else {
+                            state.hover_x = *hovered;
+                        }
+                    });
+                    cx.notify(hover_chrome.entity_id());
+                    window.refresh();
+                })
+                .child(
+                    el_transition(
+                        (id.clone(), if vertical { "fade-y" } else { "fade-x" }),
+                        visible,
+                        TransitionEffect::FadeLinear,
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .when(overlay && vertical, |el| el.h(viewport.height))
+                            .when(overlay && !vertical, |el| el.w(viewport.width))
+                            .debug_selector(move || {
+                                if vertical {
+                                    "scrollbar-track-v".into()
+                                } else {
+                                    "scrollbar-track-h".into()
+                                }
+                            })
+                            .when(clickable, |el| {
+                                el.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                    let local = event.position - track_handle.bounds().origin;
+                                    let max = track_handle.max_offset();
+                                    let (pointer, limit) = if vertical {
+                                        (local.y, max.y)
+                                    } else {
+                                        (local.x, max.x)
+                                    };
+                                    if let Some(target) = geometry
+                                        .click_position(pointer.as_f32(), limit.as_f32())
+                                    {
+                                        let mut offset = bounded_offset(&track_handle);
+                                        if vertical {
+                                            offset.y = px(-target);
+                                        } else {
+                                            offset.x = px(-target);
+                                        }
+                                        if offset != bounded_offset(&track_handle) {
+                                            track_handle.set_offset(offset);
+                                            track_sink.deliver(
+                                                &track_state,
+                                                &track_handle,
+                                                window,
+                                                cx,
+                                            );
+                                            cx.notify(click_chrome.entity_id());
+                                            window.refresh();
+                                        }
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    }
+                                })
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .rounded(px(RADIUS))
+                                    .bg(track_color)
+                                    .when(vertical, |el| {
+                                        el.top(px(INSET))
+                                            .bottom(px(INSET))
+                                            .right(px(INSET))
+                                            .w(px(BAR))
+                                    })
+                                    .when(!vertical, |el| {
+                                        el.left(px(INSET))
+                                            .right(px(INSET))
+                                            .bottom(px(INSET))
+                                            .h(px(BAR))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id((
+                                        id.clone(),
+                                        if vertical {
+                                            "thumb-hit-y"
+                                        } else {
+                                            "thumb-hit-x"
+                                        },
+                                    ))
+                                    .absolute()
+                                    .when(vertical, |el| {
+                                        el.top(px(geometry.position))
+                                            .right_0()
+                                            .w_full()
+                                            .h(px(geometry.length))
+                                    })
+                                    .when(!vertical, |el| {
+                                        el.left(px(geometry.position))
+                                            .bottom_0()
+                                            .h_full()
+                                            .w(px(geometry.length))
+                                    })
+                                    .when(clickable, |el| {
+                                        el.on_mouse_down(
+                                            MouseButton::Left,
+                                            move |event, window, cx| {
+                                                let position = scrolled_position(&drag_handle);
+                                                drag_state.update(cx, |state, _| {
+                                                    state.drag = Some(ThumbDrag {
+                                                        axis,
+                                                        pointer: event.position,
+                                                        position,
+                                                    });
+                                                });
+                                                cx.notify(drag_chrome.entity_id());
+                                                window.prevent_default();
+                                                cx.stop_propagation();
+                                                window.refresh();
+                                            },
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .rounded(px(RADIUS))
+                                            .debug_selector(move || {
+                                                if vertical {
+                                                    "scrollbar-thumb-v".into()
+                                                } else {
+                                                    "scrollbar-thumb-h".into()
+                                                }
+                                            })
+                                            .bg(if engaged {
+                                                thumb_hover
+                                            } else {
+                                                thumb_idle
+                                            })
+                                            .when(vertical, |el| {
+                                                el.top_0()
+                                                    .bottom_0()
+                                                    .right(px(INSET))
+                                                    .w(px(BAR))
+                                            })
+                                            .when(!vertical, |el| {
+                                                el.left_0()
+                                                    .right_0()
+                                                    .bottom(px(INSET))
+                                                    .h(px(BAR))
+                                            }),
+                                    ),
+                            ),
+                    ),
+                )
+        };
+        if let Some(geometry) = thumb(
+            viewport.height.as_f32(),
+            max.y.as_f32(),
+            position.y,
+            min_size,
+        ) {
+            root = root.child(make_track(Axis::Vertical, geometry));
+        }
+        if let Some(geometry) = thumb(
+            viewport.width.as_f32(),
+            max.x.as_f32(),
+            position.x,
+            min_size,
+        ) {
+            root = root.child(make_track(Axis::Horizontal, geometry));
+        }
+
+        let sync_state = state.clone();
+        let sync_handle = handle.clone();
+        let sync_chrome = chrome.clone();
+        root = root.child(
+            gpui::canvas(
+                move |_, _, _| {},
+                move |_, _, window, cx| {
+                    let viewport = sync_handle.bounds().size;
+                    let max = sync_handle.max_offset();
+                    let offset = bounded_offset(&sync_handle);
+                    let previous = sync_state.read(cx).seen_offset;
+                    if previous != Some(offset) {
+                        sync_state.update(cx, |state, _| state.seen_offset = Some(offset));
+                        let stored = sync_state.read(cx);
+                        let x = stored.activity_x.clone();
+                        let y = stored.activity_y.clone();
+                        if previous.is_some() {
+                            if previous.is_some_and(|previous| previous.x != offset.x)
+                                && max.x > px(0.)
+                            {
+                                x.reveal(sync_chrome.entity_id(), window, cx);
+                            }
+                            if previous.is_some_and(|previous| previous.y != offset.y)
+                                && max.y > px(0.)
+                            {
+                                y.reveal(sync_chrome.entity_id(), window, cx);
+                            }
+                        }
+                    }
+                    if sync_state.read(cx).seen != Some((viewport, max)) {
+                        sync_state.update(cx, |state, _| state.seen = Some((viewport, max)));
+                        cx.notify(sync_chrome.entity_id());
+                        window.refresh();
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
+
+        let up_state = state.clone();
+        let move_state = state.clone();
+        let event_chrome = chrome.clone();
+        root = root.child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let up_state = up_state.clone();
+                    let up_chrome = event_chrome.clone();
+                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                        if phase == gpui::DispatchPhase::Capture
+                            && event.button == MouseButton::Left
+                            && up_state.read(cx).drag.is_some()
+                        {
+                            finish_drag(&up_state, up_chrome.entity_id(), window, cx);
+                            cx.stop_propagation();
+                        }
+                    });
+                    let state = move_state.clone();
+                    let handle = handle.clone();
+                    let sink = sink.clone();
+                    let move_chrome = event_chrome.clone();
+                    window.on_mouse_event(
+                        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                            if phase != gpui::DispatchPhase::Capture {
+                                return;
+                            }
+                            let Some(drag) = state.read(cx).drag else {
+                                return;
+                            };
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                finish_drag(&state, move_chrome.entity_id(), window, cx);
+                                return;
+                            }
+                            let max = handle.max_offset();
+                            let viewport = handle.bounds().size;
+                            let mut offset = bounded_offset(&handle);
+                            let (span, limit, delta, target) = match drag.axis {
+                                Axis::Vertical => (
+                                    viewport.height,
+                                    max.y,
+                                    event.position.y - drag.pointer.y,
+                                    &mut offset.y,
+                                ),
+                                Axis::Horizontal => (
+                                    viewport.width,
+                                    max.x,
+                                    event.position.x - drag.pointer.x,
+                                    &mut offset.x,
+                                ),
+                            };
+                            if let Some(geometry) =
+                                thumb(span.as_f32(), limit.as_f32(), 0., min_size)
+                                    .filter(|thumb| thumb.travel > 0.)
+                            {
+                                let position = drag.position_component()
+                                    + delta.as_f32() * limit.as_f32() / geometry.travel;
+                                *target = px(-position.clamp(0., limit.as_f32()));
+                                if offset != bounded_offset(&handle) {
+                                    handle.set_offset(offset);
+                                    sink.deliver(&state, &handle, window, cx);
+                                    cx.notify(move_chrome.entity_id());
+                                    window.refresh();
+                                }
+                            }
+                            cx.stop_propagation();
+                        },
+                    );
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
+
+        root
+    }
+}
+
 impl ThumbDrag {
     /// The position component this drag is adjusting.
     fn position_component(&self) -> f32 {
@@ -513,9 +908,25 @@ fn finish_drag(
 
 impl RenderOnce for Scrollbar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = self
-            .id
-            .clone()
+        let Scrollbar {
+            id,
+            height,
+            max_height,
+            always,
+            follow_system_visibility,
+            native,
+            keyboard,
+            min_size,
+            handle: requested_handle,
+            overlay,
+            children,
+            onscroll,
+            onreached,
+            distance,
+            inactive_color,
+            active_color,
+        } = self;
+        let id = id
             .unwrap_or_else(|| ElementId::CodeLocation(*std::panic::Location::caller()));
         let state = window.use_keyed_state(id.clone(), cx, |_, _| ScrollbarState::default());
         let focus = window
@@ -524,73 +935,57 @@ impl RenderOnce for Scrollbar {
             })
             .read(cx)
             .clone();
-        if let Some(handle) = self.handle.clone() {
+        if let Some(handle) = requested_handle {
             state.update(cx, |state, _| state.handle = handle);
         }
-        let owner = window.current_view();
         let handle = state.read(cx).handle.clone();
         let viewport = handle.bounds().size;
-        let max = handle.max_offset();
-        let position = scrolled_position(&handle);
-        let always_visible = self.shows_thumbs(false, || cx.should_auto_hide_scrollbars());
-        let theme = Theme::current(cx);
-        let colors = theme.colors();
-        let thumb_base = self.inactive_color.unwrap_or(colors.text_secondary);
-        let (thumb_idle, thumb_hover) = if colors.high_contrast {
-            (colors.text_primary, colors.text_primary)
-        } else {
-            let idle = self
-                .inactive_color
-                .unwrap_or_else(|| thumb_base.opacity(0.3));
-            let hover = self.active_color.unwrap_or_else(|| thumb_base.opacity(0.5));
-            (idle, hover)
-        };
-        let min_size = if self.min_size > 0. {
-            self.min_size
+        let min_size = if min_size > 0. {
+            min_size
         } else {
             DEFAULT_MIN_SIZE
         };
         let sink = Rc::new(Sink {
-            onscroll: self.onscroll,
-            onreached: self.onreached,
-            distance: self.distance,
+            onscroll,
+            onreached,
+            distance,
         });
-        let focus_ring = theme.colors().focus;
+        let focus_ring = Theme::current(cx).colors().focus;
         let label = Locale::current(cx).scrollbar_label();
 
         let mut root = div()
             .id(id.clone())
-            .when(self.overlay, |el| {
+            .when(overlay, |el| {
                 el.absolute().inset_0().h(viewport.height)
             })
-            .when(!self.overlay, |el| {
+            .when(!overlay, |el| {
                 // Without a maximum height, the wrapped viewport fills its parent.
                 el.relative()
-                    .when_some(self.height, |el, height| el.h(px(height)))
-                    .when(self.height.is_none() && self.max_height.is_none(), |el| {
+                    .when_some(height, |el, height| el.h(px(height)))
+                    .when(height.is_none() && max_height.is_none(), |el| {
                         el.h_full()
                     })
-                    .when_some(self.max_height, |el, max| el.max_h(px(max)))
+                    .when_some(max_height, |el, max| el.max_h(px(max)))
             })
             .min_w_0()
             .min_h_0();
 
-        if !self.overlay {
+        if !overlay {
             root = root.child(
                 div()
                     .id((id.clone(), "view"))
                     .w_full()
-                    .when_some(self.height, |el, height| el.h(px(height)))
-                    .when(self.height.is_none() && self.max_height.is_none(), |el| {
+                    .when_some(height, |el, height| el.h(px(height)))
+                    .when(height.is_none() && max_height.is_none(), |el| {
                         el.h_full()
                     })
-                    .when_some(self.max_height, |el, max| el.max_h(px(max)))
+                    .when_some(max_height, |el, max| el.max_h(px(max)))
                     .overflow_x_scroll()
                     .overflow_y_scroll()
                     .track_scroll(&handle)
-                    .when(self.keyboard, |el| el.track_focus(&focus))
-                    .tab_stop(self.keyboard)
-                    .when(self.keyboard, |el| el.focusable())
+                    .when(keyboard, |el| el.track_focus(&focus))
+                    .tab_stop(keyboard)
+                    .when(keyboard, |el| el.focusable())
                     .role(gpui::Role::Group)
                     .aria_label(label)
                     .focus_visible(move |style| {
@@ -602,12 +997,11 @@ impl RenderOnce for Scrollbar {
                             inset: false,
                         }])
                     })
-                    .children(self.children)
+                    .children(children)
                     .on_key_down({
                         let state = state.clone();
                         let handle = handle.clone();
                         let sink = sink.clone();
-                        let keyboard = self.keyboard;
                         move |event: &gpui::KeyDownEvent, window, cx| {
                             if !keyboard {
                                 return;
@@ -646,315 +1040,39 @@ impl RenderOnce for Scrollbar {
             );
         }
 
-        if !self.native {
-            let make_track = |axis: Axis, geometry: Thumb| {
-                let vertical = axis == Axis::Vertical;
-                let stored = state.read(cx);
-                let hovered = if vertical {
-                    stored.hover_y
-                } else {
-                    stored.hover_x
-                };
-                let active = if vertical {
-                    stored.activity_y.active()
-                } else {
-                    stored.activity_x.active()
-                };
-                let engaged = hovered || stored.drag.is_some_and(|drag| drag.axis == axis);
-                let visible = always_visible || active || engaged;
-                let clickable = visible && geometry.travel > 0.;
-                let hover_state = state.clone();
-                let drag_state = state.clone();
-                let drag_handle = handle.clone();
-                let track_handle = handle.clone();
-                let track_state = state.clone();
-                let track_sink = sink.clone();
-                let key = if vertical { "vertical" } else { "horizontal" };
-                let track_color = thumb_base.opacity(if engaged { 0.13 } else { 0.07 });
-                div()
-                    .id((id.clone(), key))
-                    .absolute()
-                    .when(vertical, |el| el.top_0().bottom_0().right_0().w(px(16.)))
-                    .when(!vertical, |el| el.left_0().right_0().bottom_0().h(px(16.)))
-                    .on_hover(move |hovered, window, cx| {
-                        hover_state.update(cx, |state, _| {
-                            if vertical {
-                                state.hover_y = *hovered;
-                            } else {
-                                state.hover_x = *hovered;
-                            }
-                        });
-                        cx.notify(owner);
-                        window.refresh();
-                    })
-                    .child(
-                        el_transition(
-                            (id.clone(), if vertical { "fade-y" } else { "fade-x" }),
-                            visible,
-                            TransitionEffect::FadeLinear,
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .when(self.overlay && vertical, |el| el.h(viewport.height))
-                                .when(self.overlay && !vertical, |el| el.w(viewport.width))
-                                .debug_selector(move || {
-                                    if vertical {
-                                        "scrollbar-track-v".into()
-                                    } else {
-                                        "scrollbar-track-h".into()
-                                    }
-                                })
-                                .when(clickable, |el| {
-                                    el.on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                                        let local = event.position - track_handle.bounds().origin;
-                                        let max = track_handle.max_offset();
-                                        let (pointer, limit) = if vertical {
-                                            (local.y, max.y)
-                                        } else {
-                                            (local.x, max.x)
-                                        };
-                                        if let Some(target) = geometry
-                                            .click_position(pointer.as_f32(), limit.as_f32())
-                                        {
-                                            let mut offset = bounded_offset(&track_handle);
-                                            if vertical {
-                                                offset.y = px(-target);
-                                            } else {
-                                                offset.x = px(-target);
-                                            }
-                                            if offset != bounded_offset(&track_handle) {
-                                                track_handle.set_offset(offset);
-                                                track_sink.deliver(
-                                                    &track_state,
-                                                    &track_handle,
-                                                    window,
-                                                    cx,
-                                                );
-                                                cx.notify(owner);
-                                                window.refresh();
-                                            }
-                                            window.prevent_default();
-                                            cx.stop_propagation();
-                                        }
-                                    })
-                                })
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .rounded(px(RADIUS))
-                                        .bg(track_color)
-                                        .when(vertical, |el| {
-                                            el.top(px(INSET))
-                                                .bottom(px(INSET))
-                                                .right(px(INSET))
-                                                .w(px(BAR))
-                                        })
-                                        .when(!vertical, |el| {
-                                            el.left(px(INSET))
-                                                .right(px(INSET))
-                                                .bottom(px(INSET))
-                                                .h(px(BAR))
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id((
-                                            id.clone(),
-                                            if vertical {
-                                                "thumb-hit-y"
-                                            } else {
-                                                "thumb-hit-x"
-                                            },
-                                        ))
-                                        .absolute()
-                                        .when(vertical, |el| {
-                                            el.top(px(geometry.position))
-                                                .right_0()
-                                                .w_full()
-                                                .h(px(geometry.length))
-                                        })
-                                        .when(!vertical, |el| {
-                                            el.left(px(geometry.position))
-                                                .bottom_0()
-                                                .h_full()
-                                                .w(px(geometry.length))
-                                        })
-                                        .when(clickable, |el| {
-                                            el.on_mouse_down(
-                                                MouseButton::Left,
-                                                move |event, window, cx| {
-                                                    let position = scrolled_position(&drag_handle);
-                                                    drag_state.update(cx, |state, _| {
-                                                        state.drag = Some(ThumbDrag {
-                                                            axis,
-                                                            pointer: event.position,
-                                                            position,
-                                                        });
-                                                    });
-                                                    window.prevent_default();
-                                                    cx.stop_propagation();
-                                                    window.refresh();
-                                                },
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .rounded(px(RADIUS))
-                                                .debug_selector(move || {
-                                                    if vertical {
-                                                        "scrollbar-thumb-v".into()
-                                                    } else {
-                                                        "scrollbar-thumb-h".into()
-                                                    }
-                                                })
-                                                .bg(if engaged { thumb_hover } else { thumb_idle })
-                                                .when(vertical, |el| {
-                                                    el.top_0()
-                                                        .bottom_0()
-                                                        .right(px(INSET))
-                                                        .w(px(BAR))
-                                                })
-                                                .when(!vertical, |el| {
-                                                    el.left_0()
-                                                        .right_0()
-                                                        .bottom(px(INSET))
-                                                        .h(px(BAR))
-                                                }),
-                                        ),
-                                ),
-                        ),
-                    )
-            };
-            if let Some(geometry) = thumb(
-                viewport.height.as_f32(),
-                max.y.as_f32(),
-                position.y,
-                min_size,
-            ) {
-                root = root.child(make_track(Axis::Vertical, geometry));
-            }
-            if let Some(geometry) = thumb(
-                viewport.width.as_f32(),
-                max.x.as_f32(),
-                position.x,
-                min_size,
-            ) {
-                root = root.child(make_track(Axis::Horizontal, geometry));
-            }
+        if !native {
+            let chrome_id = id.clone();
+            let chrome_state = state.clone();
+            let chrome_handle = handle.clone();
+            let chrome_sink = sink.clone();
+            let chrome = window.use_keyed_state((id.clone(), "chrome"), cx, |_, _| {
+                ScrollbarChrome {
+                    id: chrome_id.clone(),
+                    state: chrome_state.clone(),
+                    handle: chrome_handle.clone(),
+                    sink: chrome_sink.clone(),
+                    overlay,
+                    follow_system_visibility,
+                    always,
+                    min_size,
+                    inactive_color,
+                    active_color,
+                }
+            });
+            chrome.update(cx, |chrome, _| {
+                chrome.id = id.clone();
+                chrome.state = state.clone();
+                chrome.handle = handle.clone();
+                chrome.sink = sink.clone();
+                chrome.overlay = overlay;
+                chrome.follow_system_visibility = follow_system_visibility;
+                chrome.always = always;
+                chrome.min_size = min_size;
+                chrome.inactive_color = inactive_color;
+                chrome.active_color = active_color;
+            });
+            root = root.child(div().absolute().inset_0().child(chrome));
         }
-
-        // The handle only knows its geometry after the first paint; a resize
-        // changes it again. Syncing here asks the owning view for another
-        // render so the thumbs follow.
-        let sync_state = state.clone();
-        let sync_handle = handle.clone();
-        root = root.child(
-            gpui::canvas(
-                move |_, _, _| {},
-                move |_, _, window, cx| {
-                    let viewport = sync_handle.bounds().size;
-                    let max = sync_handle.max_offset();
-                    let offset = bounded_offset(&sync_handle);
-                    let previous = sync_state.read(cx).seen_offset;
-                    if previous != Some(offset) {
-                        sync_state.update(cx, |state, _| state.seen_offset = Some(offset));
-                        if let Some(previous) = previous.filter(|_| !self.native) {
-                            let stored = sync_state.read(cx);
-                            let x = stored.activity_x.clone();
-                            let y = stored.activity_y.clone();
-                            if previous.x != offset.x && max.x > px(0.) {
-                                x.reveal(owner, window, cx);
-                            }
-                            if previous.y != offset.y && max.y > px(0.) {
-                                y.reveal(owner, window, cx);
-                            }
-                        }
-                    }
-                    if sync_state.read(cx).seen != Some((viewport, max)) {
-                        sync_state.update(cx, |state, _| state.seen = Some((viewport, max)));
-                        let owner = window.current_view();
-                        cx.notify(owner);
-                        window.refresh();
-                    }
-                },
-            )
-            .absolute()
-            .inset_0(),
-        );
-
-        let up_state = state.clone();
-        let move_state = state.clone();
-        root = root.child(
-            gpui::canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    let up_state = up_state.clone();
-                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
-                        if phase == gpui::DispatchPhase::Capture
-                            && event.button == MouseButton::Left
-                            && up_state.read(cx).drag.is_some()
-                        {
-                            finish_drag(&up_state, owner, window, cx);
-                            cx.stop_propagation();
-                        }
-                    });
-                    let state = move_state.clone();
-                    let handle = handle.clone();
-                    let sink = sink.clone();
-                    window.on_mouse_event(
-                        move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                            if phase != gpui::DispatchPhase::Capture {
-                                return;
-                            }
-                            let Some(drag) = state.read(cx).drag else {
-                                return;
-                            };
-                            if event.pressed_button != Some(MouseButton::Left) {
-                                finish_drag(&state, owner, window, cx);
-                                return;
-                            }
-                            let max = handle.max_offset();
-                            let viewport = handle.bounds().size;
-                            let mut offset = bounded_offset(&handle);
-                            let (span, limit, delta, target) = match drag.axis {
-                                Axis::Vertical => (
-                                    viewport.height,
-                                    max.y,
-                                    event.position.y - drag.pointer.y,
-                                    &mut offset.y,
-                                ),
-                                Axis::Horizontal => (
-                                    viewport.width,
-                                    max.x,
-                                    event.position.x - drag.pointer.x,
-                                    &mut offset.x,
-                                ),
-                            };
-                            if let Some(geometry) =
-                                thumb(span.as_f32(), limit.as_f32(), 0., min_size)
-                                    .filter(|thumb| thumb.travel > 0.)
-                            {
-                                let position = drag.position_component()
-                                    + delta.as_f32() * limit.as_f32() / geometry.travel;
-                                *target = px(-position.clamp(0., limit.as_f32()));
-                                if offset != bounded_offset(&handle) {
-                                    handle.set_offset(offset);
-                                    sink.deliver(&state, &handle, window, cx);
-                                    cx.notify(owner);
-                                    window.refresh();
-                                }
-                            }
-                            cx.stop_propagation();
-                        },
-                    );
-                },
-            )
-            .absolute()
-            .inset_0(),
-        );
 
         root
     }
@@ -1358,6 +1476,120 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].scroll_left, max.x.as_f32());
         assert_eq!(events[0].scroll_top, 0.);
+    }
+
+    #[gpui::test]
+    fn scrolling_does_not_render_child_view_content(cx: &mut gpui::TestAppContext) {
+        struct Rows {
+            renders: Rc<std::cell::Cell<usize>>,
+        }
+        impl gpui::Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div().w_full().h(px(600.)).bg(rgb(0xffffff)).bg(rgb(0xffffff))
+            }
+        }
+        struct Harness {
+            handle: ScrollHandle,
+            rows: Entity<Rows>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .bg(rgb(0xffffff))
+                    .child(
+                        el_scrollbar()
+                            .id("child-content")
+                            .height(200.)
+                            .handle(self.handle.clone())
+                            .child(self.rows.clone()),
+                    )
+            }
+        }
+        let handle = ScrollHandle::new();
+        let renders = Rc::new(std::cell::Cell::new(0));
+        let rows = cx.update({
+            let renders = renders.clone();
+            move |cx| cx.new(|_| Rows { renders })
+        });
+        let (_, view) = cx.add_window_view({
+            let handle = handle.clone();
+            let rows = rows.clone();
+            move |_, _| Harness { handle, rows }
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        let mut counts = Vec::new();
+        for _ in 0..6 {
+            view.update(|window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position: gpui::point(px(10.), px(10.)),
+                        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-20.))),
+                        modifiers: Default::default(),
+                        touch_phase: Default::default(),
+                        source: Default::default(),
+                    }),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            });
+            view.run_until_parked();
+            counts.push(renders.get());
+        }
+        assert_eq!(counts[1], counts[5], "child content stays in the promoted scroll layer");
+    }
+
+    #[gpui::test]
+    fn child_view_resize_updates_the_scroll_range(cx: &mut gpui::TestAppContext) {
+        struct Rows {
+            height: Rc<std::cell::Cell<f32>>,
+        }
+        impl gpui::Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w_full().h(px(self.height.get()))
+            }
+        }
+        struct Harness {
+            handle: ScrollHandle,
+            rows: Entity<Rows>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_scrollbar()
+                    .id("resizable")
+                    .height(200.)
+                    .handle(self.handle.clone())
+                    .child(self.rows.clone())
+            }
+        }
+        let handle = ScrollHandle::new();
+        let height = Rc::new(std::cell::Cell::new(100.));
+        let rows = cx.update({
+            let height = height.clone();
+            move |cx| cx.new(|_| Rows { height })
+        });
+        let (_, view) = cx.add_window_view({
+            let handle = handle.clone();
+            let rows = rows.clone();
+            move |_, _| Harness { handle, rows }
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        assert_eq!(handle.max_offset().y, px(0.));
+        height.set(600.);
+        let rows_for_update = rows.clone();
+        view.update(move |_, cx| rows_for_update.update(cx, |_, cx| cx.notify()));
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        assert_eq!(handle.max_offset().y, px(400.));
     }
 
     #[gpui::test]
