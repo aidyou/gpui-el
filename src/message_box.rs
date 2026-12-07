@@ -76,6 +76,10 @@ pub struct MessageBox {
     show_cancel: bool,
     busy: bool,
     danger: bool,
+    align_center: bool,
+    reserved_right: f32,
+    background: Option<gpui::Hsla>,
+    radius: Option<f32>,
     inset: Option<f32>,
     chrome_inset: Option<f32>,
     backdrop_radius: Option<f32>,
@@ -98,6 +102,10 @@ impl Default for MessageBox {
             show_cancel: true,
             busy: false,
             danger: false,
+            align_center: true,
+            reserved_right: 0.,
+            background: None,
+            radius: None,
             inset: None,
             chrome_inset: None,
             backdrop_radius: None,
@@ -163,6 +171,32 @@ impl MessageBox {
     /// Marks the built-in inline confirmation action as destructive.
     pub fn danger(mut self, danger: bool) -> Self {
         self.danger = danger;
+        self
+    }
+
+    /// Defaults to a vertically centered floating dialog; pass `false` for a top sheet.
+    /// The centered title and message share a left edge (no leading icon);
+    /// native windows are unaffected.
+    pub fn align_center(mut self, align: bool) -> Self {
+        self.align_center = align;
+        self
+    }
+
+    /// Excludes a docked right-hand region from inline dialog placement.
+    pub fn reserved_right(mut self, width: f32) -> Self {
+        self.reserved_right = width.max(0.);
+        self
+    }
+
+    /// Overrides the inline dialog surface color.
+    pub fn background(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.background = Some(color.into());
+        self
+    }
+
+    /// Overrides the inline floating dialog's corner radius.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius.max(0.));
         self
     }
 
@@ -282,9 +316,12 @@ impl RenderOnce for MessageBox {
             .items_start()
             .gap(px(10.))
             .min_w_0()
-            .child(el_icon(self.kind.icon()).size(20.).color(accent))
+            .when(!self.align_center, |row| {
+                row.child(el_icon(self.kind.icon()).size(20.).color(accent))
+            })
             .child(
                 div()
+                    .debug_selector(|| "message-box-message".into())
                     .flex_1()
                     .min_w_0()
                     .line_height(px(22.))
@@ -308,7 +345,8 @@ impl RenderOnce for MessageBox {
             .cancel_text
             .unwrap_or_else(|| locale.popconfirm_cancel().into());
         let footer = self.dedicated_footer.unwrap_or_else(move || {
-            let mut row = div().flex().justify_end().gap(px(8.));
+            let mut row = div().flex().justify_end().gap(px(8.))
+                .debug_selector(|| "message-box-actions".into());
             // Desktop action order: secondary/cancel on the left, the
             // default action on the right. The default action receives
             // initial focus, so Enter confirms unless the user tabs away.
@@ -345,20 +383,32 @@ impl RenderOnce for MessageBox {
             .into_any_element()
         });
         let close = self.onclose;
+        let title = self.title.unwrap_or_else(|| locale.popconfirm_confirm().into());
+        // Floating Dialog supplies the 8px title gap and 16px footer gap.
         let dialog = el_dialog()
             .id(self.id.clone())
             .open(self.open)
-            .sheet()
+            .when(self.align_center, |dialog| {
+                dialog.floating().align_center(true).border(true).header(
+                    div()
+                        .debug_selector(|| "message-box-title".into())
+                        .text_size(px(crate::theme::tokens::font_size::BASE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(title.clone()),
+                )
+            })
+            .when(!self.align_center, |dialog| dialog.sheet())
+            .reserved_right(self.reserved_right)
+            .when_some(self.background, |dialog, color| dialog.background(color))
+            .when_some(self.radius, |dialog, radius| dialog.radius(radius))
             .title_divider(false)
             .width(420.)
             .show_close(false)
             .close_on_press_escape(!busy)
             .close_on_click_modal(!busy)
             .initial_focus(confirm_focus)
-            .title(
-                self.title
-                    .unwrap_or_else(|| locale.popconfirm_confirm().into()),
-            )
+            .title(title)
             .child(content)
             .footer(footer)
             .onconfirm(move |window, cx| {
@@ -399,10 +449,38 @@ mod tests {
             .message("Continue?")
             .confirm_text("Go")
             .show_cancel(false);
+        assert!(message.align_center);
+        assert!(!el_message_box().align_center(false).align_center);
         assert!(message.open);
         assert_eq!(message.kind, MessageBoxKind::Warning);
         assert_eq!(message.confirm_text.as_deref(), Some("Go"));
         assert!(!message.show_cancel);
+    }
+
+    #[gpui::test]
+    fn centered_box_aligns_message_and_reserves_exact_gaps(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme { reduced_motion: true, ..Theme::light() });
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(el_message_box().id("centered-box")
+                    .open(true).reserved_right(160.)
+                    .title("Delete file").message("This cannot be undone."))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(480.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = view.debug_bounds("dialog-panel").unwrap();
+        let title = view.debug_bounds("dialog-title").unwrap();
+        let message = view.debug_bounds("message-box-message").unwrap();
+        let footer = view.debug_bounds("dialog-footer").unwrap();
+        assert_eq!(panel.center(), gpui::point(px(320.), px(240.)));
+        assert_eq!(message.left(), view.debug_bounds("message-box-title").unwrap().left());
+        assert_eq!(message.top() - title.bottom(), px(8.));
+        let actions = view.debug_bounds("message-box-actions").unwrap();
+        assert_eq!(actions.top() - message.bottom(), px(16.));
+        assert!(footer.bottom() <= panel.bottom());
     }
 
     #[gpui::test]
