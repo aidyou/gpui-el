@@ -40,9 +40,11 @@ pub struct Card {
     footer: Option<AnyElement>,
     padding: f32,
     body_max_height: Option<f32>,
+    header_divider: bool,
     shadow: CardShadow,
     background: Option<Hsla>,
     border: Option<Hsla>,
+    hover_border: Option<Hsla>,
     radius: Option<f32>,
     accessibility_label: Option<SharedString>,
 }
@@ -68,9 +70,11 @@ impl Card {
             // upstream 20; header and footer keep a compact vertical inset.
             padding: 16.,
             body_max_height: None,
+            header_divider: true,
             shadow: CardShadow::Always,
             background: None,
             border: None,
+            hover_border: None,
             radius: None,
             accessibility_label: None,
         }
@@ -98,6 +102,16 @@ impl Card {
     /// Sets the card body. The body region is always rendered.
     pub fn body(mut self, body: impl IntoElement) -> Self {
         self.body = Some(body.into_any_element());
+        self
+    }
+
+    /// Shows or hides the divider under the header.
+    ///
+    /// A card whose body collapses (a disclosure list, for example) should pass
+    /// its expanded state here: a divider that outlives the body draws a
+    /// straight line across the card's rounded bottom edge.
+    pub fn header_divider(mut self, show: bool) -> Self {
+        self.header_divider = show;
         self
     }
 
@@ -139,6 +153,15 @@ impl Card {
     /// Overrides the card border and its header/footer dividers.
     pub fn border_color(mut self, color: impl Into<Hsla>) -> Self {
         self.border = Some(color.into());
+        self
+    }
+
+    /// Outlines the whole card in `color` while the pointer is over it.
+    ///
+    /// The border width stays 1 px, so hover never reflows the card. Use it for
+    /// cards that act as one clickable row; the surface itself stays unchanged.
+    pub fn hover_border_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.hover_border = Some(color.into());
         self
     }
 
@@ -202,40 +225,39 @@ impl RenderOnce for Card {
             .bg(self.background.unwrap_or(colors.surface))
             .text_color(colors.text_primary)
             .overflow_hidden();
+        if let Some(hover) = self.hover_border {
+            root = root.hover(move |style| style.border_color(hover));
+        }
         match self.shadow {
             CardShadow::Always => root = root.shadow(shadow),
             CardShadow::Hover | CardShadow::Never => {}
         }
 
+        let header_divider = self.header_divider;
+        let header_region = move |content: AnyElement| {
+            div()
+                .debug_selector(|| "card-header".into())
+                .px(px(padding))
+                .py(px(region_vertical))
+                .min_h(px(40.))
+                .flex()
+                .items_center()
+                .when(header_divider, |region| {
+                    region.border_b_1().border_color(border)
+                })
+                .child(content)
+        };
         if let Some(header) = self.header {
-            root = root.child(
-                div()
-                    .debug_selector(|| "card-header".into())
-                    .px(px(padding))
-                    .py(px(region_vertical))
-                    .min_h(px(40.))
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(header),
-            );
+            root = root.child(header_region(header));
         } else if let Some(label) = self.header_label {
-            root = root.child(
+            root = root.child(header_region(
                 div()
-                    .debug_selector(|| "card-header".into())
-                    .px(px(padding))
-                    .py(px(region_vertical))
-                    .min_h(px(40.))
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(border)
                     .text_size(px(tokens::font_size::MEDIUM))
                     .line_height(px(22.))
                     .font_weight(tokens::FONT_WEIGHT_PRIMARY)
-                    .child(label),
-            );
+                    .child(label)
+                    .into_any_element(),
+            ));
         }
 
         let mut body = div().flex_1().p(px(padding));
@@ -294,6 +316,24 @@ mod tests {
         assert!(card.header.is_none());
         assert!(card.body.is_none());
         assert!(card.footer.is_none());
+        assert!(card.header_divider);
+    }
+
+    #[test]
+    fn header_divider_is_opt_out() {
+        assert!(el_card().header_divider);
+        assert!(!el_card().header_divider(false).header_divider);
+    }
+
+    #[test]
+    fn hover_border_is_opt_in() {
+        assert!(el_card().hover_border.is_none());
+        assert!(
+            el_card()
+                .hover_border_color(gpui::rgb(0x409eff))
+                .hover_border
+                .is_some()
+        );
     }
 
     #[test]

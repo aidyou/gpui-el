@@ -35,12 +35,23 @@ Regions and layout:
 | `footer` | `impl IntoElement` | none | Custom footer; clears `footer_label`. |
 | `padding` | `f32` | 16 | Body and horizontal header/footer padding; negative clamps to 0. |
 | `body_max_height` | `f32` | none | Caps body height and enables internal vertical scrolling; negative values clamp to 0. |
+| `header_divider` | `bool` | `true` | Draws the divider under the header. Pass `false` while a collapsing body is closed. |
+| `hover_border_color` | `impl Into<Hsla>` | none | Outlines the card in this color while hovered; the 1 px width never reflows. |
 | `accessibility_label` | `impl Into<SharedString>` | `header_label` or locale | Accessible group name; a custom `header` element is not used as the name. |
 
 Header and footer are compact regions: 8 px vertical inset, 40 px minimum
 height, and a divider against the body. A text header uses the larger 15 px
 font and primary weight. The card has a 1 px border, a 5 px radius, the theme
 surface background, and clipped children.
+
+`header_divider(false)` suppresses only the header's bottom divider. A card
+whose body collapses should bind it to the expanded state: an always-on
+divider draws a straight line across the card's rounded bottom once the body
+is gone.
+
+`hover_border_color` marks a card that acts as one clickable row: hovering
+swaps only the border color, leaving the surface, dividers, and geometry
+untouched.
 
 Shadow:
 
@@ -70,6 +81,8 @@ scroll.
 - The `padding` builder is horizontal-only for header/footer; both regions also
   keep a fixed 8 px vertical inset. There is no separate header/footer slot
   styling API beyond custom content.
+- `header_divider` is a native opt-out for collapsing bodies; upstream Card has
+  no equivalent prop, and the divider defaults to the upstream behavior.
 
 ## Source
 
