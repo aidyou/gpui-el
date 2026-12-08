@@ -50,6 +50,7 @@ use gpui::{
 use crate::{Locale, Theme, theme::Fill, tokens};
 
 type CloseHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type ZoomHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Creates a custom titlebar with a call-site element id.
 #[track_caller]
@@ -81,6 +82,7 @@ pub struct TitleBar {
     onclose: Option<CloseHandler>,
     show_maximize: bool,
     double_click_zoom: bool,
+    custom_zoom: Option<(bool, ZoomHandler)>,
 }
 
 impl Default for TitleBar {
@@ -112,6 +114,7 @@ impl TitleBar {
             onclose: None,
             show_maximize: true,
             double_click_zoom: true,
+            custom_zoom: None,
         }
     }
 
@@ -212,6 +215,18 @@ impl TitleBar {
     /// consumed so it cannot start a drag.
     pub fn double_click_zoom(mut self, enabled: bool) -> Self {
         self.double_click_zoom = enabled;
+        self
+    }
+
+    /// Replaces platform zoom for both the client button and titlebar double-click.
+    /// `zoomed` selects the restore glyph and accessible label. On macOS this
+    /// draws a separate button; the host owns the native green button policy.
+    pub fn onzoom(
+        mut self,
+        zoomed: bool,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.custom_zoom = Some((zoomed, Rc::new(handler)));
         self
     }
 
@@ -332,6 +347,7 @@ struct TitleBarState {
 
 #[derive(Clone, Copy)]
 struct ControlColors {
+    focus: Hsla,
     text: gpui::Hsla,
     hover_text: gpui::Hsla,
     hover_bg: gpui::Hsla,
@@ -423,6 +439,7 @@ fn window_button(
     is_windows: bool,
     colors: ControlColors,
     onclose: Option<CloseHandler>,
+    onzoom: Option<ZoomHandler>,
 ) -> AnyElement {
     let area = button.area();
     let is_close = button.is_close();
@@ -453,9 +470,12 @@ fn window_button(
         window.prevent_default();
         cx.stop_propagation();
     };
+    let custom_zoom = onzoom.is_some();
     let on_click = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
         cx.stop_propagation();
-        if is_minimize {
+        if let Some(handler) = onzoom.as_ref() {
+            handler(window, cx);
+        } else if is_minimize {
             window.minimize_window();
         } else if is_maximize {
             window.zoom_window();
@@ -472,7 +492,18 @@ fn window_button(
             WindowButton::Restore => "titlebar-restore",
             WindowButton::Close => "titlebar-close",
         })
-        .debug_selector(|| "titlebar-control".into())
+        .debug_selector(move || {
+            if custom_zoom {
+                "titlebar-custom-zoom".into()
+            } else {
+                "titlebar-control".into()
+            }
+        })
+        .when(custom_zoom, |el| {
+            el.focusable()
+                .tab_stop(true)
+                .focus_visible(move |style| style.border_1().border_color(colors.focus))
+        })
         .role(gpui::Role::Button)
         .aria_label(label)
         .flex()
@@ -518,7 +549,9 @@ impl RenderOnce for TitleBar {
         let show_custom_controls =
             !is_macos && self.show_controls && (!is_linux || client_decorated);
         let show_minimize = show_custom_controls && supported.minimize;
-        let show_maximize = show_custom_controls && supported.maximize && self.show_maximize;
+        let custom_zoom = self.show_controls && self.show_maximize && self.custom_zoom.is_some();
+        let show_maximize =
+            custom_zoom || (show_custom_controls && supported.maximize && self.show_maximize);
         let show_native_macos = is_macos && self.show_controls && !window.is_fullscreen();
         let inset = self
             .content_inset
@@ -530,8 +563,12 @@ impl RenderOnce for TitleBar {
             inset
         };
         let close_inset = px(tokens::spacing::SMALL);
-        let right_reserve = if show_native_macos {
-            px(self.macos_controls_inset)
+        let right_reserve = if show_native_macos || (custom_zoom && !show_custom_controls) {
+            left_pad.max(if custom_zoom {
+                px(tokens::titlebar::CONTROL_WIDTH) + close_inset
+            } else {
+                px(0.)
+            })
         } else if show_custom_controls {
             Self::control_width(show_minimize, show_maximize) + inset + close_inset
         } else {
@@ -559,7 +596,12 @@ impl RenderOnce for TitleBar {
         let move_state = state.clone();
         let double_click_macos = is_macos;
         let double_click_zoom = self.double_click_zoom;
+        let double_click_handler = self
+            .custom_zoom
+            .as_ref()
+            .map(|(_, handler)| handler.clone());
         let drag_colors = ControlColors {
+            focus: colors.focus,
             text: colors.text_secondary,
             hover_text: colors.text_primary,
             hover_bg: rgb(theme.fill(Fill::Light)).into(),
@@ -604,40 +646,46 @@ impl RenderOnce for TitleBar {
             .items_center()
             .pr(close_inset)
             .occlude();
+        if show_minimize {
+            controls = controls.child(window_button(
+                WindowButton::Minimize,
+                locale.titlebar_minimize(),
+                is_windows,
+                drag_colors,
+                None,
+                None,
+            ));
+        }
+        if show_maximize {
+            let (maximized, handler) = match self.custom_zoom {
+                Some((zoomed, handler)) => (zoomed, Some(handler)),
+                None => (window.is_maximized(), None),
+            };
+            controls = controls.child(window_button(
+                if maximized {
+                    WindowButton::Restore
+                } else {
+                    WindowButton::Maximize
+                },
+                if maximized {
+                    locale.titlebar_restore()
+                } else {
+                    locale.titlebar_maximize()
+                },
+                is_windows && !custom_zoom,
+                drag_colors,
+                None,
+                handler,
+            ));
+        }
         if show_custom_controls {
-            if show_minimize {
-                controls = controls.child(window_button(
-                    WindowButton::Minimize,
-                    locale.titlebar_minimize(),
-                    is_windows,
-                    drag_colors,
-                    None,
-                ));
-            }
-            if show_maximize {
-                let maximized = window.is_maximized();
-                controls = controls.child(window_button(
-                    if maximized {
-                        WindowButton::Restore
-                    } else {
-                        WindowButton::Maximize
-                    },
-                    if maximized {
-                        locale.titlebar_restore()
-                    } else {
-                        locale.titlebar_maximize()
-                    },
-                    is_windows,
-                    drag_colors,
-                    None,
-                ));
-            }
             controls = controls.child(window_button(
                 WindowButton::Close,
                 locale.titlebar_close(),
                 is_windows,
                 drag_colors,
                 self.onclose,
+                None,
             ));
         }
 
@@ -696,7 +744,9 @@ impl RenderOnce for TitleBar {
                                 if event.click_count == 2 {
                                     drag_state.update(cx, |state, _| state.origin = None);
                                     if double_click_zoom {
-                                        if double_click_macos {
+                                        if let Some(handler) = double_click_handler.as_ref() {
+                                            handler(window, cx);
+                                        } else if double_click_macos {
                                             window.titlebar_double_click();
                                         } else {
                                             window.zoom_window();
@@ -708,7 +758,7 @@ impl RenderOnce for TitleBar {
                                 drag_state
                                     .update(cx, |state, _| state.origin = Some(event.position));
                             })
-                            .on_mouse_move(move |event, window, cx| {
+                            .on_mouse_move(move |event, _window, cx| {
                                 if !event.dragging() {
                                     move_state.update(cx, |state, _| state.origin = None);
                                     return;
@@ -724,7 +774,7 @@ impl RenderOnce for TitleBar {
                                     // (`WindowControlArea::Drag`). Starting our
                                     // own move loop there races the native one.
                                     #[cfg(not(target_os = "windows"))]
-                                    window.start_window_move();
+                                    _window.start_window_move();
                                     cx.stop_propagation();
                                 }
                             })
@@ -745,7 +795,7 @@ impl RenderOnce for TitleBar {
                     .when(!self.center_flex, |el| el.child(div().flex_1()))
                     .child(right),
             )
-            .when(show_custom_controls, |el| el.child(controls))
+            .when(show_custom_controls || custom_zoom, |el| el.child(controls))
     }
 }
 
@@ -787,6 +837,46 @@ mod tests {
         let custom = el_titlebar().show_maximize(false).double_click_zoom(false);
         assert!(!custom.show_maximize);
         assert!(!custom.double_click_zoom);
+    }
+
+    #[gpui::test]
+    fn custom_zoom_handles_double_click_button_and_keyboard(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+        struct Zoom(Rc<Cell<u32>>);
+        impl gpui::Render for Zoom {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let count = self.0.clone();
+                el_titlebar().onzoom(false, move |_, _| count.set(count.get() + 1))
+            }
+        }
+        let calls = Rc::new(Cell::new(0));
+        let (_, view) = cx.add_window_view(|_, _| Zoom(calls.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bar = view.debug_bounds("titlebar").expect("titlebar");
+        view.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: bar.center(),
+            modifiers: gpui::Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        assert_eq!(calls.get(), 1);
+        let button = view
+            .debug_bounds("titlebar-custom-zoom")
+            .expect("custom zoom button");
+        view.simulate_click(button.center(), gpui::Modifiers::default());
+        assert_eq!(calls.get(), 2);
+        view.update(|window, cx| window.focus_next(cx));
+        let keystroke = view.update(|_, cx| {
+            gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+        });
+        view.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        view.simulate_event(gpui::KeyUpEvent { keystroke });
+        assert_eq!(calls.get(), 3);
     }
 
     #[gpui::test]

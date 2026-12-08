@@ -248,6 +248,11 @@ pub struct Tabs {
     /// Render only the tab strip. Use this when the host owns the panel body
     /// below a shared header, such as a configuration dialog.
     header_only: bool,
+    item_height: Option<f32>,
+    item_text_size: Option<f32>,
+    item_font_weight: Option<gpui::FontWeight>,
+    header_gap: Option<f32>,
+    show_track: bool,
     active_color: Option<Hsla>,
     inactive_color: Option<Hsla>,
     active_background: Option<Hsla>,
@@ -281,6 +286,11 @@ impl Default for Tabs {
             addable: false,
             editable: false,
             header_only: false,
+            item_height: None,
+            item_text_size: None,
+            item_font_weight: None,
+            header_gap: None,
+            show_track: true,
             active_color: None,
             inactive_color: None,
             active_background: None,
@@ -354,6 +364,39 @@ impl Tabs {
     /// Render only the tab strip and let the host place the panel body.
     pub fn header_only(mut self, header_only: bool) -> Self {
         self.header_only = header_only;
+        self
+    }
+
+    /// Overrides the tab item height. Non-positive values restore the kind's
+    /// default height.
+    pub fn item_height(mut self, height: f32) -> Self {
+        self.item_height = (height.is_finite() && height > 0.).then_some(height);
+        self
+    }
+
+    /// Overrides the tab item font size. Non-positive values restore 14 LP.
+    pub fn item_text_size(mut self, size: f32) -> Self {
+        self.item_text_size = (size.is_finite() && size > 0.).then_some(size);
+        self
+    }
+
+    /// Overrides the tab item font weight.
+    pub fn item_font_weight(mut self, weight: gpui::FontWeight) -> Self {
+        self.item_font_weight = Some(weight);
+        self
+    }
+
+    /// Hides the 2 LP line under default tabs, for hosts that draw their own
+    /// header border.
+    pub fn show_track(mut self, show: bool) -> Self {
+        self.show_track = show;
+        self
+    }
+
+    /// Overrides the gap between the tab strip and its body. The default is
+    /// 12 LP for line tabs; card variants keep their own inset.
+    pub fn header_gap(mut self, gap: f32) -> Self {
+        self.header_gap = Some(gap.max(0.));
         self
     }
 
@@ -867,11 +910,11 @@ impl RenderOnce for Tabs {
             let close_hover = theme.colors().text_placeholder;
             let kind = self.kind;
             let tab_position = self.position;
-            let item_height = if kind == TabsType::Pill {
+            let item_height = self.item_height.unwrap_or(if kind == TabsType::Pill {
                 TAB_PILL_HEIGHT
             } else {
                 TAB_HEIGHT
-            };
+            });
             let outer_horizontal = !vertical && kind == TabsType::Default;
             let pad_left = if outer_horizontal && index == 0 {
                 px(0.)
@@ -896,8 +939,8 @@ impl RenderOnce for Tabs {
                 .items_center()
                 .justify_center()
                 .gap(px(5.))
-                .text_size(px(14.))
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_size(px(self.item_text_size.unwrap_or(14.)))
+                .font_weight(self.item_font_weight.unwrap_or(gpui::FontWeight::MEDIUM))
                 .text_color(if disabled {
                     rgb(theme.disabled_text()).into()
                 } else if active {
@@ -1189,21 +1232,21 @@ impl RenderOnce for Tabs {
             .when(vertical, |el| el.flex_col().h_full())
             .when(
                 self.position == TabsPosition::Top && self.kind != TabsType::BorderCard,
-                |el| el.mb(px(TAB_HEADER_GAP)),
+                |el| el.mb(px(self.header_gap.unwrap_or(TAB_HEADER_GAP))),
             )
             .when(
                 self.position == TabsPosition::Bottom && self.kind != TabsType::BorderCard,
-                |el| el.mt(px(10.)),
+                |el| el.mt(px(self.header_gap.unwrap_or(10.))),
             )
             .when(
                 self.position == TabsPosition::Left && self.kind != TabsType::BorderCard,
-                |el| el.mr(px(10.)),
+                |el| el.mr(px(self.header_gap.unwrap_or(10.))),
             )
             .when(
                 self.position == TabsPosition::Right && self.kind != TabsType::BorderCard,
-                |el| el.ml(px(10.)),
+                |el| el.ml(px(self.header_gap.unwrap_or(10.))),
             );
-        if self.kind == TabsType::Default {
+        if self.kind == TabsType::Default && self.show_track {
             let mut track = div()
                 .debug_selector(|| "tabs-track".into())
                 .absolute()
@@ -1288,9 +1331,7 @@ impl RenderOnce for Tabs {
                     })
                     .child(nav);
             header = header.child(
-                div().relative().flex_1().min_w_0().child(tab_viewport)
-                    .child(crate::el_scrollbar().id((self.id.clone(), "nav-chrome"))
-                        .always(true).overlay(scroll.clone())),
+                div().relative().flex_1().min_w_0().child(tab_viewport),
             );
             if overflow {
                 header = header.child(tab_scroll_button(TabScrollButton {

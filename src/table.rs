@@ -1265,6 +1265,7 @@ pub struct Table<T: 'static> {
     expanded_tree_rows: Option<Rc<Vec<ElementId>>>,
     on_tree_expand: Option<ExpandChange>,
     expand_row: Option<DetailRow<T>>,
+    detail_height: Option<f32>,
     expanded_detail_rows: Option<Rc<Vec<ElementId>>>,
     on_row_expand: Option<ExpandChange>,
     summary: Option<SummaryRow<T>>,
@@ -1325,6 +1326,7 @@ impl<T: 'static> Table<T> {
             expanded_tree_rows: None,
             on_tree_expand: None,
             expand_row: None,
+            detail_height: None,
             expanded_detail_rows: None,
             on_row_expand: None,
             summary: None,
@@ -1641,9 +1643,18 @@ impl<T: 'static> Table<T> {
 
     /// Adds an expand column. The returned content is rendered below the row,
     /// and the body switches to non-virtualized rows so detail heights can
-    /// differ. Fixed columns cannot be combined with detail rows in one table.
+    /// differ. Fixed columns can share the table when [`Self::detail_height`]
+    /// makes every detail block uniform.
     pub fn expand_row(mut self, content: impl Fn(&T, usize) -> AnyElement + 'static) -> Self {
         self.expand_row = Some(Rc::new(content));
+        self
+    }
+
+    /// Gives every detail row a fixed height. This lets fixed columns and
+    /// detail rows share one scrollable table: the fixed pane reserves the
+    /// same blank block while the center pane paints the details.
+    pub fn detail_height(mut self, height: f32) -> Self {
+        self.detail_height = (height.is_finite() && height > 0.).then_some(height);
         self
     }
 
@@ -2539,6 +2550,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             expanded_tree_rows,
             on_tree_expand,
             expand_row,
+            detail_height,
             expanded_detail_rows,
             on_row_expand,
             summary,
@@ -2555,7 +2567,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             .iter()
             .any(|column| column.fixed.is_some() && column.width.is_some())
             && !tree_on
-            && !detail_on
+            && (!detail_on || detail_height.is_some())
             && !summary_on
             && row_height.is_none()
             && span_method.is_none();
@@ -2667,6 +2679,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .or_else(|| columns.get(*index).and_then(|column| column.width))
             })
             .sum::<f32>()
+            + if detail_on { 40. } else { 0. }
             + if selection_on_left { 40. } else { 0. };
         let right_width = right_indices
             .iter()
@@ -2962,7 +2975,8 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .border_b_1()
                 .border_color(border)
                 .when_some(height, |el, height| el.h(px(height)));
-            if detail_on {
+            let detail_owner = if split && left_width > 0. { "left" } else { "center" };
+            if detail_on && (part == detail_owner || part == "full") {
                 row = row.child(div().w(px(40.)).h_full().flex_none());
             }
             if tree_on {
@@ -3101,6 +3115,9 @@ impl<T: 'static> RenderOnce for Table<T> {
                 })
             })
             .sum::<f32>()
+            + tree_layout.as_ref().map_or(0., |layout| {
+                layout.rows.iter().map(|row| row.depth).max().unwrap_or(0) as f32 * 16.
+            })
             + if detail_on { 40. } else { 0. }
             + if tree_on { 24. } else { 0. }
             + if has_row_selection { 40. } else { 0. };
@@ -3215,7 +3232,8 @@ impl<T: 'static> RenderOnce for Table<T> {
                     };
                     let mut row_base = row_base
                         .when_some(row_height, |el, height| el.h(px(height)).overflow_hidden());
-                    if detail_on {
+                    let detail_owner = if split && left_width > 0. { "left" } else { "center" };
+                    if detail_on && (part == detail_owner || part == "full") {
                         let expanded = detail_expanded.contains(&row_id);
                         let click_state = detail_state_cell.clone();
                         let click_key = row_id.clone();
@@ -3568,28 +3586,36 @@ impl<T: 'static> RenderOnce for Table<T> {
                         && detail_expanded.contains(&row_id)
                         && let Some(render) = &detail_render
                     {
-                        let leading = 40.
-                            + if tree_on { 24. } else { 0. }
-                            + if include_selection { 40. } else { 0. };
-                        div()
+                        let content_part = if split { "center" } else { "full" };
+                        let detail = div()
                             .id(ElementId::NamedChild(
                                 Arc::new(row_id.clone()),
                                 format!("{part}-detail").into(),
                             ))
                             .debug_selector(move || format!("table-row-detail-{index}"))
                             .w_full()
+                            .border_b_1()
+                            .border_color(border)
+                            .when_some(detail_height, |el, height| {
+                                el.h(px(height)).overflow_hidden().p(px(12.))
+                            })
+                            .when(detail_height.is_none(), |el| {
+                                let leading = 40.
+                                    + if tree_on { 24. } else { 0. }
+                                    + if include_selection { 40. } else { 0. };
+                                el.p(px(12.)).pl(px(leading))
+                            });
+                        let detail = if part == content_part {
+                            detail.child(render(row, index))
+                        } else {
+                            detail
+                        };
+                        div()
+                            .w_full()
                             .flex()
                             .flex_col()
                             .child(row_el)
-                            .child(
-                                div()
-                                    .w_full()
-                                    .border_b_1()
-                                    .border_color(border)
-                                    .p(px(12.))
-                                    .pl(px(leading))
-                                    .child(render(row, index)),
-                            )
+                            .child(detail)
                             .into_any_element()
                     } else {
                         row_el
@@ -6307,6 +6333,57 @@ mod tests {
                 label: "leaf",
             },
         ]
+    }
+
+    #[gpui::test]
+    fn fixed_left_column_keeps_fixed_height_detail_rows_aligned(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                div().w(px(300.)).child(
+                    el_table(vec![("Alpha", 10), ("Beta", 20)])
+                        .id("fixed-detail")
+                        .row_key(|row: &(&'static str, usize)| row.1)
+                        .columns_resizable(true)
+                        .detail_height(80.)
+                        .expand_row(|row: &(&'static str, usize), index| {
+                            div()
+                                .debug_selector(move || {
+                                    format!("fixed-detail-content-{index}")
+                                })
+                                .child(format!("details for {}", row.0))
+                                .into_any_element()
+                        })
+                        .column(
+                            Column::<(&'static str, usize)>::new("Name")
+                                .width(100.)
+                                .fixed_left()
+                                .text(|row, _| row.0.into()),
+                        )
+                        .column(
+                            Column::<(&'static str, usize)>::new("Value")
+                                .min_width(280.)
+                                .text(|row, _| row.1.to_string().into()),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(400.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let fixed = view.debug_bounds("table-fixed-left").expect("fixed pane");
+        assert!((fixed.size.width - px(140.)).abs() < px(0.5));
+        let toggle = view
+            .debug_bounds("table-row-expand-0")
+            .expect("detail toggle");
+        view.simulate_click(toggle.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("fixed-detail-content-0").is_some());
+        assert!(view.debug_bounds("table-fixed-center").is_some());
     }
 
     #[gpui::test]

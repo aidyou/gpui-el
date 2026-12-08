@@ -21,7 +21,7 @@
 use std::{pin::Pin, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, MouseButton, RenderOnce, SharedString,
+    AnyElement, App, ElementId, FocusHandle, Hsla, IntoElement, MouseButton, RenderOnce, SharedString,
     WeakFocusHandle, Window, deferred, div, point, prelude::*, px, rgb,
 };
 
@@ -99,6 +99,14 @@ pub struct Drawer {
     onclosed: Option<Handler>,
     onresize: Option<ResizeHandler>,
     initial_focus: Option<FocusHandle>,
+    header_padding: f32,
+    header_spacing: f32,
+    body_padding: f32,
+    body_scroll: bool,
+    panel_radius: Option<f32>,
+    panel_shadow: bool,
+    footer_padding: Option<f32>,
+    footer_background: Option<Hsla>,
 }
 
 /// Creates a controlled drawer.
@@ -137,6 +145,14 @@ impl Default for Drawer {
             onclosed: None,
             onresize: None,
             initial_focus: None,
+            header_padding: 20.,
+            header_spacing: 32.,
+            body_padding: 20.,
+            body_scroll: true,
+            panel_radius: None,
+            panel_shadow: true,
+            footer_padding: None,
+            footer_background: None,
         }
     }
 }
@@ -249,6 +265,58 @@ impl Drawer {
 
     pub fn show_close(mut self, show: bool) -> Self {
         self.show_close = show;
+        self
+    }
+
+    /// Sets the header's horizontal and top padding. Defaults to 20 LP.
+    pub fn header_padding(mut self, padding: f32) -> Self {
+        self.header_padding = padding.max(0.);
+        self
+    }
+
+    /// Sets the blank space below the header. Defaults to 32 LP.
+    pub fn header_spacing(mut self, spacing: f32) -> Self {
+        self.header_spacing = spacing.max(0.);
+        self
+    }
+
+    /// Sets the body padding. Defaults to 20 LP.
+    pub fn body_padding(mut self, padding: f32) -> Self {
+        self.body_padding = padding.max(0.);
+        self
+    }
+
+    /// Keeps the body fixed while its content owns scrolling. The default
+    /// scrolls the whole body, matching Element Plus.
+    pub fn body_scroll(mut self, scroll: bool) -> Self {
+        self.body_scroll = scroll;
+        self
+    }
+
+    /// Rounds the panel corners that face the window interior. The panel also
+    /// inherits the window's outer radius on the edge that touches the window.
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.panel_radius = (radius.is_finite() && radius > 0.).then_some(radius);
+        self
+    }
+
+    /// Draws the overlay shadow. Turn it off when a rounded panel must keep a
+    /// clean silhouette; a facing-edge border is used instead.
+    pub fn shadow(mut self, shadow: bool) -> Self {
+        self.panel_shadow = shadow;
+        self
+    }
+
+    /// Sets the footer padding on all sides. The default keeps Element Plus'
+    /// asymmetric 20/10/20 vertical rhythm.
+    pub fn footer_padding(mut self, padding: f32) -> Self {
+        self.footer_padding = (padding.is_finite() && padding >= 0.).then_some(padding);
+        self
+    }
+
+    /// Paints the footer surface across the full panel width.
+    pub fn footer_background(mut self, color: impl Into<Hsla>) -> Self {
+        self.footer_background = Some(color.into());
         self
     }
 
@@ -528,6 +596,14 @@ impl RenderOnce for Drawer {
             onclosed,
             onresize,
             initial_focus,
+            header_padding,
+            header_spacing,
+            body_padding,
+            body_scroll,
+            panel_radius,
+            panel_shadow,
+            footer_padding,
+            footer_background,
         } = self;
 
         let modal = modal && !inspector;
@@ -714,6 +790,7 @@ impl RenderOnce for Drawer {
             .map(|ticket| layer_registry.read(cx).is_topmost(ticket))
             .unwrap_or(true);
 
+        let outer_radius = if inspector { 0. } else { theme.window_radius.max(0.) };
         let mut panel = div()
             .id(child_id("panel"))
             .debug_selector(|| "drawer-panel".into())
@@ -722,9 +799,37 @@ impl RenderOnce for Drawer {
             .flex_col()
             .flex_none()
             .bg(rgb(theme.background()))
-            .when(!inspector, |el| {
+            .when_some(panel_radius, |el, radius| match direction {
+                DrawerDirection::Left => el.rounded_tr(px(radius)).rounded_br(px(radius)),
+                DrawerDirection::Right => el.rounded_tl(px(radius)).rounded_bl(px(radius)),
+                DrawerDirection::Top => el.rounded_bl(px(radius)).rounded_br(px(radius)),
+                DrawerDirection::Bottom => el.rounded_tl(px(radius)).rounded_tr(px(radius)),
+            })
+            .when(outer_radius > 0., |el| match direction {
+                DrawerDirection::Left => el
+                    .rounded_tl(px(outer_radius))
+                    .rounded_bl(px(outer_radius)),
+                DrawerDirection::Right => el
+                    .rounded_tr(px(outer_radius))
+                    .rounded_br(px(outer_radius)),
+                DrawerDirection::Top => el
+                    .rounded_tl(px(outer_radius))
+                    .rounded_tr(px(outer_radius)),
+                DrawerDirection::Bottom => el
+                    .rounded_bl(px(outer_radius))
+                    .rounded_br(px(outer_radius)),
+            })
+            .when(panel_radius.is_some() || outer_radius > 0., |el| el.overflow_hidden())
+            .when(!inspector && panel_shadow, |el| {
                 el.shadow(theme.overlay_shadow()).left(dx).top(dy)
             })
+            .when(!inspector && !panel_shadow, |el| match direction {
+                DrawerDirection::Left => el.border_r_1(),
+                DrawerDirection::Right => el.border_l_1(),
+                DrawerDirection::Top => el.border_b_1(),
+                DrawerDirection::Bottom => el.border_t_1(),
+            })
+            .when(!inspector && !panel_shadow, |el| el.border_color(rgb(theme.border(false))))
             .text_color(rgb(theme.primary_text()))
             .track_focus(&focus)
             .tab_index(isize::MIN)
@@ -848,9 +953,9 @@ impl RenderOnce for Drawer {
         }
         if with_header {
             let mut header_row = div()
-                .mb(px(32.))
-                .px(px(20.))
-                .pt(px(20.))
+                .mb(px(header_spacing))
+                .px(px(header_padding))
+                .pt(px(header_padding))
                 .flex()
                 .items_center()
                 .gap(px(12.));
@@ -915,7 +1020,7 @@ impl RenderOnce for Drawer {
                     });
                     cx.stop_propagation();
                 })
-                .child(
+                .child(if body_scroll {
                     crate::el_scrollbar()
                         .id(child_id("body"))
                         .viewport_debug("drawer-body")
@@ -923,19 +1028,30 @@ impl RenderOnce for Drawer {
                         .always(true)
                         .keyboard(false)
                         .handle(state.read(cx).scroll.clone())
-                        .child(div().p(px(20.)).child(content)),
-                ),
+                        .child(div().p(px(body_padding)).child(content))
+                        .into_any_element()
+                } else {
+                    div()
+                        .id(child_id("body"))
+                        .debug_selector(|| "drawer-body".into())
+                        .flex_1()
+                        .min_h_0()
+                        .p(px(body_padding))
+                        .child(content)
+                        .into_any_element()
+                }),
         );
         if let Some(footer) = footer {
-            panel = panel.child(
-                div()
-                    .px(px(20.))
-                    .pt(px(10.))
-                    .pb(px(20.))
-                    .flex()
-                    .justify_end()
-                    .child(footer),
-            );
+            let mut footer_row = div().w_full().flex().justify_end().child(footer);
+            footer_row = if let Some(padding) = footer_padding {
+                footer_row.p(px(padding))
+            } else {
+                footer_row.px(px(20.)).pt(px(10.)).pb(px(20.))
+            };
+            if let Some(background) = footer_background {
+                footer_row = footer_row.bg(background);
+            }
+            panel = panel.child(footer_row);
         }
         if resizable {
             let handle_size = size;
@@ -1101,6 +1217,7 @@ impl RenderOnce for Drawer {
             .debug_selector(|| "drawer-backdrop".into())
             .absolute()
             .inset_0()
+            .rounded(px(if inspector { 0. } else { theme.window_radius }))
             .occlude()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .opacity(progress);
@@ -1596,6 +1713,53 @@ mod tests {
         view.simulate_keystrokes("escape");
         wait(view);
         assert_eq!((requests.get(), approvals.get()), (3, 1));
+    }
+
+    #[gpui::test]
+    fn opening_bottom_drawer_slides_over_time(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: false,
+            ..Theme::light()
+        });
+        struct Harness {
+            open: bool,
+        }
+        impl gpui::Render for Harness {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                div().size_full().child(
+                    el_drawer()
+                        .id("motion-drawer")
+                        .open(self.open)
+                        .direction(DrawerDirection::Bottom)
+                        .size_ratio(0.3)
+                        .child("Body"),
+                )
+            }
+        }
+        let (host, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(false);
+            Harness { open: false }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|_, cx| assert!(!Theme::motion_reduced(cx)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        host.update(view, |host, cx| {
+            host.open = true;
+            cx.notify();
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let start = view.debug_bounds("drawer-panel").expect("open panel").top();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        view.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx)
+        });
+        let mid = view.debug_bounds("drawer-panel").expect("mid panel").top();
+        assert!(mid < start, "drawer should slide up: {start:?} -> {mid:?}");
     }
 
     #[gpui::test]

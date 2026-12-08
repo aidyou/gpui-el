@@ -86,8 +86,8 @@ pub enum LegendPosition {
 /// Aligns a horizontal legend left/center/right or a vertical legend top/middle/bottom.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LegendAlign {
-    #[default]
     Start,
+    #[default]
     Center,
     End,
 }
@@ -181,7 +181,7 @@ impl Chart {
             height: 220.,
             legend: true,
             legend_position: LegendPosition::Bottom,
-            legend_align: LegendAlign::Start,
+            legend_align: LegendAlign::Center,
             pie_sort: PieSort::Data,
             pie_max_slices: None,
             pie_other_label: "Other".into(),
@@ -1004,23 +1004,13 @@ fn paint_cartesian(
                 visible.len().max(1)
             } as f32;
             let thickness = 0.72 / n as f32 / k;
+            let zero_x = scale.position_normalized(0.);
+            let zero_y = 1. - zero_x;
             for i in 0..n {
                 let (mut upper, mut lower) = (0., 0.);
                 for &(series_index, series) in &visible {
-                    let Some(value) = series
-                        .value(i)
-                        .map(|value| value / scale.norm)
-                        .filter(|value| *value != 0.)
-                    else {
+                    let Some(value) = series.value(i).map(|value| value / scale.norm) else {
                         continue;
-                    };
-                    let base = if layout == BarLayout::Grouped {
-                        0.
-                    } else {
-                        let stack = if value > 0. { &mut upper } else { &mut lower };
-                        let base = *stack;
-                        *stack += value;
-                        base
                     };
                     let left = (i as f32 + 0.14) / n as f32
                         + if layout == BarLayout::Grouped {
@@ -1039,6 +1029,35 @@ fn paint_cartesian(
                             } else {
                                 1.
                             };
+                    let color = series_color(colors, chart, series_index, series);
+                    if value == 0. {
+                        // A zero bar still needs a visible baseline segment;
+                        // otherwise an all-zero series disappears entirely.
+                        let line = px(2.);
+                        let bounds = if horizontal {
+                            let x = at(zero_x, left).x - line * 0.5;
+                            Bounds::new(
+                                point(x, at(zero_x, left).y),
+                                size(line, at(zero_x, right).y - at(zero_x, left).y),
+                            )
+                        } else {
+                            let y = at(left, zero_y).y - line * 0.5;
+                            Bounds::new(
+                                point(at(left, zero_y).x, y),
+                                size(at(right, zero_y).x - at(left, zero_y).x, line),
+                            )
+                        };
+                        window.paint_quad(fill(bounds, color));
+                        continue;
+                    }
+                    let base = if layout == BarLayout::Grouped {
+                        0.
+                    } else {
+                        let stack = if value > 0. { &mut upper } else { &mut lower };
+                        let base = *stack;
+                        *stack += value;
+                        base
+                    };
                     let min = scale.position_normalized(base.min(base + value));
                     let max = scale.position_normalized(base.max(base + value));
                     let (from, to) = if horizontal {
@@ -1046,7 +1065,6 @@ fn paint_cartesian(
                     } else {
                         (at(left, 1. - max), at(right, 1. - min))
                     };
-                    let color = series_color(colors, chart, series_index, series);
                     window.paint_quad(fill(
                         Bounds {
                             origin: from,

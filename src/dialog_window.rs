@@ -76,6 +76,7 @@ pub struct DialogWindow {
     message: SharedString,
     body: Option<Body>,
     footer: Option<Footer>,
+    footer_separator: bool,
     confirm_text: Option<SharedString>,
     cancel_text: Option<SharedString>,
     show_cancel: bool,
@@ -100,6 +101,7 @@ impl DialogWindow {
             message: SharedString::default(),
             body: None,
             footer: None,
+            footer_separator: true,
             confirm_text: None,
             cancel_text: None,
             show_cancel: true,
@@ -141,7 +143,7 @@ impl DialogWindow {
     }
 
     /// Replaces the standard Cancel/Confirm row with host-rendered content.
-    /// The footer keeps the sheet padding, top border and background.
+    /// The footer keeps the sheet padding and background.
     pub fn footer<E: IntoElement>(
         mut self,
         render: impl Fn(&mut Window, &mut App) -> E + 'static,
@@ -149,6 +151,13 @@ impl DialogWindow {
         self.footer = Some(Rc::new(move |window, cx| {
             render(window, cx).into_any_element()
         }));
+        self
+    }
+
+    /// Shows the divider above the footer actions. Enabled by default for
+    /// both standard and custom footers.
+    pub fn footer_separator(mut self, enabled: bool) -> Self {
+        self.footer_separator = enabled;
         self
     }
 
@@ -380,6 +389,7 @@ pub struct DialogWindowView {
     message: SharedString,
     body: Option<Body>,
     footer: Option<Footer>,
+    footer_separator: bool,
     confirm_text: SharedString,
     cancel_text: SharedString,
     show_cancel: bool,
@@ -411,6 +421,7 @@ impl DialogWindowView {
             message: window.message,
             body: window.body,
             footer: window.footer,
+            footer_separator: window.footer_separator,
             confirm_text: window
                 .confirm_text
                 .unwrap_or_else(|| locale.popconfirm_confirm().into()),
@@ -614,8 +625,7 @@ impl Render for DialogWindowView {
                     .items_center()
                     .px(px(tokens::sheet::PADDING_X))
                     .py(px(tokens::sheet::FOOTER_PADDING_Y))
-                    .border_t_1()
-                    .border_color(border)
+                    .when(self.footer_separator, |el| el.border_t_1().border_color(border))
                     .child(
                         div()
                             .w_full()
@@ -633,8 +643,7 @@ impl Render for DialogWindowView {
                     .gap(px(tokens::spacing::SMALL))
                     .px(px(tokens::sheet::PADDING_X))
                     .py(px(tokens::sheet::FOOTER_PADDING_Y))
-                    .border_t_1()
-                    .border_color(border)
+                    .when(self.footer_separator, |el| el.border_t_1().border_color(border))
                     .when(show_cancel, |el| {
                         el.child(
                             el_button()
@@ -695,6 +704,7 @@ mod tests {
         assert_eq!(builder.message.as_ref(), "Body");
         assert!(builder.custom_titlebar);
         assert_eq!(builder.titlebar_separator, None);
+        assert!(builder.footer_separator);
         assert!(!builder.fit_content);
         assert!(builder.modal);
         assert!(builder.auto_close);

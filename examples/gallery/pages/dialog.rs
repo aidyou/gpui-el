@@ -123,7 +123,7 @@ impl Gallery {
                     "dialog-native-window",
                     &s.dialog_native_window,
                     || {
-                        "let state = cx.new(|_| DialogWindowState::default());\nel_dialog_window(state).modal(modal).title(\"Confirm\").message(body).fit_content(true).titlebar_separator(false).open(cx, window)?;"
+                        "let state = cx.new(|_| DialogWindowState::default());\nel_dialog_window(state).modal(modal).title(\"Confirm\").message(body).fit_content(true).titlebar_separator(false).footer_separator(false).open(cx, window)?;"
                             .into()
                     },
                     stack(10.)
@@ -206,6 +206,7 @@ impl Gallery {
             .message(s.dialog_native_body.as_str())
             .fit_content(true)
             .titlebar_separator(false)
+            .footer_separator(false)
             .confirm_text(s.dialog_confirm.as_str())
             .cancel_text(s.dialog_cancel.as_str())
             .onconfirm(move |_, cx| {

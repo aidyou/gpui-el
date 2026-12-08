@@ -61,6 +61,7 @@ than hand-writing `TitlebarOptions`.
 | Handler | Payload | Notes |
 | --- | --- | --- |
 | `.onclose(...)` | `&ClickEvent` | Only invoked on platforms where the component draws the close button. |
+| `.onzoom(zoomed, handler)` | `&mut Window, &mut App` | Replaces maximize/restore and titlebar double-click with a host action. `zoomed` controls the button glyph and label. `show_maximize(false)` hides the button, and `double_click_zoom(false)` disables the gesture independently. On macOS the component draws a separate button; the host still owns the native green button. |
 
 ## Platform behavior
 
