@@ -34,7 +34,7 @@ use gpui::{
     Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{InputSize, Locale, Theme, el_icon, el_input, layers};
+use crate::{InputRadius, InputSize, Locale, Theme, el_icon, el_input, layers};
 
 /// One Select option.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -684,6 +684,7 @@ pub struct Select {
     show_checkmark: Option<bool>,
     multiple_limit: usize,
     size: InputSize,
+    radius: InputRadius,
     disabled: bool,
     clearable: bool,
     filterable: bool,
@@ -733,6 +734,7 @@ impl Default for Select {
             show_checkmark: None,
             multiple_limit: 0,
             size: InputSize::Default,
+            radius: InputRadius::Small,
             disabled: false,
             clearable: false,
             filterable: false,
@@ -843,6 +845,12 @@ impl Select {
 
     pub fn size(mut self, size: InputSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Sets the field's corner profile. The default is the 4px Select radius.
+    pub fn radius(mut self, radius: InputRadius) -> Self {
+        self.radius = radius;
         self
     }
 
@@ -1036,6 +1044,7 @@ impl RenderOnce for Select {
             show_checkmark,
             multiple_limit,
             size,
+            radius,
             disabled,
             clearable,
             filterable,
@@ -1305,7 +1314,7 @@ impl RenderOnce for Select {
             .placeholder(placeholder)
             .when_some(tag_prefix, |input, tags| input.prefix(tags))
             .size(size)
-            .radius_small()
+            .radius(radius)
             .disabled(disabled)
             .readonly(!filterable)
             .suffix(

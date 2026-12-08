@@ -425,7 +425,7 @@ impl RenderOnce for Checkbox {
                 .when_some(content, |el, content| {
                     // The label paints at the natural line height; a 1px line
                     // height would clip the text to an invisible sliver.
-                    el.child(div().ml(px(8.)).child(content))
+                    el.child(div().ml(px(4.)).child(content))
                 })
         };
         let Some(id) = self.id else {

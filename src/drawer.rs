@@ -995,6 +995,8 @@ impl RenderOnce for Drawer {
         let body_size = size;
         panel = panel.child(
             div()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h_0()
                 .id(child_id("body-hit-area"))
@@ -1715,6 +1717,59 @@ mod tests {
         view.simulate_keystrokes("escape");
         wait(view);
         assert_eq!((requests.get(), approvals.get()), (3, 1));
+    }
+
+    #[gpui::test]
+    fn fixed_body_constrains_a_nested_scrollbar(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    crate::el_drawer()
+                        .id("fixed-body-scroll")
+                        .open(true)
+                        .direction(DrawerDirection::Bottom)
+                        .size(300.)
+                        .with_header(false)
+                        .body_padding(0.)
+                        .body_scroll(false)
+                        .child(
+                            div()
+                                .size_full()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().h(px(40.)).flex_none())
+                                .child(
+                                    div().flex().flex_col().flex_1().min_h_0().child(
+                                        crate::el_scrollbar()
+                                            .id("fixed-body-nested-scroll")
+                                            .axis(gpui::Axis::Vertical)
+                                            .flex()
+                                            .viewport_debug("fixed-body-viewport")
+                                            .child(div().h(px(1200.))),
+                                    ),
+                                ),
+                        ),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(600.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let viewport = view
+            .debug_bounds("fixed-body-viewport")
+            .expect("nested scrollbar viewport");
+        assert!(viewport.size.height > px(0.));
+        assert!(
+            viewport.size.height < px(1200.),
+            "the fixed body must constrain the nested viewport: {}",
+            viewport.size.height
+        );
     }
 
     #[gpui::test]

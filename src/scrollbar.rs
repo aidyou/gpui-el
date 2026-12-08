@@ -17,8 +17,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Axis, ElementId, Entity, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, RenderOnce, ScrollHandle, Size, Window, div, prelude::*, px,
+    AnyElement, App, Axis, CursorStyle, ElementId, Entity, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, Size, Window, div, prelude::*, px,
 };
 
 #[cfg(test)]
@@ -324,6 +324,7 @@ pub struct Scrollbar {
     min_size: f32,
     handle: Option<ScrollHandle>,
     overlay: bool,
+    viewport_width_offset: f32,
     children: Vec<AnyElement>,
     onscroll: Option<ScrollHandler>,
     onreached: Option<EndReachedHandler>,
@@ -349,6 +350,7 @@ impl Default for Scrollbar {
             min_size: DEFAULT_MIN_SIZE,
             handle: None,
             overlay: false,
+            viewport_width_offset: 0.,
             children: Vec::new(),
             onscroll: None,
             onreached: None,
@@ -469,6 +471,14 @@ impl Scrollbar {
         self
     }
 
+    /// Extends the measured viewport width for horizontal thumb geometry.
+    /// Use this when the chrome spans pinned columns outside the scrollable
+    /// viewport, so the track and thumb still represent the full table width.
+    pub fn viewport_width_offset(mut self, offset: f32) -> Self {
+        self.viewport_width_offset = offset.max(0.).min(1_000_000.);
+        self
+    }
+
     /// Tracks this viewport with the given handle, which can then read the
     /// offset and maximum, and set the offset for manual scrolling.
     pub fn handle(mut self, handle: ScrollHandle) -> Self {
@@ -556,6 +566,7 @@ struct ScrollbarChrome {
     follow_system_visibility: bool,
     always: bool,
     min_size: f32,
+    viewport_width_offset: f32,
     inactive_color: Option<gpui::Hsla>,
     active_color: Option<gpui::Hsla>,
     track_color: Option<gpui::Hsla>,
@@ -572,7 +583,8 @@ impl gpui::Render for ScrollbarChrome {
         let handle = self.handle.clone();
         let sink = self.sink.clone();
         let chrome = cx.entity();
-        let viewport = handle.bounds().size;
+        let mut viewport = handle.bounds().size;
+        viewport.width += px(self.viewport_width_offset);
         let max = handle.max_offset();
         let position = scrolled_position(&handle);
         let always_visible = thumbs_visible(
@@ -626,6 +638,7 @@ impl gpui::Render for ScrollbarChrome {
             div()
                 .id((id.clone(), key))
                 .debug_selector(move || if vertical { "scrollbar-region-v".into() } else { "scrollbar-region-h".into() })
+                .cursor(CursorStyle::Arrow)
                 .absolute()
                 .when(vertical, |el| el.top_0().bottom_0().right_0().w(TRACK_SIZE))
                 .when(!vertical, |el| el.left_0().right_0().bottom_0().h(TRACK_SIZE))
@@ -653,7 +666,10 @@ impl gpui::Render for ScrollbarChrome {
                             // The fade wrapper has no in-flow children. Use the
                             // measured viewport so the nested rail cannot collapse.
                             .when(vertical, |el| el.h(viewport.height))
-                            .when(!vertical, |el| el.w(viewport.width))
+                            // The fade wrapper has no in-flow children. Horizontal
+                            // chrome needs an explicit track height too, otherwise
+                            // its rail and pointer target sit above the region.
+                            .when(!vertical, |el| el.w(viewport.width).h(TRACK_SIZE))
                             .debug_selector(move || {
                                 if vertical {
                                     "scrollbar-track-v".into()
@@ -731,6 +747,7 @@ impl gpui::Render for ScrollbarChrome {
                                         },
                                     ))
                                     .absolute()
+                                    .cursor(CursorStyle::Arrow)
                                     .when(vertical, |el| {
                                         el.top(px(geometry.position))
                                             .right_0()
@@ -975,6 +992,7 @@ impl RenderOnce for Scrollbar {
             min_size,
             handle: requested_handle,
             overlay,
+            viewport_width_offset,
             children,
             onscroll,
             onreached,
@@ -996,7 +1014,8 @@ impl RenderOnce for Scrollbar {
             state.update(cx, |state, _| state.handle = handle);
         }
         let handle = state.read(cx).handle.clone();
-        let viewport = handle.bounds().size;
+        let mut viewport = handle.bounds().size;
+        viewport.width += px(viewport_width_offset);
         let min_size = if min_size > 0. {
             min_size
         } else {
@@ -1116,6 +1135,7 @@ impl RenderOnce for Scrollbar {
                     follow_system_visibility,
                     always,
                     min_size,
+                    viewport_width_offset,
                     inactive_color,
                     active_color,
                     track_color,
@@ -1129,6 +1149,7 @@ impl RenderOnce for Scrollbar {
                 chrome.follow_system_visibility = follow_system_visibility;
                 chrome.always = always;
                 chrome.min_size = min_size;
+                chrome.viewport_width_offset = viewport_width_offset;
                 chrome.inactive_color = inactive_color;
                 chrome.active_color = active_color;
                 chrome.track_color = track_color;

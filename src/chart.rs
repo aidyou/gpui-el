@@ -107,16 +107,18 @@ enum Kind {
     Pie { hole: f32 },
 }
 
-/// Default light-mode series colors, based on the ECharts categorical palette.
-const LIGHT_PALETTE: [u32; 10] = [
+/// Default light-mode categorical colors for series and ranked bars.
+const LIGHT_PALETTE: [u32; 20] = [
     0x5470c6, 0x91cc75, 0xfac858, 0xee6666, 0x73c0de, 0x3ba272, 0xfc8452, 0x9a60b4, 0xea7ccc,
-    0x48b8d0,
+    0x48b8d0, 0xb6a2e8, 0xd4b106, 0x6a3d9a, 0x33a02c, 0xfb9a99, 0x1f78b4, 0xff7f00, 0x8dd3c7,
+    0xb15928, 0x80b1d3,
 ];
 
-/// Slightly brighter variants so series marks stay legible on dark surfaces.
-const DARK_PALETTE: [u32; 10] = [
+/// Slightly brighter variants so series and bar marks stay legible on dark surfaces.
+const DARK_PALETTE: [u32; 20] = [
     0x7b93f5, 0x9edb7d, 0xf6cf66, 0xf57d7d, 0x79d0ea, 0x4fc48b, 0xf79a63, 0xb487d4, 0xf090cf,
-    0x5cc7dd,
+    0x5cc7dd, 0xc9b8ff, 0xe8c84a, 0xa77bff, 0x62d65a, 0xffb3b1, 0x5aa9e6, 0xffa64d, 0xa8e6d9,
+    0xd98a5f, 0xa8cff0,
 ];
 
 type ValueFormatter = fn(f64) -> String;
@@ -143,6 +145,7 @@ pub struct Chart {
     format_is_custom: bool,
     secondary_line: Option<(ChartSeries, ValueFormatter)>,
     palette: Vec<Hsla>,
+    bar_category_colors: bool,
     axis_color: Option<Hsla>,
     grid_color: Option<Hsla>,
     axis_label_color: Option<Hsla>,
@@ -192,6 +195,7 @@ impl Chart {
             format_is_custom: false,
             secondary_line: None,
             palette: Vec::new(),
+            bar_category_colors: false,
             axis_color: None,
             grid_color: None,
             axis_label_color: None,
@@ -301,6 +305,13 @@ impl Chart {
     /// restores the theme-aware default.
     pub fn palette(mut self, colors: impl IntoIterator<Item = impl Into<Hsla>>) -> Self {
         self.palette = colors.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Colors each bar with the palette color for its category. Only applies
+    /// to single-series bar charts; multi-series charts keep series colors.
+    pub fn bar_category_colors(mut self, enabled: bool) -> Self {
+        self.bar_category_colors = enabled;
         self
     }
 
@@ -420,6 +431,20 @@ fn series_color(colors: SemanticColors, chart: &Chart, index: usize, series: &Ch
         || palette_color(colors, chart, index),
         |color| accessible_color(colors, color),
     )
+}
+
+fn bar_color(
+    colors: SemanticColors,
+    chart: &Chart,
+    series_index: usize,
+    series: &ChartSeries,
+    category_index: usize,
+) -> Hsla {
+    if chart.bar_category_colors && chart.series.len() == 1 {
+        palette_color(colors, chart, category_index)
+    } else {
+        series_color(colors, chart, series_index, series)
+    }
 }
 
 fn accessible_color(colors: SemanticColors, mut color: Hsla) -> Hsla {
@@ -766,6 +791,26 @@ fn pie_radius(bounds: Bounds<Pixels>) -> Pixels {
     bounds.size.width.min(bounds.size.height) / 2. - px(PIE_EXPLODE + 2.)
 }
 
+fn pie_empty_placeholder(colors: SemanticColors, height: f32) -> AnyElement {
+    let diameter = (height * 0.55).clamp(48., 160.);
+    let thickness = (diameter * 0.16).clamp(6., 20.);
+    div()
+        .h(px(height))
+        .w_full()
+        .flex()
+        .justify_center()
+        .items_center()
+        .child(
+            div()
+                .debug_selector(|| "native-pie-empty".into())
+                .size(px(diameter))
+                .rounded_full()
+                .border(px(thickness))
+                .border_color(colors.border_light),
+        )
+        .into_any_element()
+}
+
 fn pie_slice_at(
     bounds: Bounds<Pixels>,
     hole: f32,
@@ -1029,7 +1074,7 @@ fn paint_cartesian(
                             } else {
                                 1.
                             };
-                    let color = series_color(colors, chart, series_index, series);
+                    let color = bar_color(colors, chart, series_index, series, i);
                     if value == 0. {
                         // A zero bar still needs a visible baseline segment;
                         // otherwise an all-zero series disappears entirely.
@@ -1320,7 +1365,7 @@ fn category_tooltip_content(
         };
         content = content.child(tooltip_row(
             colors,
-            series_color(colors, chart, series_index, series),
+            bar_color(colors, chart, series_index, series, index),
             series.label.clone(),
             (chart.format)(value),
         ));
@@ -1623,6 +1668,54 @@ fn place_legend(
 
 const MIN_BAR_WIDTH: f32 = 3.;
 const BAR_SLOT_FACTOR: f32 = 0.72 * 0.92;
+/// Gap kept on both sides of a category label when choosing its slot.
+const X_LABEL_GAP: f32 = 16.;
+/// More labels than this make a category axis noisy even on wide cards.
+const MAX_X_LABELS: usize = 8;
+
+fn x_label_text_width(label: &str) -> f32 {
+    label
+        .chars()
+        .map(|ch| if ch.is_ascii() { 7. } else { 12. })
+        .sum()
+}
+
+/// Picks the number of category labels that can keep their natural text width
+/// at the measured plot width. Returns at least two labels while there are
+/// multiple categories, so an axis never collapses to a single date.
+fn x_label_budget(width: f32, labels: &[SharedString]) -> usize {
+    let count = labels.len();
+    if count <= 1 {
+        return count;
+    }
+    let widest = labels
+        .iter()
+        .map(|label| x_label_text_width(label))
+        .fold(0., f32::max);
+    let slot = (widest + X_LABEL_GAP).max(48.);
+    ((width.max(0.) / slot).floor() as usize)
+        .clamp(2, MAX_X_LABELS)
+        .min(count)
+}
+
+/// Distributes the label budget over category centers. Keeping the indices at
+/// slot centers makes each flex label line up with the category it names.
+fn x_label_indices(count: usize, budget: usize) -> Vec<usize> {
+    if count == 0 || budget == 0 {
+        return Vec::new();
+    }
+    if budget >= count {
+        return (0..count).collect();
+    }
+    let mut indices = Vec::with_capacity(budget);
+    for slot in 0..budget {
+        let index = ((2 * slot + 1) * count) / (2 * budget);
+        if indices.last().copied() != Some(index) {
+            indices.push(index.min(count - 1));
+        }
+    }
+    indices
+}
 
 fn dense_plot_width(chart: &Chart, n: usize) -> Option<f32> {
     // Widen the scrollable content until every bar keeps the minimum width.
@@ -1974,13 +2067,18 @@ impl RenderOnce for Chart {
                     legend_page,
                 )
             });
-            if entries.is_empty() {
-                return place_legend(root, empty(), legend, legend_position);
-            }
             let visible = entries
                 .into_iter()
                 .filter(|entry| !hidden_slices.contains(&entry.key))
                 .collect::<Vec<_>>();
+            if visible.is_empty() {
+                return place_legend(
+                    root,
+                    pie_empty_placeholder(colors, height),
+                    legend,
+                    legend_position,
+                );
+            }
             let slices = pie_slices(&visible);
             let slice_colors = visible
                 .iter()
@@ -2328,6 +2426,17 @@ impl RenderOnce for Chart {
         let axis_label_color = self.axis_label_color.unwrap_or(colors.text_secondary);
         let label_count = labels.len();
         let dense_width = dense_plot_width(&self, label_count);
+        let x_label_measure = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(id.clone()), "x-label-width".into()),
+            cx,
+            |_, _| 0_f32,
+        );
+        let measured_label_width = *x_label_measure.read(cx);
+        let x_label_width = if measured_label_width > 0. {
+            measured_label_width
+        } else {
+            f32::from(window.viewport_size().width)
+        };
         let secondary_formatter = secondary.as_ref().map(|(_, format, _)| *format);
         let secondary_scale = secondary.as_ref().map(|(_, _, scale)| scale.clone());
         let paint_scale = scale.clone();
@@ -2452,6 +2561,8 @@ impl RenderOnce for Chart {
             let dense = dense_width.is_some();
             let base_width = dense_width.unwrap_or(0.);
             let content_width = base_width * zoom;
+            let label_budget = x_label_budget(x_label_width, &labels);
+            let visible_labels = x_label_indices(labels.len(), label_budget);
             let x_labels = if dense {
                 let slot = content_width / labels.len() as f32;
                 let stride = (72. / slot).ceil().max(1.) as usize;
@@ -2476,16 +2587,47 @@ impl RenderOnce for Chart {
                             }),
                     )
             } else {
-                let stride = labels.len().div_ceil(7).max(1);
+                let measure = x_label_measure.clone();
+                let measure_labels = labels.clone();
+                let owner = window.current_view();
                 div()
+                    .debug_selector(move || format!("native-chart-x-labels-{label_budget}"))
+                    .relative()
+                    .w_full()
+                    .h(tick_height)
                     .flex()
-                    .children(labels.iter().enumerate().map(|(index, label)| {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_center()
-                            .children((index % stride == 0).then(|| axis_label(label.clone())))
+                    .children(visible_labels.into_iter().filter_map(|index| {
+                        let label = labels.get(index)?.clone();
+                        Some(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_center()
+                                .debug_selector(move || format!("native-chart-x-label-{index}"))
+                                .child(axis_label(label)),
+                        )
                     }))
+                    .child(
+                        canvas(
+                            move |bounds, window, cx| {
+                                let width = f32::from(bounds.size.width);
+                                let stored = *measure.read(cx);
+                                if width > 0. && (width - stored).abs() > 1. {
+                                    let budget_changed = stored <= 0.
+                                        || x_label_budget(width, &measure_labels)
+                                            != x_label_budget(stored, &measure_labels);
+                                    measure.update(cx, |value, _| *value = width);
+                                    if budget_changed {
+                                        cx.notify(owner);
+                                        window.refresh();
+                                    }
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
             };
             let mut scroller = div()
                 .id(ElementId::NamedChild(
@@ -2610,6 +2752,45 @@ mod tests {
     }
 
     #[test]
+    fn category_label_budget_follows_width_and_text_size() {
+        let labels = (0..30)
+            .map(|_| SharedString::from("2026-12-08"))
+            .collect::<Vec<_>>();
+        assert_eq!(x_label_budget(420., &labels), 4);
+        assert_eq!(x_label_budget(860., &labels), 8);
+        assert_eq!(x_label_indices(30, 6), [2, 7, 12, 17, 22, 27]);
+        assert_eq!(x_label_indices(7, 8), (0..7).collect::<Vec<_>>());
+        assert_eq!(x_label_indices(10, 6), [0, 2, 4, 5, 7, 9]);
+    }
+
+    #[gpui::test]
+    fn chart_x_labels_thin_to_the_measured_width(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().w(px(420.)).child(
+                    el_line_chart()
+                        .height(180.)
+                        .legend(false)
+                        .labels((0..30).map(|_| "2026-12-08"))
+                        .series(ChartSeries::new("Cost", (0..30).map(f64::from))),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(size(px(900.), px(320.)));
+        for _ in 0..3 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(
+            view.debug_bounds("native-chart-x-labels-4").is_some(),
+            "the chart must use the measured 420px width, not the 900px window"
+        );
+        assert!(view.debug_bounds("native-chart-x-label-3").is_some());
+        assert!(view.debug_bounds("native-chart-x-label-0").is_none());
+    }
+
+    #[test]
     fn axis_ticks_use_nice_values_and_consistent_precision() {
         let counts = AxisScale::new((0., 1., 20.), 4);
         assert_eq!(counts.ticks, [0., 5., 10., 15., 20.]);
@@ -2649,6 +2830,45 @@ mod tests {
         let custom: Hsla = gpui::rgb(0xf2_4d4d).into();
         let chart = el_line_chart().palette([custom]);
         assert_eq!(palette_color(Theme::light().colors(), &chart, 0), custom);
+    }
+
+    #[test]
+    fn default_palette_has_twenty_distinct_colors() {
+        for colors in [Theme::light().colors(), Theme::dark().colors()] {
+            let chart = el_line_chart();
+            let mut seen = Vec::new();
+            for index in 0..20 {
+                let color = palette_color(colors, &chart, index);
+                assert!(
+                    !seen.contains(&color),
+                    "palette color {index} is duplicated"
+                );
+                seen.push(color);
+            }
+        }
+    }
+
+    #[test]
+    fn category_colors_distinguish_single_series_bars() {
+        let colors = Theme::light().colors();
+        let chart = el_bar_chart()
+            .bar_category_colors(true)
+            .labels(["A", "B"])
+            .series(ChartSeries::new("", [1., 2.]));
+        let series = chart.series.first().expect("series");
+        assert_ne!(
+            bar_color(colors, &chart, 0, series, 0),
+            bar_color(colors, &chart, 0, series, 1)
+        );
+
+        let chart = el_bar_chart()
+            .labels(["A", "B"])
+            .series(ChartSeries::new("", [1., 2.]));
+        let series = chart.series.first().expect("series");
+        assert_eq!(
+            bar_color(colors, &chart, 0, series, 0),
+            bar_color(colors, &chart, 0, series, 1)
+        );
     }
 
     #[test]
@@ -2806,6 +3026,29 @@ mod tests {
         view.simulate_resize(size(px(520.), px(320.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("native-chart-legend-page-down").is_some());
+    }
+
+    #[gpui::test]
+    fn empty_pie_renders_a_ring_placeholder(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_pie_chart()
+                    .height(180.)
+                    .labels(["A"])
+                    .series(ChartSeries::new("", [0.]))
+            })
+        });
+        view.simulate_resize(size(px(420.), px(320.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let ring = view
+            .debug_bounds("native-pie-empty")
+            .expect("empty pie placeholder");
+        assert!(ring.size.width >= px(48.));
+        assert_eq!(ring.size.width, ring.size.height);
     }
 
     #[gpui::test]

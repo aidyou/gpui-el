@@ -1300,7 +1300,7 @@ impl<T: 'static> Table<T> {
             columns_reorderable: false,
             height: None,
             max_height: None,
-            outside_scrollbar: false,
+            outside_scrollbar: true,
             empty: None,
             row_background: None,
             row_height: None,
@@ -1513,8 +1513,9 @@ impl<T: 'static> Table<T> {
         self
     }
 
-    /// Reserves a right-edge gutter for the vertical scrollbar instead of
-    /// overlaying the last column or clipping the track against the table edge.
+    /// Keeps vertical chrome in a right-edge gutter and horizontal chrome in a
+    /// bottom row instead of overlaying the last column or row. This is the
+    /// default so row text never sits under a scrollbar.
     pub fn outside_scrollbar(mut self, outside: bool) -> Self {
         self.outside_scrollbar = outside;
         self
@@ -1651,8 +1652,8 @@ impl<T: 'static> Table<T> {
     }
 
     /// Gives every detail row a fixed height. This lets fixed columns and
-    /// detail rows share one scrollable table: the fixed pane reserves the
-    /// same blank block while the center pane paints the details.
+    /// detail rows share one scrollable table; the detail spans the full row
+    /// under the pinned cells instead of leaving a blank fixed column.
     pub fn detail_height(mut self, height: f32) -> Self {
         self.detail_height = (height.is_finite() && height > 0.).then_some(height);
         self
@@ -2105,7 +2106,15 @@ fn column_control(
             .aria_keyshortcuts("ArrowLeft ArrowRight")
             .when_some(grip_focus, |el, focus| el.track_focus(&focus))
             .tab_stop(true)
-            .when(resize, |el| el.cursor(gpui::CursorStyle::ResizeLeftRight))
+            .when(resize, |el| {
+                el.cursor(gpui::CursorStyle::ResizeLeftRight).child(
+                    div()
+                        .w(px(2.))
+                        .h(px(12.))
+                        .rounded_full()
+                        .bg(theme.colors().text_secondary.opacity(0.35)),
+                )
+            })
             .when(!resize, |el| {
                 el.cursor(gpui::CursorStyle::OpenHand)
                     .child(crate::el_icon("rank").size(12.))
@@ -3178,6 +3187,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             let detail_expanded = expanded_detail.clone();
             let detail_render = expand_row.clone();
             let row_expand_handler = on_row_expand.clone();
+            let external_detail = split && detail_on && detail_height.is_some();
             Rc::new(
                 move |index: usize,
                       visible_columns: &[usize],
@@ -3279,6 +3289,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 .aria_expanded(expanded)
                                 .focusable()
                                 .tab_stop(true)
+                                .cursor(gpui::CursorStyle::Arrow)
                                 .focus_visible(move |style| {
                                     style.shadow(vec![gpui::BoxShadow {
                                         color: focus_color,
@@ -3583,6 +3594,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         row_base.into_any_element()
                     };
                     let row_el = if detail_on
+                        && !external_detail
                         && detail_expanded.contains(&row_id)
                         && let Some(render) = &detail_render
                     {
@@ -3669,35 +3681,56 @@ impl<T: 'static> RenderOnce for Table<T> {
                 _ => body,
             };
             if height.is_some() || max_height.is_some() {
-                let viewport = body.id(body_id.clone())
+                let viewport = body
+                    .id(body_id.clone())
                     .overflow_y_scroll()
                     .restrict_scroll_to_axis()
                     .track_scroll(handle)
                     .scrollbar_width(px(0.))
                     .on_scroll(stop_table_vertical_scroll);
-                let frame = div().relative().min_h_0().flex().flex_col()
+                let frame = div()
+                    .relative()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
                     .when(height.is_some(), |el| el.flex_1());
                 if show_scrollbar && outside_scrollbar {
                     frame
                         .child(
-                            div().pr(px(OUTSIDE_SCROLLBAR_GUTTER)).min_h_0().flex().flex_col()
+                            div()
+                                .pr(px(OUTSIDE_SCROLLBAR_GUTTER))
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
                                 .when(height.is_some(), |el| el.flex_1())
                                 .child(viewport),
                         )
                         .child(
-                            div().absolute().top_0().bottom_0().right_0()
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right_0()
                                 .w(px(OUTSIDE_SCROLLBAR_GUTTER))
-                                .child(crate::el_scrollbar().id((body_id, "chrome"))
-                                    .always(true).overlay(handle.clone())),
+                                .child(
+                                    crate::el_scrollbar()
+                                        .id((body_id, "chrome"))
+                                        .always(true)
+                                        .overlay(handle.clone()),
+                                ),
                         )
                         .into_any_element()
                 } else {
                     frame
                         .child(viewport)
-                        .when(show_scrollbar, |el| el.child(
-                            crate::el_scrollbar().id((body_id, "chrome"))
-                                .always(true).overlay(handle.clone()),
-                        ))
+                        .when(show_scrollbar, |el| {
+                            el.child(
+                                crate::el_scrollbar()
+                                    .id((body_id, "chrome"))
+                                    .always(true)
+                                    .overlay(handle.clone()),
+                            )
+                        })
                         .into_any_element()
                 }
             } else {
@@ -3732,29 +3765,50 @@ impl<T: 'static> RenderOnce for Table<T> {
             })
             .scrollbar_width(px(0.))
             .on_scroll(stop_table_vertical_scroll);
-            let frame = div().relative().w_full().min_h_0().flex().flex_col()
+            let frame = div()
+                .relative()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
                 .when(height.is_some(), |el| el.flex_1());
             if show_scrollbar && outside_scrollbar {
                 frame
                     .child(
-                        div().pr(px(OUTSIDE_SCROLLBAR_GUTTER)).min_h_0().flex().flex_col()
+                        div()
+                            .pr(px(OUTSIDE_SCROLLBAR_GUTTER))
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
                             .when(height.is_some(), |el| el.flex_1())
                             .child(viewport),
                     )
                     .child(
-                        div().absolute().top_0().bottom_0().right_0()
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
                             .w(px(OUTSIDE_SCROLLBAR_GUTTER))
-                            .child(crate::el_scrollbar().id((body_id, "chrome")).always(true)
-                                .overlay(handle.0.borrow().base_handle.clone())),
+                            .child(
+                                crate::el_scrollbar()
+                                    .id((body_id, "chrome"))
+                                    .always(true)
+                                    .overlay(handle.0.borrow().base_handle.clone()),
+                            ),
                     )
                     .into_any_element()
             } else {
                 frame
                     .child(viewport)
-                    .when(show_scrollbar, |el| el.child(
-                        crate::el_scrollbar().id((body_id, "chrome")).always(true)
-                            .overlay(handle.0.borrow().base_handle.clone()),
-                    ))
+                    .when(show_scrollbar, |el| {
+                        el.child(
+                            crate::el_scrollbar()
+                                .id((body_id, "chrome"))
+                                .always(true)
+                                .overlay(handle.0.borrow().base_handle.clone()),
+                        )
+                    })
                     .into_any_element()
             }
         };
@@ -3774,7 +3828,220 @@ impl<T: 'static> RenderOnce for Table<T> {
             )
             .read(cx)
             .clone();
-        let body: AnyElement = if split {
+        let body: AnyElement = if split && detail_on && detail_height.is_some() {
+            // Fixed columns and full-width detail rows need a row-wise body:
+            // each row pins its leading cells, scrolls its center cells, and
+            // the detail spans the whole table underneath instead of leaving
+            // the fixed pane blank.
+            let detail_block = detail_height.unwrap_or_default();
+            let horizontal_handle = window
+                .use_keyed_state(
+                    ElementId::NamedChild(Arc::new(key.clone()), "fixed-detail-horizontal".into()),
+                    cx,
+                    |_, _| ScrollHandle::new(),
+                )
+                .read(cx)
+                .clone();
+            let left_header = (show_header && left_width > 0.).then(|| {
+                build_header(
+                    &left_indices,
+                    selection_on_left,
+                    "left",
+                    Some(split_row_height),
+                )
+            });
+            let center_header = show_header
+                .then(|| build_header(&center_indices, false, "center", Some(split_row_height)));
+            let right_header = (show_header && right_width > 0.)
+                .then(|| build_header(&right_indices, false, "right", Some(split_row_height)));
+            let header = div()
+                .flex()
+                .flex_row()
+                .w_full()
+                .pr(px(OUTSIDE_SCROLLBAR_GUTTER))
+                .flex_none()
+                .when_some(left_header, |el, header| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "table-fixed-left".into())
+                            .w(px(left_width))
+                            .flex_none()
+                            .child(header),
+                    )
+                })
+                .when_some(center_header, |el, header| {
+                    el.child(
+                        div()
+                            .id(ElementId::NamedChild(
+                                Arc::new(key.clone()),
+                                "fixed-detail-header-scroll".into(),
+                            ))
+                            .debug_selector(|| "table-fixed-center".into())
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_x_scroll()
+                            .restrict_scroll_to_axis()
+                            .track_scroll(&horizontal_handle)
+                            .scrollbar_width(px(0.))
+                            .child(div().w(px(center_width)).child(header)),
+                    )
+                })
+                .when_some(right_header, |el, header| {
+                    el.child(div().w(px(right_width)).flex_none().child(header))
+                });
+            let row_groups = (0..count).filter_map(|index| {
+                let row = data.source.get(index)?;
+                let left_row = if left_width > 0. {
+                    Some(build_row(
+                        index,
+                        &left_indices,
+                        selection_on_left,
+                        "left",
+                        Some(split_row_height),
+                    )?)
+                } else {
+                    None
+                };
+                let center_row = build_row(
+                    index,
+                    &center_indices,
+                    false,
+                    "center",
+                    Some(split_row_height),
+                );
+                let right_row = if right_width > 0. {
+                    Some(build_row(
+                        index,
+                        &right_indices,
+                        false,
+                        "right",
+                        Some(split_row_height),
+                    )?)
+                } else {
+                    None
+                };
+                let row_scroll_id = ElementId::NamedChild(
+                    Arc::new(key.clone()),
+                    format!("fixed-detail-row-scroll-{index}").into(),
+                );
+                let mut group = div().flex().flex_col().w_full().child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .w_full()
+                        .pr(px(OUTSIDE_SCROLLBAR_GUTTER))
+                        .h(px(split_row_height))
+                        .when_some(left_row, |el, left| {
+                            el.child(div().w(px(left_width)).flex_none().child(left))
+                        })
+                        .child(
+                            div()
+                                .id(row_scroll_id)
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_x_scroll()
+                                .restrict_scroll_to_axis()
+                                .track_scroll(&horizontal_handle)
+                                .scrollbar_width(px(0.))
+                                .when_some(center_row, |el, row| {
+                                    el.child(div().w(px(center_width)).child(row))
+                                }),
+                        )
+                        .when_some(right_row, |el, row| {
+                            el.child(div().w(px(right_width)).flex_none().child(row))
+                        }),
+                );
+                let expanded = key_at(index).is_some_and(|key| expanded_detail.contains(&key));
+                if let (true, Some(render)) = (expanded, expand_row.as_ref()) {
+                    group = group.child(
+                        div()
+                            .id(ElementId::NamedChild(
+                                Arc::new(key.clone()),
+                                format!("fixed-detail-row-{index}").into(),
+                            ))
+                            .debug_selector(move || format!("table-row-detail-{index}"))
+                            .w_full()
+                            .h(px(detail_block))
+                            .flex_none()
+                            .overflow_hidden()
+                            .border_b_1()
+                            .border_color(border)
+                            .p(px(12.))
+                            .pr(px(12. + OUTSIDE_SCROLLBAR_GUTTER))
+                            .child(render(row, index)),
+                    );
+                }
+                Some(group)
+            });
+            let body_id = ElementId::NamedChild(Arc::new(key.clone()), "fixed-detail-body".into());
+            let viewport = div()
+                .id(body_id.clone())
+                .w_full()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .when(height.is_some(), |el| el.flex_1())
+                .when(height.is_none(), |el| {
+                    el.max_h(px(max_height.unwrap_or(320.)))
+                })
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&static_scroll)
+                .scrollbar_width(px(0.))
+                .children(row_groups)
+                .when(count == 0, |el| el.child(empty_body("full")));
+            let body_frame = div()
+                .relative()
+                .w_full()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .when(height.is_some(), |el| el.flex_1())
+                .child(viewport)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(OUTSIDE_SCROLLBAR_GUTTER))
+                        .child(
+                            crate::el_scrollbar()
+                                .id((body_id, "chrome"))
+                                .always(true)
+                                .overlay(static_scroll.clone()),
+                        ),
+                );
+            let horizontal_bar = div()
+                .w_full()
+                .h(crate::scrollbar::TRACK_SIZE)
+                .pr(px(OUTSIDE_SCROLLBAR_GUTTER))
+                .flex_none()
+                .child(
+                    crate::el_scrollbar()
+                        .id(ElementId::NamedChild(
+                            Arc::new(key.clone()),
+                            "fixed-detail-horizontal-bar".into(),
+                        ))
+                        .axis(gpui::Axis::Horizontal)
+                        .height(16.)
+                        .viewport_width_offset(left_width + right_width)
+                        .always(false)
+                        .overlay(horizontal_handle),
+                );
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(header)
+                .child(body_frame)
+                .child(horizontal_bar)
+                .into_any_element()
+        } else if split {
             let horizontal_handle = window
                 .use_keyed_state(
                     ElementId::NamedChild(Arc::new(key.clone()), "fixed-horizontal".into()),
@@ -3884,18 +4151,35 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .track_scroll(&horizontal_handle)
                 .child(center_content)
                 .into_any_element();
-            let center = div().relative().flex_1().min_w_0().flex().flex_col()
-                .when(height.is_some(), |el| el.h_full())
-                .child(center)
-                .child(crate::el_scrollbar().id((key.clone(), "center-scrollbar"))
-                    .always(true).overlay(horizontal_handle));
-            div()
+            let row = div()
                 .flex()
                 .flex_row()
                 .w_full()
+                .when(height.is_some(), |el| el.flex_1().min_h_0())
                 .when_some(left, |el, left| el.child(left))
                 .child(center)
-                .when_some(right, |el, right| el.child(right))
+                .when_some(right, |el, right| el.child(right));
+            let horizontal_bar = div()
+                .w_full()
+                .h(crate::scrollbar::TRACK_SIZE)
+                .pr(px(OUTSIDE_SCROLLBAR_GUTTER))
+                .flex_none()
+                .child(
+                    crate::el_scrollbar()
+                        .id((key.clone(), "center-scrollbar"))
+                        .axis(gpui::Axis::Horizontal)
+                        .height(16.)
+                        .viewport_width_offset(left_width + right_width)
+                        .always(false)
+                        .overlay(horizontal_handle),
+                );
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .when(height.is_some(), |el| el.h_full())
+                .child(row)
+                .child(horizontal_bar)
                 .into_any_element()
         } else {
             let body_id = ElementId::NamedChild(Arc::new(key.clone()), "body".into());
@@ -3918,12 +4202,49 @@ impl<T: 'static> RenderOnce for Table<T> {
                 })
                 .scrollbar_width(px(0.))
                 .on_scroll(stop_table_vertical_scroll);
-                div().relative().flex().flex_col().min_h_0()
-                    .when(height.is_some(), |el| el.flex_1())
-                    .child(viewport)
-                    .child(crate::el_scrollbar().id((body_id, "chrome")).always(true)
-                        .overlay(virtual_scroll.0.borrow().base_handle.clone()))
-                    .into_any_element()
+                let frame = div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .when(height.is_some(), |el| el.flex_1());
+                if outside_scrollbar {
+                    frame
+                        .child(
+                            div()
+                                .pr(px(OUTSIDE_SCROLLBAR_GUTTER))
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .when(height.is_some(), |el| el.flex_1())
+                                .child(viewport),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right_0()
+                                .w(px(OUTSIDE_SCROLLBAR_GUTTER))
+                                .child(
+                                    crate::el_scrollbar()
+                                        .id((body_id, "chrome"))
+                                        .always(true)
+                                        .overlay(virtual_scroll.0.borrow().base_handle.clone()),
+                                ),
+                        )
+                        .into_any_element()
+                } else {
+                    frame
+                        .child(viewport)
+                        .child(
+                            crate::el_scrollbar()
+                                .id((body_id, "chrome"))
+                                .always(true)
+                                .overlay(virtual_scroll.0.borrow().base_handle.clone()),
+                        )
+                        .into_any_element()
+                }
             } else {
                 let body = div().flex().flex_col().w_full();
                 let body = if count == 0 {
@@ -3939,20 +4260,56 @@ impl<T: 'static> RenderOnce for Table<T> {
                     _ => body,
                 };
                 if height.is_some() || max_height.is_some() {
-                    let viewport = body.id(body_id.clone())
+                    let viewport = body
+                        .id(body_id.clone())
                         .overflow_y_scroll()
                         .restrict_scroll_to_axis()
                         .track_scroll(&static_scroll)
                         .scrollbar_width(px(0.))
                         .on_scroll(stop_table_vertical_scroll);
-                    div().relative().flex().flex_col().min_h_0()
-                        .when(height.is_some(), |el| el.flex_1())
-                        .child(viewport)
-                        .when(!outside_scrollbar, |el| el.child(
-                            crate::el_scrollbar().id((body_id, "chrome"))
-                                .always(true).overlay(static_scroll.clone()),
-                        ))
-                        .into_any_element()
+                    let frame = div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        .when(height.is_some(), |el| el.flex_1());
+                    if outside_scrollbar {
+                        frame
+                            .child(
+                                div()
+                                    .pr(px(OUTSIDE_SCROLLBAR_GUTTER))
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_col()
+                                    .when(height.is_some(), |el| el.flex_1())
+                                    .child(viewport),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .right_0()
+                                    .w(px(OUTSIDE_SCROLLBAR_GUTTER))
+                                    .child(
+                                        crate::el_scrollbar()
+                                            .id((body_id, "chrome"))
+                                            .always(true)
+                                            .overlay(static_scroll.clone()),
+                                    ),
+                            )
+                            .into_any_element()
+                    } else {
+                        frame
+                            .child(viewport)
+                            .child(
+                                crate::el_scrollbar()
+                                    .id((body_id, "chrome"))
+                                    .always(true)
+                                    .overlay(static_scroll.clone()),
+                            )
+                            .into_any_element()
+                    }
                 } else {
                     body.into_any_element()
                 }
@@ -4023,7 +4380,7 @@ impl<T: 'static> RenderOnce for Table<T> {
             .debug_selector(|| "table".into())
             .w_full()
             .flex()
-            .when(split, |el| el.flex_row().overflow_hidden())
+            .when(split, |el| el.flex_col().overflow_hidden())
             .when(!split, |el| el.flex_col())
             .role(gpui::Role::Table)
             .aria_row_count(count + usize::from(show_header) + usize::from(summary_on))
@@ -4303,6 +4660,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                 });
         }
         let mut table = table;
+        let outside_vertical = outside_scrollbar && (height.is_some() || max_height.is_some());
         // Split panes own their horizontal scrolling. A summary footer spans
         // the table outside the column panes, so keep it on the same full-width
         // layout as the header and body instead of the inner scroller.
@@ -4332,7 +4690,15 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .w_full()
                 .when(full_min_width > 0., |el| el.min_w(px(full_min_width)))
                 .when(height.is_some(), |el| el.h_full())
-                .when_some(header, |el, header| el.child(header))
+                .when_some(header, |el, header| {
+                    el.child(
+                        div()
+                            .w_full()
+                            .flex_none()
+                            .when(outside_vertical, |el| el.pr(px(OUTSIDE_SCROLLBAR_GUTTER)))
+                            .child(header),
+                    )
+                })
                 .child(body);
             let viewport = div()
                 .id(ElementId::NamedChild(
@@ -4350,22 +4716,37 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .track_scroll(&horizontal)
                 .child(content);
             table = table.child(
-                div().relative().w_full().min_w_0().flex().flex_col()
+                div()
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
                     .when(height.is_some(), |el| el.flex_1().min_h_0())
                     .child(viewport)
-                    .when(!outside_scrollbar, |el| el.child(
-                        crate::el_scrollbar().id((key.clone(), "horizontal-chrome"))
-                            .always(true).overlay(horizontal.clone()),
-                    ))
-                    .when(outside_scrollbar, |el| el.child(
-                        div().relative().w_full().h(crate::scrollbar::TRACK_SIZE)
-                            .child(
-                                crate::el_scrollbar().id((key.clone(), "horizontal-chrome"))
-                                    .always(true)
-                                    .height(16.)
-                                    .overlay(horizontal.clone()),
-                            ),
-                    )),
+                    .when(!outside_scrollbar, |el| {
+                        el.child(
+                            crate::el_scrollbar()
+                                .id((key.clone(), "horizontal-chrome"))
+                                .always(false)
+                                .overlay(horizontal.clone()),
+                        )
+                    })
+                    .when(outside_scrollbar, |el| {
+                        el.child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .h(crate::scrollbar::TRACK_SIZE)
+                                .child(
+                                    crate::el_scrollbar()
+                                        .id((key.clone(), "horizontal-chrome"))
+                                        .always(false)
+                                        .height(16.)
+                                        .overlay(horizontal.clone()),
+                                ),
+                        )
+                    }),
             );
         }
         if let Some(controls) = controls {
@@ -6165,6 +6546,57 @@ mod tests {
     }
 
     #[gpui::test]
+    fn horizontal_scrollbar_hover_target_covers_its_painted_track(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(320.))
+                    .child(fixed_table("horizontal-hover", false))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let position = gpui::point(px(200.), px(80.));
+        view.simulate_mouse_move(position, None, gpui::Modifiers::default());
+        view.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(-120.), px(0.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let region = view
+            .debug_bounds("scrollbar-region-h")
+            .expect("horizontal scrollbar region");
+        let track = view
+            .debug_bounds("scrollbar-track-h")
+            .expect("horizontal scrollbar track");
+        let thumb = view
+            .debug_bounds("scrollbar-thumb-h")
+            .expect("horizontal scrollbar thumb");
+        assert_eq!(track.origin, region.origin);
+        assert_eq!(track.size, region.size);
+        assert!(
+            thumb.center().y >= region.top() && thumb.center().y <= region.bottom(),
+            "the painted thumb must sit inside the hover target: {thumb:?} vs {region:?}"
+        );
+        view.simulate_mouse_move(thumb.center(), None, gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            view.debug_bounds("scrollbar-track-h").is_some(),
+            "hovering the painted thumb must keep the track visible"
+        );
+    }
+
+    #[gpui::test]
     fn fixed_panes_sync_vertical_scrolling(cx: &mut gpui::TestAppContext) {
         struct Harness;
         impl gpui::Render for Harness {
@@ -6337,19 +6769,25 @@ mod tests {
 
     #[gpui::test]
     fn fixed_left_column_keeps_fixed_height_detail_rows_aligned(cx: &mut gpui::TestAppContext) {
-        struct Harness;
+        struct Harness {
+            events: Rc<std::cell::RefCell<Vec<bool>>>,
+        }
         impl gpui::Render for Harness {
             fn render(
                 &mut self,
                 _: &mut Window,
                 _: &mut gpui::Context<Self>,
             ) -> impl IntoElement {
+                let events = self.events.clone();
                 div().w(px(300.)).child(
                     el_table(vec![("Alpha", 10), ("Beta", 20)])
                         .id("fixed-detail")
                         .row_key(|row: &(&'static str, usize)| row.1)
                         .columns_resizable(true)
                         .detail_height(80.)
+                        .on_row_expand(move |_, expanded, _, _| {
+                            events.borrow_mut().push(expanded);
+                        })
                         .expand_row(|row: &(&'static str, usize), index| {
                             div()
                                 .debug_selector(move || {
@@ -6372,7 +6810,11 @@ mod tests {
                 )
             }
         }
-        let (_, view) = cx.add_window_view(|_, _| Harness);
+        let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (_, view) = cx.add_window_view({
+            let events = events.clone();
+            move |_, _| Harness { events }
+        });
         view.simulate_resize(gpui::size(px(400.), px(400.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
         let fixed = view.debug_bounds("table-fixed-left").expect("fixed pane");
@@ -6382,8 +6824,46 @@ mod tests {
             .expect("detail toggle");
         view.simulate_click(toggle.center(), gpui::Modifiers::default());
         view.update(|window, cx| window.draw(cx).clear(cx));
+        let detail = view
+            .debug_bounds("table-row-detail-0")
+            .expect("expanded detail row");
+        assert!(
+            detail.size.width >= px(299.),
+            "detail must span every column: {}",
+            detail.size.width
+        );
         assert!(view.debug_bounds("fixed-detail-content-0").is_some());
+        assert_eq!(&*events.borrow(), &[true]);
         assert!(view.debug_bounds("table-fixed-center").is_some());
+
+        let left_cell = view.debug_bounds("table-cell-0-0").expect("fixed cell");
+        let center_cell = view.debug_bounds("table-cell-0-1").expect("center cell");
+        view.simulate_mouse_move(
+            gpui::point(px(180.), px(50.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        view.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(180.), px(50.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(-80.), px(0.))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(view.debug_bounds("table-cell-0-0"), Some(left_cell));
+        assert!(
+            view.debug_bounds("table-cell-0-1")
+                .is_some_and(|cell| cell.left() < center_cell.left()),
+            "center cells share the horizontal offset while the fixed cell stays put"
+        );
+        assert_eq!(
+            view.debug_bounds("table-row-detail-0")
+                .expect("detail row")
+                .size
+                .width,
+            detail.size.width
+        );
     }
 
     #[gpui::test]
