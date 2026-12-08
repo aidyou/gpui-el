@@ -1034,6 +1034,8 @@ impl RenderOnce for Drawer {
                     div()
                         .id(child_id("body"))
                         .debug_selector(|| "drawer-body".into())
+                        .flex()
+                        .flex_col()
                         .flex_1()
                         .min_h_0()
                         .p(px(body_padding))
