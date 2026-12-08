@@ -2034,11 +2034,14 @@ impl RenderOnce for Chart {
         }
         let empty = || {
             div()
+                .debug_selector(|| "native-chart-empty".into())
                 .h(px(height))
                 .w_full()
                 .flex()
                 .justify_center()
                 .items_center()
+                .text_size(px(tokens::font_size::EXTRA_SMALL))
+                .text_color(colors.text_placeholder)
                 .child(empty_text.clone())
         };
 
@@ -3049,6 +3052,37 @@ mod tests {
             .expect("empty pie placeholder");
         assert!(ring.size.width >= px(48.));
         assert_eq!(ring.size.width, ring.size.height);
+    }
+
+    #[gpui::test]
+    fn empty_line_and_bar_charts_show_a_placeholder(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, line) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_line_chart()
+                    .height(180.)
+                    .labels(["A"])
+                    .empty_text("No data")
+            })
+        });
+        line.simulate_resize(size(px(420.), px(320.)));
+        line.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(line.debug_bounds("native-chart-empty").is_some());
+
+        let (_, bar) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_bar_chart()
+                    .height(180.)
+                    .labels(["A"])
+                    .empty_text("No data")
+            })
+        });
+        bar.simulate_resize(size(px(420.), px(320.)));
+        bar.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(bar.debug_bounds("native-chart-empty").is_some());
     }
 
     #[gpui::test]
