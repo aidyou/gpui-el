@@ -9,7 +9,6 @@ macro_rules! copy_fields {
         #[serde(deny_unknown_fields)]
         pub(crate) struct Copy {
             $(pub(crate) $field: String,)+
-            pub(crate) icon_tabler_categories: std::collections::BTreeMap<String, String>,
         }
     };
 }

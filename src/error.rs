@@ -15,6 +15,8 @@ pub enum Error {
     Font(Box<dyn std::error::Error + Send + Sync>),
     /// The platform rejected a window creation request.
     Window(Box<dyn std::error::Error + Send + Sync>),
+    /// A custom icon pack was rejected during registration.
+    IconPack(String),
 }
 
 impl Error {
@@ -25,6 +27,10 @@ impl Error {
     pub(crate) fn window(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         Self::Window(error.into())
     }
+
+    pub(crate) fn icon_pack(message: impl Into<String>) -> Self {
+        Self::IconPack(message.into())
+    }
 }
 
 impl fmt::Display for Error {
@@ -32,6 +38,7 @@ impl fmt::Display for Error {
         match self {
             Self::Font(error) => write!(f, "the text system rejected the font: {error}"),
             Self::Window(error) => write!(f, "the platform rejected the window: {error}"),
+            Self::IconPack(message) => write!(f, "the custom icon pack is invalid: {message}"),
         }
     }
 }
@@ -40,6 +47,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Font(error) | Self::Window(error) => Some(error.as_ref()),
+            Self::IconPack(_) => None,
         }
     }
 }

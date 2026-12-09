@@ -15,8 +15,11 @@ fn env_path(name: &str) -> io::Result<PathBuf> {
 }
 
 fn main() -> io::Result<()> {
-    let dir = Path::new("src/icons/element-plus");
     println!("cargo:rerun-if-changed=build.rs");
+    if env::var_os("CARGO_FEATURE_ICONS_ELEMENT_PLUS").is_none() {
+        return Ok(());
+    }
+    let dir = Path::new("src/icons/element-plus");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut names = Vec::new();
     for entry in fs::read_dir(dir)? {

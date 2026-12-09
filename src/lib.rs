@@ -26,19 +26,22 @@
 //! this includes a working graphics backend, FreeType, and the X11/Wayland
 //! libraries used by the selected backend.
 //!
-//! `el_icon("Plus").size(16.0)` uses the bundled Element Plus SVGs by default.
-//! Configure the locale, icon pack, and optional font bytes once on startup:
+//! `el_icon("Plus").size(16.0)` uses the bundled Element Plus SVGs when the
+//! `icons-element-plus` feature is enabled. Configure the locale, icon pack,
+//! and optional font bytes once on startup:
 //!
 //! ```
 //! use gpui_el::{IconPack, Locale, el_init};
 //! # fn configure(cx: &mut gpui::App) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-//! el_init!(cx, locale: Locale::SimplifiedChinese, icons: IconPack::Tabler)?;
+//! el_init!(cx, locale: Locale::SimplifiedChinese, icons: IconPack::ElementPlus)?;
 //! # Ok(())
 //! # }
 //! ```
 //!
 //! `Icon::from_pack` overrides the preference for one icon. Use
-//! `register_icon_font` and `Icon::from_font` for application-supplied glyphs.
+//! `register_icon_pack` with `IconPack::Custom` for an application SVG bundle,
+//! `register_icon_font_pack` with `IconPack::CustomFont` for an application
+//! icon font, and `register_icon_font` with `Icon::from_font` for one glyph.
 //!
 //! A Link reports activation through `onclick` and optionally opens an URL
 //! through the platform handler:
@@ -345,7 +348,9 @@ pub use form::{
     FormState, FormValidateTrigger, el_form, el_form_item,
 };
 pub use grid::{Col, ColSpec, Row, RowAlign, RowJustify, el_col, el_row};
-pub use icon::{Icon, IconPack, el_icon, register_icon_font};
+pub use icon::{
+    Icon, IconPack, el_icon, register_icon_font, register_icon_font_pack, register_icon_pack,
+};
 pub use image::{Image, ImageFit, el_image};
 pub use infinite_scroll::{InfiniteScroll, el_infinite_scroll};
 pub use input::{Input, InputRadius, InputSize, InputState, el_input};
@@ -448,6 +453,7 @@ pub fn init(
                     .collect(),
             )
             .map_err(Error::font)?;
+        icon::remember_fonts(fonts);
     }
     icons.set(cx);
     locale.set(cx);

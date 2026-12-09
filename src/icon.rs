@@ -12,9 +12,19 @@ use gpui::{
 };
 use ttf_parser::OutlineBuilder;
 
+#[cfg(feature = "icons-element-plus")]
 include!(concat!(env!("OUT_DIR"), "/element_plus_icons.rs"));
+#[cfg(not(feature = "icons-element-plus"))]
+static ELEMENT_PLUS: &[(&str, &[u8])] = &[];
 
-type SvgCatalog = BTreeMap<&'static str, (&'static str, &'static [u8])>;
+type CustomCatalog = BTreeMap<&'static str, &'static [u8]>;
+static CUSTOM_ICONS: OnceLock<CustomCatalog> = OnceLock::new();
+
+struct FontPack {
+    family: SharedString,
+    glyphs: BTreeMap<&'static str, char>,
+}
+static CUSTOM_FONT: OnceLock<FontPack> = OnceLock::new();
 
 static REGISTERED_FONTS: OnceLock<Mutex<BTreeMap<String, &'static [u8]>>> = OnceLock::new();
 type GlyphSvgCache = BTreeMap<(String, char), Arc<[u8]>>;
@@ -28,18 +38,72 @@ fn element_plus(name: &str) -> Option<&'static [u8]> {
         .map(|(_, bytes)| *bytes)
 }
 
-fn tabler_icons() -> &'static SvgCatalog {
-    static ICONS: OnceLock<SvgCatalog> = OnceLock::new();
-    ICONS.get_or_init(|| {
-        include_str!("icons/tabler/icons.tsv")
-            .lines()
-            .filter_map(|line| {
-                let (name, rest) = line.split_once('\t')?;
-                let (category, svg) = rest.split_once('\t')?;
-                Some((name, (category, svg.as_bytes())))
-            })
-            .collect()
-    })
+/// Registers one application-supplied icon catalog for [`IconPack::Custom`].
+///
+/// The catalog is static data, so callers can point it at `include_bytes!`
+/// entries from a generated bundle. Registration succeeds once per process;
+/// empty names/data and duplicate names are rejected.
+pub fn register_icon_pack(icons: &'static [(&'static str, &'static [u8])]) -> crate::Result<()> {
+    let mut catalog = CustomCatalog::new();
+    for &(name, svg) in icons {
+        if name.is_empty() || svg.is_empty() {
+            return Err(crate::Error::icon_pack(
+                "icon names and SVG data must not be empty",
+            ));
+        }
+        if catalog.insert(name, svg).is_some() {
+            return Err(crate::Error::icon_pack(format!(
+                "duplicate icon name: {name}"
+            )));
+        }
+    }
+    CUSTOM_ICONS
+        .set(catalog)
+        .map_err(|_| crate::Error::icon_pack("a custom icon pack is already registered"))
+}
+
+/// Registers names for an application-supplied icon font for
+/// [`IconPack::CustomFont`].
+///
+/// `family` must match the font's internal family name, and the font must
+/// already be installed or registered with [`register_icon_font`] (or the
+/// `fonts` argument of [`crate::init`]). Names are normalized like SVG names,
+/// so register kebab-case names such as `app-icon`. Registration succeeds once
+/// per process; empty names, duplicate names, and an empty family are rejected.
+pub fn register_icon_font_pack(
+    family: impl Into<SharedString>,
+    icons: &'static [(&'static str, char)],
+) -> crate::Result<()> {
+    let family = family.into();
+    if family.is_empty() {
+        return Err(crate::Error::icon_pack(
+            "the icon font family must not be empty",
+        ));
+    }
+    if icons.is_empty() {
+        return Err(crate::Error::icon_pack(
+            "the icon font pack must contain at least one icon",
+        ));
+    }
+    let mut glyphs = BTreeMap::new();
+    for &(name, glyph) in icons {
+        if name.is_empty() {
+            return Err(crate::Error::icon_pack("icon names must not be empty"));
+        }
+        if glyph == '\0' {
+            return Err(crate::Error::icon_pack(format!(
+                "icon {name} has an empty glyph"
+            )));
+        }
+        if glyphs.insert(name, glyph).is_some() {
+            return Err(crate::Error::icon_pack(format!(
+                "duplicate icon name: {name}"
+            )));
+        }
+    }
+    CUSTOM_FONT
+        .set(FontPack { family, glyphs })
+        .map_err(|_| crate::Error::icon_pack("a custom icon font pack is already registered"))
 }
 
 /// Creates a named icon using the application-wide pack. Accepts Element Plus
@@ -75,16 +139,22 @@ fn normalized_name(name: SharedString) -> SharedString {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum IconPack {
+    /// Bundled Element Plus icons, available with the `icons-element-plus` feature.
     #[default]
     ElementPlus,
-    Tabler,
+    /// Icons registered by the application with [`register_icon_pack`].
+    Custom,
+    /// Named glyphs registered by the application with
+    /// [`register_icon_font_pack`] and rendered from an icon font.
+    CustomFont,
 }
 
 impl Global for IconPack {}
 
 impl IconPack {
     /// Sets the application-wide preference and refreshes existing windows.
-    /// Both packs use bundled SVGs and require no font registration.
+    /// Bundled SVG packs need no registration; [`Self::Custom`] and
+    /// [`Self::CustomFont`] need the matching registration first.
     pub fn set(self, cx: &mut App) {
         cx.set_global(self);
         cx.refresh_windows();
@@ -94,46 +164,38 @@ impl IconPack {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
 
-    /// All names in this pack, sorted alphabetically. Tabler's filled variants
-    /// use the `-filled` suffix, e.g. `heart-filled`.
-    pub fn names(self) -> impl Iterator<Item = &'static str> {
-        let element_plus =
-            (self == Self::ElementPlus).then(|| ELEMENT_PLUS.iter().map(|(name, _)| *name));
-        let tabler = (self == Self::Tabler).then(|| tabler_icons().keys().copied());
-        element_plus
-            .into_iter()
-            .flatten()
-            .chain(tabler.into_iter().flatten())
-    }
-
-    /// Official category for a canonical Tabler name, including filled variants.
-    /// Returns `None` for unknown names and packs without embedded categories.
-    pub fn category(self, name: &str) -> Option<&'static str> {
+    /// All names in this pack, sorted alphabetically. Element Plus names are
+    /// empty when the `icons-element-plus` feature is disabled; custom pack
+    /// names are empty until the matching registration succeeds.
+    pub fn names(self) -> Box<dyn Iterator<Item = &'static str>> {
         match self {
-            Self::Tabler => tabler_icons().get(name).map(|(category, _)| *category),
-            Self::ElementPlus => None,
+            Self::ElementPlus => Box::new(ELEMENT_PLUS.iter().map(|(name, _)| *name)),
+            Self::Custom => Box::new(
+                CUSTOM_ICONS
+                    .get()
+                    .into_iter()
+                    .flat_map(|icons| icons.keys().copied()),
+            ),
+            Self::CustomFont => Box::new(
+                CUSTOM_FONT
+                    .get()
+                    .into_iter()
+                    .flat_map(|pack| pack.glyphs.keys().copied()),
+            ),
         }
     }
-}
 
-// Shared names follow Element Plus; keep equivalents explicit rather than swapping raw codepoints.
-fn tabler_equivalent(name: &str) -> &str {
-    match name {
-        "close" => "x",
-        "arrow-down" => "chevron-down",
-        "arrow-up" => "chevron-up",
-        "arrow-left" => "chevron-left",
-        "arrow-right" => "chevron-right",
-        "document-copy" => "copy",
-        "setting" => "settings",
-        "warning" => "alert-circle",
-        _ => name,
+    /// Packs in this crate carry no category metadata.
+    pub fn category(self, _name: &str) -> Option<&'static str> {
+        None
     }
 }
 
 /// Registers an application-supplied icon font once during GPUI startup.
-/// The family passed to [`Icon::from_font`] must match the font's internal name.
-/// A rejected font is reported as [`crate::Error::Font`].
+/// The family passed to [`Icon::from_font`] must match the font's internal
+/// name. Use [`register_icon_font_pack`] to make the same font addressable by
+/// name through [`el_icon`] and [`IconPack::CustomFont`]. A rejected font is
+/// reported as [`crate::Error::Font`].
 pub fn register_icon_font(cx: &App, bytes: &'static [u8]) -> crate::Result<()> {
     cx.text_system()
         .add_fonts(vec![Cow::Borrowed(bytes)])
@@ -167,6 +229,13 @@ fn remember_icon_font(bytes: &'static [u8]) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for name in names {
         fonts.insert(name, bytes);
+    }
+}
+
+/// Keeps startup fonts available to the transformed-glyph SVG renderer.
+pub(crate) fn remember_fonts(fonts: &[&'static [u8]]) {
+    for &bytes in fonts {
+        remember_icon_font(bytes);
     }
 }
 
@@ -221,7 +290,8 @@ impl Icon {
     }
 
     /// Resolves a kebab-case name using the app preference, then Element Plus.
-    /// An unknown name reserves space without drawing a glyph.
+    /// Custom font names resolve to their registered glyph; an unknown name
+    /// reserves space without drawing a glyph.
     pub fn named(name: impl Into<SharedString>) -> Self {
         Self::with_source(Source::Named(normalized_name(name.into()), None))
     }
@@ -291,20 +361,27 @@ impl Icon {
 
 fn resolve_named(name: &str, explicit: Option<IconPack>, cx: &App) -> Option<Source> {
     let pack = explicit.unwrap_or_else(|| IconPack::current(cx));
-    if pack == IconPack::Tabler {
-        let key = if explicit.is_some() {
-            name
-        } else {
-            tabler_equivalent(name)
-        };
-        if let Some(&(_, svg)) = tabler_icons().get(key) {
-            return Some(Source::Svg(svg));
-        }
-        if explicit.is_some() {
-            return None;
-        }
+    let source = match pack {
+        IconPack::ElementPlus => element_plus(name).map(Source::Svg),
+        IconPack::Custom => CUSTOM_ICONS
+            .get()
+            .and_then(|icons| icons.get(name).copied())
+            .map(Source::Svg),
+        IconPack::CustomFont => CUSTOM_FONT.get().and_then(|pack| {
+            pack.glyphs
+                .get(name)
+                .copied()
+                .map(|glyph| Source::Glyph(glyph, Some(pack.family.clone())))
+        }),
+    };
+    if source.is_some() {
+        return source;
     }
-    element_plus(name).map(Source::Svg)
+    // Keep the built-in component icons visible when a custom pack omits them.
+    if explicit.is_none() && pack != IconPack::ElementPlus {
+        return element_plus(name).map(Source::Svg);
+    }
+    None
 }
 
 #[derive(Default)]
@@ -529,81 +606,71 @@ mod tests {
     #[gpui::test]
     fn app_preference_updates_named_icons_but_not_explicit_packs(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
-            let is_svg = |actual, expected| {
-                matches!(actual, Some(Source::Svg(bytes)) if Some(bytes) == expected)
-            };
-            let tabler = |name| tabler_icons().get(name).map(|(_, bytes)| *bytes);
             assert_eq!(IconPack::current(cx), IconPack::ElementPlus);
-            assert!(is_svg(resolve_named("plus", None, cx), element_plus("plus")));
-            IconPack::Tabler.set(cx);
-            assert!(is_svg(resolve_named("close", None, cx), tabler("x")));
-            assert!(is_svg(resolve_named("circle-close", None, cx), element_plus("circle-close")));
-            assert!(is_svg(
-                resolve_named("plus", Some(IconPack::ElementPlus), cx),
-                element_plus("plus")
-            ));
-            // Cover names that previously required supplementary-plane font codepoints,
-            // plus the newly supported filled variant.
-            for name in ["acorn", "message-spark", "play-card-star", "heart-filled"] {
+            #[cfg(feature = "icons-element-plus")]
+            {
+                let is_svg = |actual, expected| {
+                    matches!(actual, Some(Source::Svg(bytes)) if Some(bytes) == expected)
+                };
                 assert!(is_svg(
-                    resolve_named(name, Some(IconPack::Tabler), cx),
-                    tabler(name)
+                    resolve_named("plus", None, cx),
+                    element_plus("plus")
+                ));
+                assert!(is_svg(
+                    resolve_named("close", Some(IconPack::ElementPlus), cx),
+                    element_plus("close")
                 ));
             }
-            assert!(resolve_named("circle-close", Some(IconPack::Tabler), cx).is_none());
             assert!(resolve_named("not-an-icon", None, cx).is_none());
         });
     }
 
     #[test]
-    fn embedded_tabler_catalog_has_every_vector_and_category() {
-        let icons = tabler_icons();
-        assert_eq!(icons.len(), 6545);
-        let mut filled = 0;
-        let mut categories = std::collections::BTreeSet::new();
-        let renderer = gpui::SvgRenderer::new(Arc::new(()));
-        for (&name, &(category, bytes)) in icons {
-            let image = renderer
-                .render_single_frame(bytes, 1.)
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
-            assert!(
-                image
-                    .as_bytes(0)
-                    .unwrap()
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel[3] != 0),
-                "{name} rasterized to an empty image"
-            );
-            let svg = std::str::from_utf8(bytes).unwrap();
-            assert!(
-                svg.starts_with("<svg ") && svg.ends_with("</svg>"),
-                "{name}"
-            );
-            assert!(svg.contains("viewBox=\"0 0 24 24\""), "{name}");
-            assert!(
-                !svg.contains("<text") && svg.contains("currentColor"),
-                "{name}"
-            );
-            assert!(!category.is_empty(), "{name}");
-            categories.insert(category);
-            if let Some(outline) = name.strip_suffix("-filled") {
-                filled += 1;
-                assert_eq!(IconPack::Tabler.category(outline), Some(category));
-            }
-        }
-        assert_eq!(categories.len(), 41);
-        assert_eq!(filled, 1054);
+    fn custom_pack_registers_and_resolves() {
+        static CUSTOM: &[u8] =
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>"#;
+        static PACK: &[(&str, &[u8])] = &[("app-icon", CUSTOM)];
+        register_icon_pack(PACK).unwrap();
         assert_eq!(
-            IconPack::Tabler.category("message-spark"),
-            Some("Communication")
+            CUSTOM_ICONS
+                .get()
+                .and_then(|icons| icons.get("app-icon").copied()),
+            Some(CUSTOM)
         );
-        assert_eq!(IconPack::Tabler.category("not-an-icon"), None);
+        assert_eq!(IconPack::Custom.names().count(), 1);
+        assert!(register_icon_pack(PACK).is_err());
     }
 
+    #[gpui::test]
+    fn font_pack_registers_and_resolves(cx: &mut gpui::TestAppContext) {
+        static ICONS: &[(&str, char)] = &[("chat", '\u{e001}')];
+        assert!(register_icon_font_pack("", ICONS).is_err());
+        assert!(register_icon_font_pack("Example Icons", &[]).is_err());
+        assert!(register_icon_font_pack("Example Icons", &[("", 'a')]).is_err());
+        assert!(register_icon_font_pack("Example Icons", &[("chat", '\0')]).is_err());
+        assert!(register_icon_font_pack("Example Icons", &[("chat", 'a'), ("chat", 'b')]).is_err());
+        register_icon_font_pack("Example Icons", ICONS).unwrap();
+        assert!(register_icon_font_pack("Other", ICONS).is_err());
+        assert_eq!(IconPack::CustomFont.names().collect::<Vec<_>>(), ["chat"]);
+        cx.update(|cx| {
+            IconPack::CustomFont.set(cx);
+            assert!(matches!(
+                resolve_named("chat", None, cx),
+                Some(Source::Glyph('\u{e001}', Some(family)))
+                    if family.as_ref() == "Example Icons"
+            ));
+            #[cfg(feature = "icons-element-plus")]
+            assert!(matches!(
+                resolve_named("plus", None, cx),
+                Some(Source::Svg(_))
+            ));
+            assert!(resolve_named("missing", Some(IconPack::CustomFont), cx).is_none());
+        });
+    }
+
+    #[cfg(feature = "icons-element-plus")]
     #[test]
-    fn embedded_catalogs_and_aliases_are_available() {
+    fn embedded_element_plus_catalog_is_available() {
         assert_eq!(IconPack::ElementPlus.names().count(), 293);
         for name in IconPack::ElementPlus.names() {
             assert!(
@@ -611,7 +678,6 @@ mod tests {
                 "SVG index cannot resolve {name}"
             );
         }
-        assert_eq!(IconPack::Tabler.names().count(), 6545);
         for name in [
             "plus",
             "close",
@@ -622,7 +688,6 @@ mod tests {
             "arrow-down",
         ] {
             assert!(element_plus(name).is_some());
-            assert!(tabler_icons().contains_key(tabler_equivalent(name)));
         }
     }
 

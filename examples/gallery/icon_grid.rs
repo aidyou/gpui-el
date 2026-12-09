@@ -209,7 +209,7 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div().w(px(510.)).child(IconGrid::new(
                     "probe",
-                    IconPack::Tabler,
+                    IconPack::ElementPlus,
                     Rc::from(NAMES),
                     0..4,
                     GridMetrics::for_viewport(768.),

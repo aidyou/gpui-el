@@ -51,6 +51,7 @@ cargo run --example gallery
 - [组件索引](api/references/index.md)：按类别寻找组件，并直接进入对应的 Markdown 参考页。
 - [Skill 入口](api/SKILL.md)：让 AI 从 `SKILL.md` 开始，仅加载当前任务所需的 `references/` 文件。支持本地 Agent Skills 的客户端可按其规则安装整个目录（如要求目录名与 `name` 相同，将 `api/` 复制为 `gpui-el/`，保留目录结构）；不支持 Skill 的工具也能直接读这些 Markdown。
 - [公开 Rust 导出](src/lib.rs) 是签名和默认值的最终依据。常用入口：[应用初始化](api/references/application.md)、[胶囊选项](api/references/capsule.md)、[设置列表](api/references/settings-list.md)、[树](api/references/tree.md)、[文件选择](api/references/file-picker.md)。
+- [图标打包站](icon-packager/README.md)：浏览 Phosphor Regular（v2.1.1）/ Lucide（v1.89.0）/ Iconoir（v7.12.2），收藏并导出 `icons.rs`、`icons.tsv` 和 SVG。
 
 ### ChatSpeed GPUI 接入
 

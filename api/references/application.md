@@ -36,15 +36,16 @@ use gpui_el::{IconPack, Locale, el_init};
 el_init!(
     cx,
     locale: Locale::SimplifiedChinese,
-    icons: IconPack::Tabler,
+    icons: IconPack::ElementPlus,
     fonts: [include_bytes!("assets/ui.ttf")]
 )?;
 ```
 
 ## `init` and `el_init!`
 
-- `init` adds the supplied font bytes to the platform text system, sets the
-  global `IconPack`, then sets the global `Locale`.
+- `init` adds the supplied font bytes to the platform text system, remembers
+  them for transformed glyphs, sets the global `IconPack`, then sets the global
+  `Locale`.
 - The font step runs first. If the platform rejects a font, `init` returns
   `Error::Font` and does not apply the icon pack or locale.
 - An empty `fonts` slice skips font registration.
@@ -158,32 +159,48 @@ components. These values are constants, not theme fields.
 
 ## `IconPack`
 
-Both built-in packs ship as embedded SVGs and need no font registration.
+`IconPack` selects the named source used by `el_icon`. Element Plus is bundled
+only when the `icons-element-plus` feature is enabled; `Custom` uses the SVG
+catalog registered by the application, and `CustomFont` maps names to glyphs in
+a registered icon font.
 
 ```rust
 pub enum IconPack {
-    ElementPlus, // default
-    Tabler,
+    ElementPlus, // `icons-element-plus` feature
+    Custom,      // register_icon_pack(...)
+    CustomFont,  // register_icon_font_pack(...)
 }
 ```
 
 `IconPack` is `#[non_exhaustive]`; match it with a wildcard arm.
 
 ```rust
-use gpui_el::{Icon, IconPack, el_icon};
+use gpui_el::{
+    Icon, IconPack, el_icon, register_icon_font, register_icon_font_pack, register_icon_pack,
+};
 
 let default_icon = el_icon("Plus");
-let tabler_icon = Icon::from_pack(IconPack::Tabler, "plus");
+let explicit = Icon::from_pack(IconPack::ElementPlus, "Plus");
+register_icon_pack(APP_ICONS)?;
+IconPack::Custom.set(cx);
+let custom = el_icon("app-icon");
+
+register_icon_font(cx, APP_FONT)?;
+register_icon_font_pack("App Icons", APP_GLYPHS)?;
+IconPack::CustomFont.set(cx);
+let font = el_icon("app-chat");
 ```
 
 | API | Behavior |
 | --- | --- |
 | `IconPack::set(cx: &mut App)` | Installs the application-wide preference and refreshes windows. |
 | `IconPack::current(cx: &App) -> IconPack` | Returns the installed pack, or `ElementPlus`. |
-| `IconPack::names(self)` | Iterates all names in the pack, alphabetically. Tabler filled variants use the `-filled` suffix. |
-| `IconPack::category(self, name: &str)` | Returns the official category for a Tabler name; `None` for unknown names or Element Plus. |
+| `IconPack::names(self)` | Iterates all names in the pack, alphabetically. Element Plus names are empty without the feature; custom names are empty until registration. |
+| `IconPack::category(self, name: &str)` | Returns embedded category metadata; the bundled packs currently return `None`. |
 | `el_icon(name)` | Resolves through the current pack, then Element Plus. Accepts `ArrowDown`, `arrow-down`, and other kebab-case aliases. |
-| `Icon::from_pack(pack, name)` | Ignores the application preference and uses the named pack. Use the target pack's canonical name; explicit Tabler lookups do not apply the Element Plus alias table. |
+| `Icon::from_pack(pack, name)` | Ignores the application preference and uses the named pack with its exact normalized name; no fallback. |
+| `register_icon_pack(icons)` | Registers static `(name, svg)` pairs once; invalid or duplicate names return `Error::IconPack`. |
+| `register_icon_font_pack(family, icons)` | Registers static `(name, char)` pairs for a font family once; invalid or duplicate names return `Error::IconPack`. |
 | `Icon::from_font(family, glyph)` | Uses a registered or installed font family. |
 | `register_icon_font(cx: &App, bytes: &'static [u8]) -> Result<()>` | Registers icon-font bytes once at startup; the family must match the font's internal name. A rejected font is `Error::Font`. |
 | `Icon::from_svg(bytes)` | Uses embedded SVG bytes directly. |
@@ -196,6 +213,7 @@ Unknown names reserve layout space but draw nothing; they never panic.
 pub enum Error {
     Font(Box<dyn std::error::Error + Send + Sync>),
     Window(Box<dyn std::error::Error + Send + Sync>),
+    IconPack(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -205,6 +223,8 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
   `register_icon_font`.
 - `Error::Window` covers rejected window creation from `DialogWindow::open`
   and `MessageBox::open_window`.
+- `Error::IconPack` covers invalid or duplicate names and repeated registration
+  from `register_icon_pack` and `register_icon_font_pack`.
 - `Error` is `#[non_exhaustive]`; match with a wildcard arm.
 - `From<Box<dyn Error + Send + Sync>>` maps into `Error::Font`, so `?` works
   with boxed errors in setup code.
@@ -219,7 +239,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 | `FeedbackType` | `Primary`, `Info` (default), `Success`, `Warning`, `Error` | Alert, Message, Notification, and Result semantics; serialized as snake_case. |
 | `FeedbackEffect` | `Light` (default), `Dark` | Alert color treatment. |
 | `ResultType` | Alias of `FeedbackType` | `ResultView` semantic kind. |
-| `Error` / `Result` | Setup failures / result alias | `init`, `register_icon_font`, `DialogWindow::open`, `MessageBox::open_window`. |
+| `Error` / `Result` | Setup failures / result alias | `init`, `register_icon_font`, `register_icon_pack`, `register_icon_font_pack`, `DialogWindow::open`, `MessageBox::open_window`. |
 
 `ResultView` is named to avoid colliding with the `Result` error alias. It is
 created with `el_result()` or `ResultView::new()`, and its kind helpers are
@@ -252,8 +272,9 @@ in-window registry.
 - `Theme::current`'s appearance-derived fallback is not installed globally;
   call `Theme::set` if the host needs a stable application-wide theme.
 - `el_init!` cannot infer `Locale` or `IconPack`; pass both explicitly.
-- Icon packs are fixed at compile time. There is no runtime pack registration
-  beyond `register_icon_font`.
+- Icon names and glyph maps are registered at runtime once per process; the
+  bundled Element Plus SVGs remain compile-time feature-gated. Register custom
+  SVG or font packs before selecting them.
 - `SemanticColors` and `tokens` are the intended public styling surface.
   Several lower-level color helpers in `Theme` are crate-private.
 
@@ -262,7 +283,7 @@ in-window registry.
 - [src/lib.rs](../../src/lib.rs) (`init`, `el_init!`, reexports)
 - [src/locale.rs](../../src/locale.rs)
 - [src/theme.rs](../../src/theme.rs) (`Theme`, `SemanticColors`, `tokens`)
-- [src/icon.rs](../../src/icon.rs) (`IconPack`, `register_icon_font`)
+- [src/icon.rs](../../src/icon.rs) (`IconPack`, `register_icon_font`, `register_icon_pack`, `register_icon_font_pack`)
 - [src/error.rs](../../src/error.rs)
 - [src/result.rs](../../src/result.rs) (`ResultView`)
 - [src/feedback.rs](../../src/feedback.rs)

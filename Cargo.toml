@@ -22,6 +22,14 @@ include = [
     "/build.rs",
 ]
 
+[features]
+default = []
+icons-element-plus = []
+
+[[example]]
+name = "gallery"
+required-features = ["icons-element-plus"]
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui = { package = "gpui-fast", version = "=0.1.17" }

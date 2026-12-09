@@ -243,6 +243,7 @@ mod tests {
         assert_eq!(FeedbackType::default(), FeedbackType::Info);
         assert_eq!(FeedbackType::Success.icon(), "success-filled");
         assert_eq!(FeedbackType::Error.icon(), "circle-close-filled");
+        #[cfg(feature = "icons-element-plus")]
         for kind in [
             FeedbackType::Primary,
             FeedbackType::Info,

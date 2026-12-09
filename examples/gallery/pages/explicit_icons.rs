@@ -7,5 +7,4 @@ pub(super) fn explicit_icons() -> Space {
     row()
         .child(el_icon("Plus").size(24.))
         .child(Icon::from_pack(IconPack::ElementPlus, "Plus").size(24.))
-        .child(Icon::from_pack(IconPack::Tabler, "plus").size(24.))
 }

@@ -51,6 +51,7 @@ The bilingual gallery has interactive demos, copyable Rust snippets and API/even
 - [Component index](api/references/index.md): find the Markdown reference for the component you need.
 - [Skill entry point](api/SKILL.md): read this first, then load only the relevant files under `references/`. To install it in a client that supports local Agent Skills, follow that client's instructions; if it requires a directory matching the skill name, copy `api/` as `gpui-el/` with its structure intact. The same Markdown works without a skill loader.
 - [Public Rust exports](src/lib.rs) are the starting point for exact signatures and defaults. Useful references: [application setup](api/references/application.md), [CapsuleSegments](api/references/capsule.md), [SettingsList](api/references/settings-list.md), [Tree](api/references/tree.md), and [FilePicker](api/references/file-picker.md).
+- [Icon packager](icon-packager/README.md): browse Phosphor Regular (v2.1.1), Lucide (v1.89.0), and Iconoir (v7.12.2), favorite icons, and export `icons.rs`, `icons.tsv`, and SVGs.
 
 ### Integrating with ChatSpeed GPUI
 

@@ -20,15 +20,15 @@ const INIT: &[Row] = &[
     ),
     (
         "icons",
-        "IconPack · ElementPlus / Tabler",
-        "Choose the default icon pack; Element Plus if not configured.",
-        "设置默认图标库；未设置时为 Element Plus。",
+        "IconPack · ElementPlus / Custom / CustomFont",
+        "Choose the default icon pack; Element Plus (feature `icons-element-plus`), a registered SVG pack, or a registered icon-font pack.",
+        "设置默认图标库；Element Plus（需 `icons-element-plus` feature）、已注册的 SVG 包或已注册的图标字体包。",
     ),
     (
         "fonts",
         "[&'static [u8]] · []",
-        "Optional embedded font files. Uses the family name stored in the font.",
-        "可选的嵌入字体文件；使用字体文件内部的字族名。",
+        "Optional embedded font files. Uses the family name stored in the font and keeps outlines for transformed glyphs.",
+        "可选的嵌入字体文件；使用字体文件内部的字族名，并为旋转字形保留真实轮廓。",
     ),
     (
         "Theme::colors",
@@ -175,20 +175,32 @@ const ICON: &[Row] = &[
     (
         "IconPack::set, current, names",
         "() / IconPack / Iterator",
-        "Set, read or enumerate a built-in pack.",
-        "设置、读取或枚举内置图库中的名称。",
+        "Set, read or enumerate the selected pack.",
+        "设置、读取或枚举所选图库中的名称。",
     ),
     (
         "IconPack::category",
         "&str → Option<&'static str>",
-        "Read the official category for a Tabler icon name.",
-        "读取 Tabler 图标名称对应的官方分类。",
+        "Read embedded pack category metadata; bundled packs currently return None.",
+        "读取包内置分类元数据；当前内置包返回 None。",
+    ),
+    (
+        "register_icon_pack",
+        "&'static [(name, svg)] → Result",
+        "Register an application SVG bundle for IconPack::Custom once at startup.",
+        "启动时注册供 IconPack::Custom 使用的自定义 SVG 包。",
+    ),
+    (
+        "register_icon_font_pack",
+        "(family, &'static [(name, char)]) → Result",
+        "Register name → glyph pairs for IconPack::CustomFont after the font bytes.",
+        "注册字体后，为 IconPack::CustomFont 注册名称到 glyph 的映射。",
     ),
     (
         "register_icon_font",
         "&App, &'static [u8] → Result",
-        "Register custom font bytes at startup.",
-        "启动时注册自定义字体文件。",
+        "Register custom font bytes at startup; pair with a font pack for el_icon.",
+        "启动时注册自定义字体文件；配合字体包后可由 el_icon 按名称使用。",
     ),
 ];
 const AVATAR: &[Row] = &[

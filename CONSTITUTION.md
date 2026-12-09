@@ -138,8 +138,8 @@ el_button().label("确定").round().small().font_size(13.0);
 
 ### 5.4 图标资源与选择
 
-- 默认使用 Element Plus 官方 SVG（`@element-plus/icons-svg` 2.3.2）。可选的 Tabler 使用 `@tabler/icons` 3.52.0 官方线框与实心 SVG，不依赖系统字体；实心图标名称以 `-filled` 结尾。两套资源均随包保留各自 MIT 许可。Tabler 的 SVG 与官方分类由 `src/icons/tabler/generate.py` 从 [固定版本发行包](https://registry.npmjs.org/@tabler/icons/-/icons-3.52.0.tgz) 生成，脚本校验 SHA-512。
-- 按名称使用的图标继承应用级图标库选择，缺少同名或已映射的图标时回退到 Element Plus。实例显式指定图标库、SVG 或自带字体时，不受应用级选择影响。加载动画作为独立行为实现，不依赖已选图库。
+- Element Plus 官方 SVG（`@element-plus/icons-svg` 2.3.2）由 `icons-element-plus` feature 启用，默认不打包；启用后保留其 MIT 许可。自定义 SVG 包通过 `register_icon_pack` 注册并由 `IconPack::Custom` 使用，可由在线 icon packager 生成；自定义图标字体通过 `register_icon_font` 注册字体字节、`register_icon_font_pack` 注册名称到 glyph 的映射，并由 `IconPack::CustomFont` 按名称使用；单个 glyph 仍可用 `Icon::from_font`。打包站以 Phosphor Regular 2.1.1（MIT）为主集合，附加 Lucide 1.89.0（ISC）与 Iconoir 7.12.2（MIT）；页面与导出文件必须标注上游包版本，且不混入 Phosphor 其他字重。
+- 按名称使用的图标继承应用级图标库选择，缺少同名图标时回退到 Element Plus（若启用）。实例显式指定图标库、SVG 或自带字体时，不受应用级选择影响。加载动画作为独立行为实现，不依赖已选图库。
 
 ### 5.5 桌面平台基线
 

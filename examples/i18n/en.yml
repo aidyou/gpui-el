@@ -197,48 +197,6 @@ icon_all_categories: All categories
 icon_search: Search icons by name
 icon_results: '%{count} icons'
 icon_grid_help: Use the arrow keys to browse icons and Enter or Space to copy the code.
-icon_tabler_categories:
-  Animals: Animals
-  Arrows: Arrows
-  Badges: Badges
-  Brand: Brand
-  Buildings: Buildings
-  Charts: Charts
-  Communication: Communication
-  Computers: Computers
-  Currencies: Currencies
-  Database: Database
-  Design: Design
-  Development: Development
-  Devices: Devices
-  Document: Document
-  E-commerce: E-commerce
-  Electrical: Electrical
-  Extensions: Extensions
-  Food: Food
-  Games: Games
-  Gender: Gender
-  Gestures: Gestures
-  Health: Health
-  Laundry: Laundry
-  Letters: Letters
-  Logic: Logic
-  Map: Map
-  Math: Math
-  Media: Media
-  Mood: Mood
-  Nature: Nature
-  Numbers: Numbers
-  Photography: Photography
-  Shapes: Shapes
-  Sport: Sport
-  Symbols: Symbols
-  System: System
-  Text: Text
-  Vehicles: Vehicles
-  Version control: Version control
-  Weather: Weather
-  Zodiac: Zodiac
 icon_empty: No matching icons. Try a different name or group.
 icon_copied: 'Copied %{name}'
 specific_icons: Choose a pack or a font for one icon

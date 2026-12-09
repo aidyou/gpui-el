@@ -2,8 +2,7 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{AppContext, ClipboardItem, Context, Entity, SharedString, Window, div, prelude::*, px};
 use gpui_el::{
-    IconPack, Locale, SelectOption, SelectValue, Space, TabPane, TabValue, el_pagination,
-    el_select, el_tabs, tokens,
+    IconPack, Locale, SelectOption, SelectValue, Space, el_pagination, el_select, tokens,
 };
 
 use crate::{
@@ -111,13 +110,8 @@ impl Gallery {
         self.icon.page = page;
         let copied = self.icon.copied;
         let view = cx.weak_entity();
-        let tab_view = view.clone();
         let group_name = |group: &catalog::Group| {
-            if locale == Locale::SimplifiedChinese && pack == IconPack::Tabler {
-                s.icon_tabler_categories
-                    .get(group.en)
-                    .map_or(group.en, String::as_str)
-            } else if locale == Locale::SimplifiedChinese {
+            if locale == Locale::SimplifiedChinese {
                 group.zh
             } else {
                 group.en
@@ -224,58 +218,14 @@ impl Gallery {
                         .child(pager),
                 )
             });
-        let (element_plus, tabler, active) = if pack == IconPack::Tabler {
-            (
-                TabPane::new("element-plus", "Element Plus"),
-                TabPane::new("tabler", "Tabler").content(catalog),
-                "tabler",
-            )
-        } else {
-            (
-                TabPane::new("element-plus", "Element Plus").content(catalog),
-                TabPane::new("tabler", "Tabler"),
-                "element-plus",
-            )
-        };
-        let pack_tabs = el_tabs()
-            .id("icon-pack-tabs")
-            .stretch(true)
-            .active(active)
-            .pane(element_plus)
-            .pane(tabler)
-            .onchange(move |value, cx| {
-                let TabValue::String(value) = value else {
-                    return;
-                };
-                let option = match value.as_ref() {
-                    "element-plus" => IconPack::ElementPlus,
-                    "tabler" => IconPack::Tabler,
-                    _ => return,
-                };
-                if IconPack::current(cx) != option {
-                    option.set(cx);
-                    let _ = tab_view.update(cx, |this, cx| {
-                        this.icon.category = SharedString::default();
-                        cx.notify();
-                    });
-                }
-            });
+        let sample_name = pack.names().next().unwrap_or("Plus");
         stack(tokens::spacing::DEFAULT)
             .child(self.section(
                 cx,
                 "icon-catalog",
                 &s.named_icons,
-                || {
-                    catalog::snippet(
-                        pack,
-                        if pack == IconPack::ElementPlus {
-                            "Plus"
-                        } else {
-                            "plus"
-                        },
-                    )
-                },
-                pack_tabs,
+                || catalog::snippet(pack, sample_name),
+                catalog,
             ))
             .child(self.section(
                 cx,
@@ -284,8 +234,10 @@ impl Gallery {
                 || {
                     r#"el_space()
     .child(el_icon("Plus").size(24.))
-    .child(Icon::from_pack(IconPack::ElementPlus, "Plus").size(24.))
-    .child(Icon::from_pack(IconPack::Tabler, "plus").size(24.));"#
+    .child(Icon::from_pack(IconPack::ElementPlus, "Plus").size(24.));
+// Custom SVG: register_icon_pack(APP_ICONS); IconPack::Custom.set(cx); el_icon("app-icon")
+// Icon font: register_icon_font(cx, APP_FONT); register_icon_font_pack("App Icons", APP_GLYPHS);
+//            IconPack::CustomFont.set(cx); el_icon("app-chat")"#
                         .into()
                 },
                 explicit_icons(),
@@ -302,11 +254,11 @@ mod tests {
     use super::*;
 
     #[gpui::test]
-    fn gallery_tabler_paginates_searches_and_uses_the_page_scroll(cx: &mut gpui::TestAppContext) {
+    fn gallery_element_plus_searches_copies_and_uses_the_keyboard(cx: &mut gpui::TestAppContext) {
         let (gallery, view) = cx.add_window_view(|_, cx| {
             cx.set_reduce_motion(true);
             Locale::English.set(cx);
-            IconPack::Tabler.set(cx);
+            IconPack::ElementPlus.set(cx);
             Gallery {
                 page: crate::Page::Icon,
                 ..Gallery::default()
@@ -314,61 +266,30 @@ mod tests {
         });
         view.simulate_resize(gpui::size(px(1040.), px(1000.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
-        let first = view.debug_bounds("icon-grid-cell-a-b").unwrap();
-        let tabs = view.debug_bounds("tabs-nav").unwrap();
-        let left_tab = view.debug_bounds("tab-0").unwrap();
-        let right_tab = view.debug_bounds("tab-1").unwrap();
-        assert_eq!(
-            (left_tab.left(), right_tab.right()),
-            (tabs.left(), tabs.right())
-        );
-        assert!((left_tab.size.width - right_tab.size.width).abs() <= px(1.));
-        assert!(view.debug_bounds("tabs-active-bar").is_some());
-        let search = view.debug_bounds("icon-catalog-search").unwrap();
-        let category = view.debug_bounds("icon-catalog-category").unwrap();
-        let glyph = view.debug_bounds("icon-catalog-search-glyph").unwrap();
-        assert_eq!(
-            (search.top(), search.size.height),
-            (category.top(), category.size.height)
-        );
-        assert!(search.contains(&glyph.center()));
-        let footer = view.debug_bounds("pagination").unwrap();
-        let grid_bottom = first.top() + first.size.height * 5.;
-        assert!(footer.top() >= grid_bottom + px(2. * tokens::spacing::DEFAULT));
-        assert!(view.debug_bounds("icon-grid-cell-message-spark").is_none());
-        view.simulate_event(gpui::ScrollEvent {
-            position: first.center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-60.))),
-            modifiers: Default::default(),
-            touch_phase: gpui::TouchPhase::Moved,
-            source: gpui::ScrollSource::Pointer,
-        });
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(
-            view.debug_bounds("icon-grid-cell-a-b").unwrap().top(),
-            first.top() - px(60.)
-        );
-        let next = view.debug_bounds("pagination-next").unwrap();
-        view.simulate_click(next.center(), Default::default());
-        view.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            assert_eq!(gallery.read(cx).icon.page, 2);
-        });
-        assert!(view.debug_bounds("icon-grid-cell-a-b").is_none());
+        let first_name = IconPack::ElementPlus
+            .names()
+            .next()
+            .expect("Element Plus icons");
+        let first_selector = Box::leak(format!("icon-grid-cell-{first_name}").into_boxed_str());
+        assert!(view.debug_bounds(first_selector).is_some());
+
+        let results: Vec<_> = IconPack::ElementPlus
+            .names()
+            .filter(|name| catalog::matches(name, "arrow"))
+            .take(2)
+            .collect();
+        assert_eq!(results.len(), 2);
         let search = view.debug_bounds("icon-catalog-search").unwrap();
         view.simulate_click(search.center(), Default::default());
-        view.simulate_input("message-spark");
-        view.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            assert_eq!(gallery.read(cx).icon.page, 1);
-        });
-        assert!(view.debug_bounds("pagination-next").is_none());
-        let spark = view.debug_bounds("icon-grid-cell-message-spark").unwrap();
-        view.simulate_click(spark.center(), Default::default());
+        view.simulate_input("arrow");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let first_selector = Box::leak(format!("icon-grid-cell-{}", results[0]).into_boxed_str());
+        let first = view.debug_bounds(first_selector).unwrap();
+        view.simulate_click(first.center(), Default::default());
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(
             view.update(|_, cx| gallery.read(cx).icon.copied),
-            Some("message-spark")
+            Some(results[0])
         );
         view.simulate_keystrokes("right");
         view.update(|window, cx| window.draw(cx).clear(cx));
@@ -379,90 +300,18 @@ mod tests {
             prefer_character_input: false,
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
+        view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(
             view.update(|_, cx| gallery.read(cx).icon.copied),
-            Some("message-sparkle")
+            Some(results[1])
         );
-    }
-
-    #[gpui::test]
-    fn tabler_category_survives_fast_scroll_and_reopens_on_the_translated_selection(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let (gallery, view) = cx.add_window_view(|_, cx| {
-            cx.set_reduce_motion(true);
-            Locale::English.set(cx);
-            IconPack::Tabler.set(cx);
-            Gallery {
-                page: crate::Page::Icon,
-                ..Gallery::default()
-            }
-        });
-        view.simulate_resize(gpui::size(px(1040.), px(840.)));
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        let category = view.debug_bounds("icon-catalog-category").unwrap().center();
-        view.simulate_click(category, Default::default());
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        let popup = view.debug_bounds("select-popup").unwrap();
-        for (delta, expected) in [
-            (-20_000., "select-option-41"),
-            (20_000., "select-option-0"),
-            (-20_000., "select-option-41"),
-        ] {
-            view.update(|window, cx| {
-                window.dispatch_event(
-                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
-                        position: popup.center(),
-                        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
-                        modifiers: Default::default(),
-                        touch_phase: gpui::TouchPhase::Moved,
-                        source: gpui::ScrollSource::Pointer,
-                    }),
-                    cx,
-                );
-                window.draw(cx).clear(cx);
-            });
-            let row = view.debug_bounds(expected).unwrap();
-            assert!(
-                popup.contains(&row.center()),
-                "{expected} not visible after wheel"
-            );
-        }
-        let last = view.debug_bounds("select-option-41").unwrap();
-        view.simulate_click(last.center(), Default::default());
-        view.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            assert_eq!(gallery.read(cx).icon.category.as_ref(), "Zodiac");
-            Locale::SimplifiedChinese.set(cx);
-            window.draw(cx).clear(cx);
-        });
-        let category = view.debug_bounds("icon-catalog-category").unwrap().center();
-        view.simulate_click(category, Default::default());
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        let popup = view.debug_bounds("select-popup").unwrap();
-        let last = view.debug_bounds("select-option-41").unwrap();
-        assert!(popup.contains(&last.center()));
-
-        let row = view.debug_bounds("select-option-36").unwrap();
-        view.simulate_click(row.center(), Default::default());
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        view.simulate_click(category, Default::default());
-        view.update(|window, cx| window.draw(cx).clear(cx));
-        let popup = view.debug_bounds("select-popup").unwrap();
-        let selected = view.debug_bounds("select-option-36").unwrap();
-        assert!((selected.center().y - popup.center().y).abs() <= px(1.));
-        assert!(popup.contains(&view.debug_bounds("select-option-38").unwrap().center()));
-        let checkmark = view.debug_bounds("select-checkmark-36").unwrap();
-        assert!(selected.contains(&checkmark.center()));
-        assert!(checkmark.left() > selected.center().x);
-        assert!(view.debug_bounds("select-checkmark-37").is_none());
     }
 
     #[test]
     fn pagination_never_drops_or_pads_results() {
         for width in [400., 768., 992., 1200., 1201.] {
             let size = GridMetrics::for_viewport(width).page_size();
-            let total = IconPack::Tabler.names().count();
+            let total = IconPack::ElementPlus.names().count();
             let all: Vec<_> = (1..=total.div_ceil(size))
                 .flat_map(|page| page_range(total, size, page).1)
                 .collect();
@@ -476,26 +325,23 @@ mod tests {
     #[test]
     fn results_include_all_categories_and_reset_page_on_filter_changes() {
         let mut state = State::default();
-        let pack = IconPack::Tabler;
-        assert_eq!(state.select_results(pack, String::new()).len(), 6545);
-        state.page = 11;
+        let pack = IconPack::ElementPlus;
+        assert_eq!(
+            state.select_results(pack, String::new()).len(),
+            pack.names().count()
+        );
+        state.page = 2;
         let first = state.select_results(pack, String::new());
-        assert_eq!(state.page, 11);
+        assert_eq!(state.page, 2);
         assert!(Rc::ptr_eq(
             &first,
             &state.select_results(pack, String::new())
         ));
-        state.category = "Communication".into();
-        let filtered = state.select_results(pack, "messagespark".into());
-        assert_eq!(&*filtered, &["message-spark", "message-sparkle"]);
+        state.category = "Arrow".into();
+        let filtered = state.select_results(pack, "arrowdown".into());
+        assert!(!filtered.is_empty());
+        assert!(filtered.iter().all(|name| name.contains("arrow")));
         assert_eq!(state.page, 1);
         assert!(state.select_results(pack, "nonexistent".into()).is_empty());
-        state.category = SharedString::default();
-        assert_eq!(
-            state
-                .select_results(IconPack::ElementPlus, String::new())
-                .len(),
-            293
-        );
     }
 }
