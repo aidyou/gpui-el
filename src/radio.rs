@@ -256,7 +256,11 @@ impl Radio {
 impl RenderOnce for Radio {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let metrics = self.size.metrics();
+        let mut metrics = self.size.metrics();
+        metrics.radius = theme
+            .corner_radii
+            .for_control(self.size == RadioSize::Small)
+            .unwrap_or(metrics.radius);
         let input = if self.border {
             metrics.bordered_input
         } else {

@@ -284,7 +284,11 @@ impl Checkbox {
 impl RenderOnce for Checkbox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let metrics = self.size.metrics();
+        let mut metrics = self.size.metrics();
+        metrics.radius = theme
+            .corner_radii
+            .for_control(self.size == CheckboxSize::Small)
+            .unwrap_or(metrics.radius);
         let font_size = self.font_size.unwrap_or(metrics.font_size);
         let box_size = if self.border {
             metrics.bordered_box

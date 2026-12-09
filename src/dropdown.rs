@@ -647,6 +647,7 @@ impl RenderOnce for Dropdown {
         };
         let visible_handler = self.onvisible_change.clone();
         let tooltip = Tooltip::new()
+            .menu_surface()
             .id(self.id.clone())
             .content(menu)
             .placement(self.placement)

@@ -326,7 +326,13 @@ fn paint(style: StyleRefinement, colors: Paint) -> StyleRefinement {
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let metrics = self.size.metrics(self.shape);
+        let mut metrics = self.size.metrics(self.shape);
+        if self.shape == ButtonShape::Normal {
+            metrics.radius = theme
+                .corner_radii
+                .for_control(self.size == ButtonSize::Small)
+                .unwrap_or(metrics.radius);
+        }
         let font_size = self.resolved_font_size();
         let inactive = cfg!(target_os = "macos")
             && !window.is_window_active()

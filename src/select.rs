@@ -684,7 +684,7 @@ pub struct Select {
     show_checkmark: Option<bool>,
     multiple_limit: usize,
     size: InputSize,
-    radius: InputRadius,
+    radius: Option<InputRadius>,
     disabled: bool,
     clearable: bool,
     filterable: bool,
@@ -734,7 +734,7 @@ impl Default for Select {
             show_checkmark: None,
             multiple_limit: 0,
             size: InputSize::Default,
-            radius: InputRadius::Small,
+            radius: None,
             disabled: false,
             clearable: false,
             filterable: false,
@@ -848,9 +848,10 @@ impl Select {
         self
     }
 
-    /// Sets the field's corner profile. The default is the 4px Select radius.
+    /// Sets an explicit corner profile. Without one, the trigger uses the
+    /// theme's control radius or the library's 4px fallback.
     pub fn radius(mut self, radius: InputRadius) -> Self {
-        self.radius = radius;
+        self.radius = Some(radius);
         self
     }
 
@@ -1204,7 +1205,7 @@ impl RenderOnce for Select {
                         .gap(px(2.))
                         .h(px(20.))
                         .px(px(5.))
-                        .rounded(px(2.))
+                        .rounded(px(theme.corner_radii.for_control(true).unwrap_or(2.)))
                         .bg(rgb(theme.fill(crate::theme::Fill::Light)))
                         .text_size(px(11.))
                         .text_color(rgb(theme.regular_text()))
@@ -1314,7 +1315,7 @@ impl RenderOnce for Select {
             .placeholder(placeholder)
             .when_some(tag_prefix, |input, tags| input.prefix(tags))
             .size(size)
-            .radius(radius)
+            .radius(radius.unwrap_or_else(|| InputRadius::themed_or(&theme, size, InputRadius::Small)))
             .disabled(disabled)
             .readonly(!filterable)
             .suffix(
@@ -1772,7 +1773,7 @@ impl RenderOnce for Select {
                 .min_w(px(160.))
                 .max_w(px(360.))
                 .max_h(max_h)
-                .rounded(px(4.))
+                .rounded(px(theme.corner_radii.menu().unwrap_or(4.)))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))

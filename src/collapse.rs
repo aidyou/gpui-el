@@ -177,9 +177,12 @@ impl RenderOnce for Collapse {
             .role(gpui::Role::Group)
             .aria_label(label)
             .w_full()
-            .border_t_1()
-            .border_b_1()
             .border_color(colors.border_light);
+        root = if let Some(radius) = theme.corner_radii.panel() {
+            root.rounded(px(radius)).overflow_hidden().border_1()
+        } else {
+            root.border_t_1().border_b_1()
+        };
         for item in self.items {
             let active = state.read(cx).active.contains(&item.name);
             let focus = window
@@ -460,6 +463,14 @@ mod tests {
 
     #[gpui::test]
     fn pointer_keyboard_accordion_and_disabled_behavior(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            Theme::light()
+                .corner_radii(crate::CornerRadii {
+                    panel: Some(16.),
+                    ..Default::default()
+                })
+                .set(cx);
+        });
         let active = Rc::new(RefCell::new(Vec::new()));
         let changes = Rc::new(std::cell::Cell::new(0));
         let (_, view) = cx.add_window_view({

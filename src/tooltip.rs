@@ -64,6 +64,7 @@ pub struct Tooltip {
     disabled: bool,
     offset: f32,
     width: Option<f32>,
+    menu_surface: bool,
     padding_x: f32,
     padding_y: f32,
     /// Body text size; pure tooltips stay at 12 LP, interactive popovers ask
@@ -117,6 +118,7 @@ impl Default for Tooltip {
             disabled: false,
             offset: 12.,
             width: None,
+            menu_surface: false,
             padding_x: 11.,
             padding_y: 5.,
             content_text_size: 12.,
@@ -199,6 +201,11 @@ impl Tooltip {
 
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width.max(0.));
+        self
+    }
+
+    pub(crate) fn menu_surface(mut self) -> Self {
+        self.menu_surface = true;
         self
     }
 
@@ -914,7 +921,11 @@ impl RenderOnce for Tooltip {
                 .px(px(self.padding_x))
                 .py(px(self.padding_y))
                 .max_w(max_width)
-                .rounded(px(4.))
+                .rounded(px(if self.menu_surface {
+                    theme.corner_radii.menu().unwrap_or(4.)
+                } else {
+                    4.
+                }))
                 .border_1()
                 .border_color(rgb(border))
                 .bg(rgb(background))

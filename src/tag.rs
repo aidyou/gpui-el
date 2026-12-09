@@ -323,7 +323,10 @@ impl RenderOnce for Tag {
             // the outer height, so the height is the shorter edge.
             metrics.height / 2.
         } else {
-            tokens::radius::BASE
+            theme
+                .corner_radii
+                .for_control(self.size == TagSize::Small)
+                .unwrap_or(tokens::radius::BASE)
         };
         let accessibility_label = self.accessibility_label.or_else(|| self.label.clone());
         let content = self
@@ -628,7 +631,7 @@ impl RenderOnce for CheckTag {
             // `padding: 7px 15px` in Theme Chalk `check-tag.scss`.
             .py(px(7.))
             .px(px(15.))
-            .rounded(px(tokens::radius::BASE))
+            .rounded(px(theme.corner_radii.for_control(false).unwrap_or(tokens::radius::BASE)))
             .text_size(px(tokens::font_size::BASE))
             .line_height(px(tokens::font_size::BASE))
             .font_weight(FontWeight::BOLD)

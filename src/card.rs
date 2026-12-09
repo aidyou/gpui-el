@@ -219,7 +219,7 @@ impl RenderOnce for Card {
             .aria_label(self.accessible_name(locale))
             .flex()
             .flex_col()
-            .rounded(px(self.radius.unwrap_or(tokens::radius::BASE)))
+            .rounded(px(self.radius.or_else(|| theme.corner_radii.panel()).unwrap_or(tokens::radius::BASE)))
             .border_1()
             .border_color(border)
             .bg(self.background.unwrap_or(colors.surface))

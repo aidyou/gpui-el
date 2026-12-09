@@ -857,7 +857,7 @@ impl RenderOnce for InputNumber {
             .value(display)
             .placeholder(placeholder)
             .size(size)
-            .radius_small()
+            .radius(crate::InputRadius::themed_or(&theme, size, crate::InputRadius::Small))
             .disabled(disabled)
             .readonly(readonly)
             .horizontal_padding(padding_left, padding_right)
@@ -945,6 +945,9 @@ impl RenderOnce for InputNumber {
             InputSize::Default => 13.,
             InputSize::Large => 14.,
         };
+        // The stepper sits one logical pixel inside the field border.
+        let stepper_radius = px(theme.corner_radii.for_control(size == InputSize::Small)
+            .map_or(4., |radius| (radius - 1.).max(0.)));
         let control = |direction: i32,
                        focus: FocusHandle,
                        focused: bool,
@@ -986,13 +989,13 @@ impl RenderOnce for InputNumber {
                         .border_l_1()
                         .border_b_1()
                         .border_color(control_border)
-                        .rounded_tr(px(4.));
+                        .rounded_tr(stepper_radius);
                 } else {
                     control = control
                         .bottom(px(1.))
                         .border_l_1()
                         .border_color(control_border)
-                        .rounded_br(px(4.));
+                        .rounded_br(stepper_radius);
                 }
             } else {
                 control = control.top(px(1.)).bottom(px(1.)).h(px(height - 2.));
@@ -1001,15 +1004,15 @@ impl RenderOnce for InputNumber {
                         .right(px(1.))
                         .border_l_1()
                         .border_color(control_border)
-                        .rounded_tr(px(4.))
-                        .rounded_br(px(4.));
+                        .rounded_tr(stepper_radius)
+                        .rounded_br(stepper_radius);
                 } else {
                     control = control
                         .left(px(1.))
                         .border_r_1()
                         .border_color(control_border)
-                        .rounded_tl(px(4.))
-                        .rounded_bl(px(4.));
+                        .rounded_tl(stepper_radius)
+                        .rounded_bl(stepper_radius);
                 }
             }
             control

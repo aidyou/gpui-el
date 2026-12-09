@@ -965,9 +965,7 @@ impl RenderOnce for Dialog {
             } else if sheet {
                 px(0.)
             } else {
-                self.radius
-                    .map(px)
-                    .unwrap_or_else(|| px(tokens::radius::BASE))
+                px(self.radius.or_else(|| theme.corner_radii.panel()).unwrap_or(tokens::radius::BASE))
             })
             .when(self.fullscreen, |el| el.overflow_hidden())
             .when(sheet, |el| {

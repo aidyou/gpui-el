@@ -2106,7 +2106,7 @@ impl Frame {
             .py(px(metrics.popup_padding))
             .min_w(px(metrics.popup_min_width))
             .max_h(self.max_popup_height)
-            .rounded(px(metrics.popup_radius))
+            .rounded(px(self.theme.corner_radii.menu().unwrap_or(metrics.popup_radius)))
             .shadow(self.theme.overlay_shadow())
             .bg(rgb(self.theme.overlay_background()));
         let styled = if let Some(style) = branch

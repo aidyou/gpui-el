@@ -270,7 +270,8 @@ impl SettingsList {
 impl RenderOnce for SettingsList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let locale = Locale::current(cx);
-        let colors = Theme::current(cx).colors();
+        let theme = Theme::current(cx);
+        let colors = theme.colors();
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| SettingsListState {
             token: next_list_token(),
             expanded: HashSet::new(),
@@ -300,7 +301,7 @@ impl RenderOnce for SettingsList {
             .role(gpui::Role::Group)
             .aria_label(accessible_name.clone())
             .w_full()
-            .rounded(px(self.radius.unwrap_or(tokens::radius::BASE)))
+            .rounded(px(self.radius.or_else(|| theme.corner_radii.panel()).unwrap_or(tokens::radius::BASE)))
             .border_1()
             .border_color(border)
             .bg(background.unwrap_or(colors.surface))

@@ -98,6 +98,25 @@ pub enum InputRadius {
 }
 
 impl InputRadius {
+    /// Lets composite controls inherit the host radius while preserving their
+    /// existing fallback when the host has not configured that size.
+    pub(crate) fn themed_or(theme: &Theme, size: InputSize, fallback: Self) -> Self {
+        if theme.corner_radii.for_control(size == InputSize::Small).is_some() {
+            Self::Default
+        } else {
+            fallback
+        }
+    }
+
+    fn themed_pixels(self, theme: &Theme, size: InputSize, height: f32) -> f32 {
+        if self == Self::Default
+            && let Some(radius) = theme.corner_radii.for_control(size == InputSize::Small)
+        {
+            return radius;
+        }
+        self.pixels_for(size, height)
+    }
+
     fn pixels(self, height: f32) -> f32 {
         match self {
             InputRadius::Off => 0.,
@@ -2028,7 +2047,7 @@ impl RenderOnce for Input {
         } else {
             size.height()
         };
-        let corner_radius = radius.pixels_for(size, root_height);
+        let corner_radius = radius.themed_pixels(&theme, size, root_height);
 
         // The text itself: laid out by the child, measured for the caret and
         // hit testing through the shared layout.
@@ -3570,6 +3589,23 @@ mod tests {
         assert_eq!(InputRadius::Default.pixels_for(InputSize::Small, 24.), 4.);
         assert_eq!(InputRadius::Default.pixels_for(InputSize::Default, 32.), 8.);
         assert_eq!(InputRadius::Large.pixels_for(InputSize::Small, 24.), 12.);
+    }
+
+    #[test]
+    fn themed_input_radii_follow_size_but_preserve_explicit_shapes() {
+        let theme = Theme::light().corner_radii(crate::CornerRadii {
+            small_control: Some(3.),
+            control: Some(7.),
+            ..Default::default()
+        });
+        for (size, expected) in [(InputSize::Small, 3.), (InputSize::Default, 7.), (InputSize::Large, 7.)] {
+            let radius = InputRadius::themed_or(&theme, size, InputRadius::Small);
+            assert_eq!(radius.themed_pixels(&theme, size, size.height()), expected);
+        }
+        assert_eq!(InputRadius::Off.themed_pixels(&theme, InputSize::Default, 32.), 0.);
+        assert_eq!(InputRadius::Small.themed_pixels(&theme, InputSize::Default, 32.), 4.);
+        assert_eq!(InputRadius::Round.themed_pixels(&theme, InputSize::Default, 32.), 16.);
+        assert_eq!(InputRadius::themed_or(&Theme::light(), InputSize::Large, InputRadius::Small), InputRadius::Small);
     }
 
     #[test]

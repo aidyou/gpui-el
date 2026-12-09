@@ -10,6 +10,53 @@ use gpui::{App, BoxShadow, Global, Hsla, SharedString, point, px, rgb};
 
 use crate::motion::MotionSpeed;
 
+/// Host overrides for non-pill corners, in logical pixels. Components keep
+/// their own defaults when a role is `None` or the value is invalid.
+///
+/// ```
+/// use gpui_el::{CornerRadii, Theme};
+///
+/// let theme = Theme::light().corner_radii(CornerRadii {
+///     small_control: Some(4.),
+///     control: Some(8.),
+///     panel: Some(16.),
+///     menu: Some(8.),
+/// });
+/// # let _ = theme;
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CornerRadii {
+    pub small_control: Option<f32>,
+    pub control: Option<f32>,
+    pub panel: Option<f32>,
+    pub menu: Option<f32>,
+}
+
+impl CornerRadii {
+    const DEFAULT: Self = Self {
+        small_control: None,
+        control: None,
+        panel: None,
+        menu: None,
+    };
+
+    fn valid(radius: Option<f32>) -> Option<f32> {
+        radius.filter(|value| value.is_finite() && *value >= 0.)
+    }
+
+    pub(crate) fn for_control(self, small: bool) -> Option<f32> {
+        Self::valid(if small { self.small_control } else { self.control })
+    }
+
+    pub(crate) fn panel(self) -> Option<f32> {
+        Self::valid(self.panel)
+    }
+
+    pub(crate) fn menu(self) -> Option<f32> {
+        Self::valid(self.menu)
+    }
+}
+
 /// Element Plus light/dark defaults and native rendering preferences.
 #[derive(Clone, Debug)]
 pub struct Theme {
@@ -38,6 +85,8 @@ pub struct Theme {
     /// Visible corner radius of the host window. Dialogs round their backdrop
     /// with this so the mask never paints over the transparent corners.
     pub window_radius: f32,
+    /// Application content corners, independent of the window geometry.
+    pub corner_radii: CornerRadii,
 }
 
 /// Resolved semantic colors. Components should prefer these roles over the
@@ -157,6 +206,7 @@ impl Theme {
             info_color: None,
             disabled_colors: None,
             window_radius: tokens::radius::WINDOW,
+            corner_radii: CornerRadii::DEFAULT,
         }
     }
 
@@ -177,7 +227,14 @@ impl Theme {
             info_color: None,
             disabled_colors: None,
             window_radius: tokens::radius::WINDOW,
+            corner_radii: CornerRadii::DEFAULT,
         }
+    }
+
+    /// Sets the application-wide corner roles without changing explicit shapes.
+    pub fn corner_radii(mut self, radii: CornerRadii) -> Self {
+        self.corner_radii = radii;
+        self
     }
 
     /// Sets the application-wide theme. Existing views are refreshed.
@@ -791,6 +848,34 @@ mod tests {
             assert!(theme.dark);
             assert_eq!(theme.colors().brand, rgb(0x123456).into());
         });
+    }
+
+    #[test]
+    fn corner_roles_preserve_defaults_and_reject_invalid_overrides() {
+        for theme in [Theme::light(), Theme::dark()] {
+            assert_eq!(theme.corner_radii, CornerRadii::default());
+            let window_radius = theme.window_radius;
+            let theme = theme.corner_radii(CornerRadii {
+                small_control: Some(4.),
+                control: Some(8.),
+                panel: Some(16.),
+                menu: Some(0.),
+            });
+            assert_eq!(theme.corner_radii.for_control(true), Some(4.));
+            assert_eq!(theme.corner_radii.for_control(false), Some(8.));
+            assert_eq!(theme.corner_radii.panel(), Some(16.));
+            assert_eq!(theme.corner_radii.menu(), Some(0.));
+            assert_eq!(theme.window_radius, window_radius);
+        }
+        let invalid = CornerRadii {
+            small_control: Some(-1.),
+            control: Some(f32::INFINITY),
+            menu: Some(f32::NAN),
+            ..CornerRadii::default()
+        };
+        assert_eq!(invalid.for_control(true), None);
+        assert_eq!(invalid.for_control(false), None);
+        assert_eq!(invalid.menu(), None);
     }
 
     #[test]

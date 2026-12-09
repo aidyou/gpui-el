@@ -791,6 +791,9 @@ impl RenderOnce for Drawer {
             .unwrap_or(true);
 
         let outer_radius = if inspector { 0. } else { theme.window_radius.max(0.) };
+        let panel_radius = panel_radius.or_else(|| {
+            if inspector { None } else { theme.corner_radii.panel() }
+        });
         let mut panel = div()
             .id(child_id("panel"))
             .debug_selector(|| "drawer-panel".into())
