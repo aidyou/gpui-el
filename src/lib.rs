@@ -259,6 +259,7 @@ mod layout;
 mod link;
 mod loading;
 mod locale;
+mod marquee;
 mod menu;
 mod message;
 mod message_box;
@@ -357,6 +358,7 @@ pub use layout::{
 pub use link::{Link, LinkType, LinkUnderline, el_link};
 pub use loading::{Loading, LoadingMotion, LoadingSpinner, el_loading};
 pub use locale::Locale;
+pub use marquee::{TextMarquee, el_text_marquee};
 pub use menu::{
     Menu, MenuEntry, MenuEvent, MenuItem, MenuItemGroup, MenuMode, MenuPopupTheme, MenuState,
     MenuStyle, MenuTrigger, SubMenu, el_menu, el_menu_item, el_menu_item_group, el_sub_menu,

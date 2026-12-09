@@ -499,6 +499,56 @@ const SKELETON: &[Row] = &[
         "覆盖加载分组的可访问名称。",
     ),
 ];
+const MARQUEE: &[Row] = &[
+    (
+        "el_text_marquee(), TextMarquee::new, id",
+        "ElementId · call site",
+        "Create a scrolling single-line title with a stable sibling-unique animation clock.",
+        "创建横向滚动单行标题；同一调用位置重复生成时需提供同级唯一 ID。",
+    ),
+    (
+        "label",
+        "SharedString · —",
+        "Set the title text. The marquee stays still when the text fits its width.",
+        "设置标题文字；文字未超宽时保持静止。",
+    ),
+    (
+        "fast, slow, normal",
+        "TextMarquee · self",
+        "Use the shared speed presets: fast scrolls at 60 px/s, slow at 22.5 px/s, and normal restores the 36 px/s default.",
+        "使用共享速度预设：快速 60 px/s、慢速 22.5 px/s、normal 恢复 36 px/s 默认值。",
+    ),
+    (
+        "speed, gap, hold",
+        "f32 / f32 / Duration · 36 / 32 / 1.2 s",
+        "Override the scroll speed, the blank space between copies, and the initial rest.",
+        "覆盖滚动速度、两份文本之间的空白以及起始停留时间。",
+    ),
+    (
+        "sweep",
+        "Hsla · —",
+        "Move a highlight across the glyphs, including when a short title rests in place.",
+        "在字形上移动高光；短标题静止时也会运行。",
+    ),
+    (
+        "ignore_reduced_motion",
+        "bool · false",
+        "Keep moving under reduced motion. A working-state title should enable it; decorative text should leave it off.",
+        "减少动效下继续运行。表示工作状态的标题应开启；装饰性文字应保持关闭。",
+    ),
+    (
+        "animate_when_inactive",
+        "bool · false",
+        "Keep moving when the window loses focus. A working-state title should enable it so a stopped marquee does not read as stopped work.",
+        "窗口失去焦点后继续运行。表示工作状态的标题应开启，避免静止被理解为工作已停止。",
+    ),
+    (
+        "accessibility_label",
+        "SharedString · label",
+        "Override the accessible name.",
+        "覆盖可访问名称。",
+    ),
+];
 const TIMELINE: &[Row] = &[
     (
         "el_timeline(), Timeline::new, id",
@@ -4458,14 +4508,54 @@ const POPCONFIRM: &[Row] = &[
     ),
 ];
 const CHART: &[Row] = &[
-    ("el_line_chart, el_bar_chart, el_pie_chart, id", "Chart / ElementId", "Create a plot. Assign unique IDs to plots sharing a parent.", "创建图表；同级图表应使用不同 ID。"),
-    ("labels, series, ChartSeries::new, ChartSeries::with_gaps, color", "labels / ChartSeries / Option<f64> / Hsla", "Align series samples to category labels; missing and non-finite values are gaps.", "将系列数值与分类标签对齐；缺失和非有限值视为空缺。"),
-    ("height, legend, empty_text, accessibility_label, format_value", "220 px / true / — / None / f64::to_string", "Control plot height, legend, empty text, accessible name and number formatting.", "设置绘图区高度、图例、空态、无障碍名称和数值格式。"),
-    ("smooth, horizontal, bar_layout, inner_radius", "false / false / Grouped / 0", "Smooth lines, orient or stack bars, or make a doughnut. Pie uses only the first series; hover for value/share and click to pop a slice outward.", "平滑折线、调整柱形方向或堆叠，或绘制环形图。饼图只使用首个系列，悬停查看数值和占比，点击扇区可弹出。"),
-    ("secondary_line", "None / ChartSeries + fn(f64) → String", "Vertical bars only: overlay a line on an independent right axis, with a shared category tooltip.", "仅用于竖向柱状图：在独立的右轴叠加折线，与柱形共用分类提示。"),
-    ("legend_position, legend_align, legend", "Bottom / Start / true", "Place the legend top/bottom/left/right and align it. Click a legend item to hide its series or pie slice; side legends page with ▲/▼.", "设置图例上下左右位置与对齐方式。点击图例可隐藏对应系列或饼图扇区；侧边图例使用 ▲/▼ 分页。"),
-    ("pie_sort, pie_max_slices, pie_other_label", "PieSort / usize / SharedString", "Sort pie slices by value and merge the tail into one aggregated slice without losing label/value pairing.", "按数值排序饼图扇区，并把尾部合并为一个聚合扇区，同时保证名称与数值对应。"),
-    ("data_zoom, smooth, horizontal, bar_layout, inner_radius", "Option<bool> / false / false / Grouped / 0", "Dense vertical bars keep at least 3 px at 1×, scroll horizontally, and expose a draggable data zoom with 1×–32× zoom controls.", "密集竖向柱状图在 1× 下保持至少 3px 柱宽，可横向滚动，并提供可拖动的 dataZoom 与 1×–32× 缩放按钮。"),
+    (
+        "el_line_chart, el_bar_chart, el_pie_chart, id",
+        "Chart / ElementId",
+        "Create a plot. Assign unique IDs to plots sharing a parent.",
+        "创建图表；同级图表应使用不同 ID。",
+    ),
+    (
+        "labels, series, ChartSeries::new, ChartSeries::with_gaps, color",
+        "labels / ChartSeries / Option<f64> / Hsla",
+        "Align series samples to category labels; missing and non-finite values are gaps.",
+        "将系列数值与分类标签对齐；缺失和非有限值视为空缺。",
+    ),
+    (
+        "height, legend, empty_text, accessibility_label, format_value",
+        "220 px / true / — / None / f64::to_string",
+        "Control plot height, legend, empty text, accessible name and number formatting.",
+        "设置绘图区高度、图例、空态、无障碍名称和数值格式。",
+    ),
+    (
+        "smooth, horizontal, bar_layout, inner_radius",
+        "false / false / Grouped / 0",
+        "Smooth lines, orient or stack bars, or make a doughnut. Pie uses only the first series; hover for value/share and click to pop a slice outward.",
+        "平滑折线、调整柱形方向或堆叠，或绘制环形图。饼图只使用首个系列，悬停查看数值和占比，点击扇区可弹出。",
+    ),
+    (
+        "secondary_line",
+        "None / ChartSeries + fn(f64) → String",
+        "Vertical bars only: overlay a line on an independent right axis, with a shared category tooltip.",
+        "仅用于竖向柱状图：在独立的右轴叠加折线，与柱形共用分类提示。",
+    ),
+    (
+        "legend_position, legend_align, legend",
+        "Bottom / Start / true",
+        "Place the legend top/bottom/left/right and align it. Click a legend item to hide its series or pie slice; side legends page with ▲/▼.",
+        "设置图例上下左右位置与对齐方式。点击图例可隐藏对应系列或饼图扇区；侧边图例使用 ▲/▼ 分页。",
+    ),
+    (
+        "pie_sort, pie_max_slices, pie_other_label",
+        "PieSort / usize / SharedString",
+        "Sort pie slices by value and merge the tail into one aggregated slice without losing label/value pairing.",
+        "按数值排序饼图扇区，并把尾部合并为一个聚合扇区，同时保证名称与数值对应。",
+    ),
+    (
+        "data_zoom, smooth, horizontal, bar_layout, inner_radius",
+        "Option<bool> / false / false / Grouped / 0",
+        "Dense vertical bars keep at least 3 px at 1×, scroll horizontally, and expose a draggable data zoom with 1×–32× zoom controls.",
+        "密集竖向柱状图在 1× 下保持至少 3px 柱宽，可横向滚动，并提供可拖动的 dataZoom 与 1×–32× 缩放按钮。",
+    ),
 ];
 
 const PROGRESS: &[Row] = &[
@@ -4539,6 +4629,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Space {
         Page::Layout => (LAYOUT, &[]),
         Page::Link => (LINK, LINK_EVENTS),
         Page::Text => (TEXT, &[]),
+        Page::Marquee => (MARQUEE, &[]),
         Page::Scrollbar => (SCROLLBAR, SCROLLBAR_EVENTS),
         Page::Splitter => (SPLITTER, SPLITTER_EVENTS),
         Page::Space => (SPACE, &[]),
@@ -4692,6 +4783,7 @@ pub(super) fn render(page: Page, locale: Locale) -> Space {
         .when(page == Page::Loading, |el| el.child(if zh { "这是声明式原生遮罩，不提供 Web Loading 服务的 beforeClose / closed 回调或 DOM 挂载选项。" } else { "This declarative mask does not expose the web Loading service's beforeClose / closed callbacks or DOM mounting options." }))
         .when(page == Page::Link, |el| el.child(if zh { "原生差异：href 由平台处理器打开，没有当前视图导航；target 未移植；布尔 underline 已废弃故未支持；上游 outline: none 改为可见聚焦环。" } else { "Native differences: href opens through the platform handler instead of navigating the current view; target is not reproduced; the deprecated boolean underline is not supported; the upstream outline: none is replaced by a visible focus ring." }))
         .when(page == Page::Text, |el| el.child(if zh { "原生差异：tag 属性没有 GPUI 对应物；isTruncated 是 truncated 在确定宽度下的排版结果而非可监听状态；修饰由 GPUI 的下划线与删除线实现，没有 CSS text-decoration 合并写法。" } else { "Native differences: tag has no GPUI equivalent; isTruncated is the layout effect of truncated under a definite width rather than a watched ref; decorations come from GPUI underline and strikethrough instead of a CSS text-decoration shorthand." }))
+        .when(page == Page::Marquee, |el| el.child(if zh { "原生差异：使用自绘字形、单调时钟与显式续帧，GPUI Fast 的缓存 tile 才会持续重绘；普通文本在减少动效或窗口非活动时暂停，ignore_reduced_motion 与 animate_when_inactive 可让工作状态标题继续运行；文本样式继承自父元素，无事件。" } else { "Native differences: glyph painting uses a monotonic clock and explicit frame requests so GPUI Fast keeps cached tiles redrawing. Plain text pauses under reduced motion and while the window is inactive; ignore_reduced_motion and animate_when_inactive keep a working title moving. Text style is inherited from the parent; there are no events." }))
         .when(page == Page::InfiniteScroll, |el| el.child(if zh { "原生差异：上游 v-infinite-scroll 指令已废弃，这里提供声明式原生容器；immediate 在布局后检查一次，宿主负责数据与 loading/finished 状态，内部滚动不向外泄漏。" } else { "Native differences: the upstream v-infinite-scroll directive is deprecated, so this is a declarative native container. immediate checks once after layout; the host owns data and loading/finished state, and internal scrolling does not leak outward." }))
         .when(page == Page::Tour, |el| el.child(if zh { "原生差异：target 使用 Fn(&Window) → Option<Bounds> 提供原生几何；需挂载窗口根层。append-to、z-index、scroll-into-view 与按钮属性对象未映射；遮罩按四块命中区域保留目标孔洞。" } else { "Native differences: target uses Fn(&Window) → Option<Bounds> for native geometry and must be mounted at the window root. append-to, z-index, scroll-into-view, and button-prop objects are not mapped; the mask uses four hit regions to preserve the target hole." }))
         .when(page == Page::Calendar, |el| el.child(if zh { "原生差异：range 表示显示月份范围而非选择范围；controller-type select 与 formatter 未映射，默认使用按钮导航；日期网格支持方向键、Home/End、PageUp/PageDown 与 Enter/Space。" } else { "Native differences: range controls displayed months, not a selection range. Select controllers and formatter are not mapped; button navigation is used. The grid supports arrows, Home/End, PageUp/PageDown, and Enter/Space." }))

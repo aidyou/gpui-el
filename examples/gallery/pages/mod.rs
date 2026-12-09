@@ -30,6 +30,7 @@ pub(super) mod input_number;
 pub(super) mod layout;
 pub(super) mod link;
 pub(super) mod loading;
+pub(super) mod marquee;
 pub(super) mod menu;
 pub(super) mod message;
 pub(super) mod message_box;

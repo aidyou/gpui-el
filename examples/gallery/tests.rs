@@ -9,6 +9,7 @@ fn catalog_icons_exist_in_the_chrome_pack() {
     for name in [
         nav_icon::INIT,
         nav_icon::BASICS,
+        nav_icon::ANIMATION,
         nav_icon::DATA,
         nav_icon::NAVIGATION,
         nav_icon::FEEDBACK,
@@ -20,6 +21,187 @@ fn catalog_icons_exist_in_the_chrome_pack() {
             "{name} is missing from the Element Plus pack"
         );
     }
+}
+
+#[test]
+fn component_search_matches_titles_keys_and_descriptions() {
+    let en = copy::strings(Locale::English);
+    assert!(page_matches(Page::Marquee, "marquee", en));
+    assert!(page_matches(Page::Marquee, "text marquee", en));
+    assert!(page_matches(Page::Loading, "loading", en));
+    assert!(page_matches(Page::Marquee, "", en));
+    assert!(!page_matches(Page::Marquee, "checkbox", en));
+
+    let zh = copy::strings(Locale::SimplifiedChinese);
+    assert!(page_matches(Page::Marquee, "走马灯", zh));
+    assert!(page_matches(Page::Loading, "加载", zh));
+    assert!(!page_matches(Page::Marquee, "复选框", zh));
+}
+
+#[gpui::test]
+fn command_palette_filters_and_navigates(cx: &mut gpui::TestAppContext) {
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            command_palette_open: true,
+            component_search: "marquee".into(),
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds("command-palette").is_some());
+    let result = view
+        .debug_bounds("command-palette-result-0")
+        .expect("command palette result");
+    view.simulate_click(result.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(gallery.read_with(view, |gallery, _| gallery.page == Page::Marquee));
+    assert!(!gallery.read_with(view, |gallery, _| gallery.command_palette_open));
+}
+
+#[gpui::test]
+fn command_palette_enter_navigates(cx: &mut gpui::TestAppContext) {
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            command_palette_open: true,
+            component_search: "marquee".into(),
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    view.simulate_keystrokes("enter");
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(gallery.read_with(view, |gallery, _| gallery.page == Page::Marquee));
+    assert!(!gallery.read_with(view, |gallery, _| gallery.command_palette_open));
+}
+
+#[gpui::test]
+fn command_palette_down_and_enter_navigates(cx: &mut gpui::TestAppContext) {
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            command_palette_open: true,
+            component_search: "text".into(),
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let results = gallery.read_with(view, |gallery, _| {
+        gallery.command_results(strings(Locale::English))
+    });
+    assert!(results.len() > 1, "query should match more than one page");
+    view.simulate_keystrokes("down enter");
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(gallery.read_with(view, |gallery, _| gallery.page == results[1]));
+}
+
+#[gpui::test]
+fn command_palette_opens_with_shortcut(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.bind_keys([KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-p"
+            } else {
+                "ctrl-shift-p"
+            },
+            command_palette::Open,
+            Some("Gallery"),
+        )]);
+    });
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        let gallery = Gallery::default();
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let focus = gallery
+        .read_with(view, |gallery, _| gallery.focus.clone())
+        .expect("gallery focus");
+    view.update(|window, cx| window.focus(&focus, cx));
+    view.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-p"
+    } else {
+        "ctrl-shift-p"
+    });
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(gallery.read_with(view, |gallery, _| gallery.command_palette_open));
+}
+
+#[gpui::test]
+fn command_palette_escape_closes(cx: &mut gpui::TestAppContext) {
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        let gallery = Gallery {
+            command_palette_open: true,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    view.simulate_keystrokes("escape");
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(!gallery.read_with(view, |gallery, _| gallery.command_palette_open));
+}
+
+#[gpui::test]
+fn command_palette_reopens_after_escape(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.bind_keys([KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-p"
+            } else {
+                "ctrl-shift-p"
+            },
+            command_palette::Open,
+            Some("Gallery"),
+        )]);
+    });
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        let gallery = Gallery::default();
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let focus = gallery
+        .read_with(view, |gallery, _| gallery.focus.clone())
+        .expect("gallery focus");
+    view.update(|window, cx| window.focus(&focus, cx));
+    view.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-p"
+    } else {
+        "ctrl-shift-p"
+    });
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(gallery.read_with(view, |gallery, _| gallery.command_palette_open));
+    view.simulate_keystrokes("escape");
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(!gallery.read_with(view, |gallery, _| gallery.command_palette_open));
+    view.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-p"
+    } else {
+        "ctrl-shift-p"
+    });
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(gallery.read_with(view, |gallery, _| gallery.command_palette_open));
 }
 
 #[test]

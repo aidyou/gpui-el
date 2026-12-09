@@ -1,14 +1,15 @@
 use std::{borrow::Cow, collections::HashSet};
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Div, Entity, IntoElement, MouseButton, Render,
-    ResizeEdge, Stateful, TitlebarOptions, Window, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowOptions, div, prelude::*, px, rgb, size,
+    AnyElement, App, AppContext, Bounds, Context, Div, Entity, FocusHandle, IntoElement,
+    KeyBinding, KeyDownEvent, MouseButton, Render, ResizeEdge, Stateful, TitlebarOptions, Window,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions,
+    div, prelude::*, px, rgb, size,
 };
 use gpui_el::{
     Direction, IconPack, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState,
-    Theme, el_container, el_init, el_menu, el_menu_item, el_scrollbar, el_splitter,
-    el_splitter_panel, el_sub_menu, el_tag, el_text, el_window_frame, tokens,
+    Theme, el_container, el_icon, el_init, el_input, el_menu, el_menu_item, el_scrollbar,
+    el_splitter, el_splitter_panel, el_sub_menu, el_tag, el_text, el_window_frame, tokens,
 };
 
 #[path = "gallery/api.rs"]
@@ -36,6 +37,12 @@ mod syntax;
 mod titlebar;
 
 use copy::{Copy, strings};
+
+mod command_palette {
+    use gpui::actions;
+
+    actions!(command_palette, [Open]);
+}
 
 /// Dark window chrome sampled from the ChatSpeed main window.
 pub(crate) mod dark_shell {
@@ -66,6 +73,10 @@ struct Gallery {
     icon: pages::icon::State,
     link: pages::link::State,
     loading: pages::loading::State,
+    component_search: String,
+    command_palette_open: bool,
+    command_selected: usize,
+    focus: Option<FocusHandle>,
     dialog: pages::dialog::State,
     drawer: pages::drawer::State,
     message: Option<Entity<MessageState>>,
@@ -117,6 +128,65 @@ impl Gallery {
         theme.reduced_motion = self.reduced_motion;
         theme.set(cx);
     }
+
+    fn command_results(&self, s: &'static Copy) -> Vec<Page> {
+        let query = self.component_search.trim();
+        Page::ALL
+            .into_iter()
+            .filter(|page| page_matches(*page, query, s))
+            .collect()
+    }
+
+    fn open_command_palette(&mut self, cx: &mut Context<Self>) {
+        self.component_search.clear();
+        self.command_selected = 0;
+        self.command_palette_open = true;
+        cx.notify();
+    }
+
+    fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.command_palette_open = false;
+        self.command_selected = 0;
+        if let Some(focus) = self.focus.clone() {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn select_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.command_palette_open = false;
+        self.component_search.clear();
+        self.command_selected = 0;
+        if let Some(focus) = self.focus.clone() {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn move_command_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let results = self.command_results(strings(Locale::current(cx)));
+        if results.is_empty() {
+            self.command_selected = 0;
+            cx.notify();
+            return;
+        }
+        let last = results.len() - 1;
+        let current = self.command_selected.min(last);
+        self.command_selected = if delta < 0 {
+            current.saturating_sub(delta.unsigned_abs())
+        } else {
+            (current + delta as usize).min(last)
+        };
+        cx.notify();
+    }
+
+    fn confirm_command_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let results = self.command_results(strings(Locale::current(cx)));
+        if let Some(page) = results.get(self.command_selected).copied() {
+            self.select_page(page, window, cx);
+        }
+    }
 }
 
 /// Catalog icons: thin Element Plus outlines of comparable ink weight, so the
@@ -124,6 +194,7 @@ impl Gallery {
 mod nav_icon {
     pub const INIT: &str = "guide";
     pub const BASICS: &str = "collection";
+    pub const ANIMATION: &str = "loading";
     pub const DATA: &str = "pie-chart";
     pub const NAVIGATION: &str = "compass";
     pub const FEEDBACK: &str = "chat-line-round";
@@ -148,6 +219,7 @@ enum Page {
     Layout,
     Link,
     Text,
+    Marquee,
     Scrollbar,
     Splitter,
     Space,
@@ -209,7 +281,7 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 67] = [
+    const ALL: [Self; 68] = [
         Self::Init,
         Self::Button,
         Self::Calendar,
@@ -219,6 +291,7 @@ impl Page {
         Self::Layout,
         Self::Link,
         Self::Text,
+        Self::Marquee,
         Self::Scrollbar,
         Self::Splitter,
         Self::Space,
@@ -290,6 +363,7 @@ impl Page {
             Self::Layout => &s.layout_intro,
             Self::Link => &s.link_intro,
             Self::Text => &s.text_intro,
+            Self::Marquee => &s.marquee_intro,
             Self::Scrollbar => &s.scrollbar_intro,
             Self::Splitter => &s.splitter_intro,
             Self::Space => &s.space_intro,
@@ -362,6 +436,7 @@ impl Page {
             Self::Layout => "layout",
             Self::Link => "link",
             Self::Text => "text",
+            Self::Marquee => "marquee",
             Self::Scrollbar => "scrollbar",
             Self::Splitter => "splitter",
             Self::Space => "space",
@@ -434,6 +509,7 @@ impl Page {
             Self::Layout => &s.layout_page,
             Self::Link => &s.link_page,
             Self::Text => &s.text_page,
+            Self::Marquee => &s.marquee_page,
             Self::Scrollbar => &s.scrollbar_page,
             Self::Splitter => &s.splitter_page,
             Self::Space => &s.space_page,
@@ -512,6 +588,7 @@ impl Page {
             Self::Layout => &["el-row", "el-col"],
             Self::Link => &["el-link"],
             Self::Text => &["el-text"],
+            Self::Marquee => &[],
             Self::Scrollbar => &["el-scrollbar"],
             Self::Splitter => &["el-splitter", "el-splitter-panel"],
             Self::Space => &["el-space"],
@@ -579,6 +656,287 @@ impl Page {
     }
 }
 
+fn normalized_search_text(text: &str) -> String {
+    text.to_lowercase().replace([' ', '-', '_'], "")
+}
+
+fn page_matches(page: Page, query: &str, s: &'static Copy) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return true;
+    }
+    let query = query.to_lowercase();
+    let compact = normalized_search_text(&query);
+    [page.title(s), page.key(), page.description(s)]
+        .into_iter()
+        .any(|text| {
+            let text = text.to_lowercase();
+            text.contains(&query)
+                || (!compact.is_empty() && normalized_search_text(&text).contains(&compact))
+        })
+}
+
+fn catalog_menu(
+    menu: gpui_el::Menu,
+    s: &'static Copy,
+    item: impl Fn(Page) -> gpui_el::MenuItem + std::marker::Copy,
+) -> gpui_el::Menu {
+    menu.entry(item(Page::Init).icon(nav_glyph(nav_icon::INIT)))
+        .entry(
+            el_sub_menu("basics", s.basics.as_str())
+                .icon(nav_glyph(nav_icon::BASICS))
+                .entries(
+                    [
+                        Page::Button,
+                        Page::Icon,
+                        Page::Container,
+                        Page::Layout,
+                        Page::Link,
+                        Page::Text,
+                        Page::Scrollbar,
+                        Page::Splitter,
+                        Page::Space,
+                    ]
+                    .map(item),
+                ),
+        )
+        .entry(
+            el_sub_menu("animation", s.animation.as_str())
+                .icon(nav_glyph(nav_icon::ANIMATION))
+                .entries(
+                    [
+                        Page::Loading,
+                        Page::Skeleton,
+                        Page::Progress,
+                        Page::Carousel,
+                        Page::Marquee,
+                    ]
+                    .map(item),
+                ),
+        )
+        .entry(
+            el_sub_menu("data", s.data.as_str())
+                .icon(nav_glyph(nav_icon::DATA))
+                .entries(
+                    [
+                        Page::Avatar,
+                        Page::Badge,
+                        Page::Calendar,
+                        Page::Card,
+                        Page::SettingsList,
+                        Page::Statistic,
+                        Page::Chart,
+                        Page::Timeline,
+                        Page::Tour,
+                        Page::Result,
+                        Page::Collapse,
+                        Page::Image,
+                        Page::InfiniteScroll,
+                        Page::Table,
+                        Page::Tree,
+                        Page::Tag,
+                    ]
+                    .map(item),
+                ),
+        )
+        .entry(
+            el_sub_menu("navigation", s.navigation.as_str())
+                .icon(nav_glyph(nav_icon::NAVIGATION))
+                .entry(item(Page::Menu))
+                .entry(item(Page::TitleBar))
+                .entry(item(Page::Breadcrumb))
+                .entry(item(Page::Dropdown))
+                .entry(item(Page::Pagination))
+                .entry(item(Page::Steps))
+                .entry(item(Page::Tabs)),
+        )
+        .entry(
+            el_sub_menu("feedback", s.feedback.as_str())
+                .icon(nav_glyph(nav_icon::FEEDBACK))
+                .entry(item(Page::Alert))
+                .entry(item(Page::Dialog))
+                .entry(item(Page::Drawer))
+                .entry(item(Page::Message))
+                .entry(item(Page::MessageBox))
+                .entry(item(Page::Notification))
+                .entry(item(Page::Tooltip))
+                .entry(item(Page::Popover))
+                .entry(item(Page::Popconfirm)),
+        )
+        .entry(
+            el_sub_menu("form", s.form.as_str())
+                .icon(nav_glyph(nav_icon::FORM))
+                .entry(item(Page::Switch))
+                .entry(item(Page::Checkbox))
+                .entry(item(Page::Radio))
+                .entry(item(Page::Rate))
+                .entry(item(Page::Slider))
+                .entry(item(Page::Input))
+                .entry(item(Page::InputNumber))
+                .entry(item(Page::Capsule))
+                .entry(item(Page::Select))
+                .entry(item(Page::AutoComplete))
+                .entry(item(Page::ColorPicker))
+                .entry(item(Page::TimePicker))
+                .entry(item(Page::DatePicker))
+                .entry(item(Page::Cascader))
+                .entry(item(Page::TreeSelect))
+                .entry(item(Page::Transfer))
+                .entry(item(Page::Form))
+                .entry(item(Page::FilePicker))
+                .entry(item(Page::ScenarioForm))
+                .entry(item(Page::ScenarioTable)),
+        )
+}
+
+impl Gallery {
+    pub(crate) fn command_palette_overlay(
+        &self,
+        s: &'static Copy,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        if !self.command_palette_open {
+            return div().into_any_element();
+        }
+        let results = self.command_results(s);
+        let selected = if results.is_empty() {
+            0
+        } else {
+            self.command_selected.min(results.len() - 1)
+        };
+        let panel_bg = rgb(if self.dark { 0x242426 } else { 0xffffff });
+        let border = rgb(if self.dark { 0x3c3c3f } else { 0xe4e7ed });
+        let selected_bg = rgb(if self.dark { 0x2f3234 } else { 0xf0f2f5 });
+        let hover_bg = rgb(if self.dark { 0x2e2f2c } else { 0xf5f7fa });
+        let muted = if self.dark {
+            rgb(0x848586)
+        } else {
+            rgb(0x909399)
+        };
+        let view = cx.entity();
+        let input = el_input()
+            .id("command-palette-input")
+            .value(self.component_search.clone())
+            .placeholder(s.component_search.as_str())
+            .prefix(el_icon("search").size(14.))
+            .clearable(true)
+            .autofocus(true)
+            .oninput({
+                let view = view.clone();
+                move |value, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.component_search = value.to_string();
+                        this.command_selected = 0;
+                        cx.notify();
+                    });
+                }
+            })
+            .onclear({
+                let view = view.clone();
+                move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.component_search.clear();
+                        this.command_selected = 0;
+                        cx.notify();
+                    });
+                }
+            });
+        let rows = results.iter().enumerate().map(|(index, page)| {
+            let page = *page;
+            let row_view = view.clone();
+            div()
+                .id(("command-palette-result", index))
+                .debug_selector(move || format!("command-palette-result-{index}"))
+                .h(px(36.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .when(index == selected, |el| el.bg(selected_bg))
+                .hover(move |style| style.bg(hover_bg))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(page.title(s)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(11.))
+                        .text_color(muted)
+                        .child(page.key()),
+                )
+                .on_click(move |_, window, cx| {
+                    row_view.update(cx, |this, cx| this.select_page(page, window, cx));
+                })
+        });
+        let list = if results.is_empty() {
+            div()
+                .px(px(12.))
+                .py(px(16.))
+                .text_color(muted)
+                .child(s.component_search_empty.as_str())
+                .into_any_element()
+        } else {
+            div()
+                .id("command-palette-results")
+                .max_h(px(320.))
+                .overflow_y_scroll()
+                .children(rows)
+                .into_any_element()
+        };
+        let palette = div()
+            .id("command-palette")
+            .debug_selector(|| "command-palette".into())
+            .key_context("CommandPalette")
+            .absolute()
+            .top(px(72.))
+            .left_0()
+            .right_0()
+            .mx_auto()
+            .w(px(560.))
+            .max_w_full()
+            .bg(panel_bg)
+            .border_1()
+            .border_color(border)
+            .rounded(px(8.))
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => this.close_command_palette(window, cx),
+                    "up" => this.move_command_selection(-1, cx),
+                    "down" => this.move_command_selection(1, cx),
+                    "enter" => this.confirm_command_selection(window, cx),
+                    _ => {}
+                }
+            }))
+            .child(input)
+            .child(div().h(px(1.)).bg(border))
+            .child(list);
+        let backdrop = div()
+            .absolute()
+            .inset_0()
+            .bg(gpui::Hsla::from(rgb(0)).opacity(0.28))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.close_command_palette(window, cx)),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .child(backdrop)
+            .child(palette)
+            .into_any_element()
+    }
+}
+
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.message.is_none() {
@@ -591,8 +949,9 @@ impl Render for Gallery {
         let s = strings(locale);
         let page = self.page;
         let narrow = window.viewport_size().width < px(720.);
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let item = |target: Page| el_menu_item(target.key(), target.title(s));
-        let nav = el_menu()
+        let menu = el_menu()
             .id("catalog")
             .active_index(page.key())
             .mode(if narrow {
@@ -613,17 +972,70 @@ impl Render for Gallery {
                     cx.notify();
                 }
             }));
-        let nav = if self.dark {
-            nav.background_color(rgb(dark_shell::SIDEBAR))
+        let menu = catalog_menu(menu, s, item);
+        let menu = if self.dark {
+            menu.background_color(rgb(dark_shell::SIDEBAR))
                 .text_color(rgb(dark_shell::FOREGROUND))
                 .hover_color(rgb(dark_shell::HOVER))
                 .active_background(rgb(dark_shell::ACTIVE))
                 .active_color(rgb(dark_shell::ACCENT))
         } else {
-            nav
+            menu
         };
+        let sidebar_border = rgb(if self.dark { 0x3c3c3f } else { 0xe4e7ed });
+        let sidebar_muted = if self.dark {
+            rgb(0x848586)
+        } else {
+            rgb(0x909399)
+        };
+        let sidebar_hover = rgb(if self.dark { 0x2e2f2c } else { 0xf5f7fa });
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘⇧P"
+        } else {
+            "Ctrl+Shift+P"
+        };
+        let search_trigger = div()
+            .id("open-command-palette")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .w_full()
+            .h(px(32.))
+            .px(px(8.))
+            .border_1()
+            .border_color(sidebar_border)
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(move |style| style.bg(sidebar_hover))
+            .child(el_icon("search").size(14.).color(sidebar_muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(sidebar_muted)
+                    .child(s.component_search.as_str()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(11.))
+                    .text_color(sidebar_muted)
+                    .child(shortcut),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_command_palette(cx)));
         let nav = if narrow {
-            nav.entries(Page::ALL.map(item)).into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .p(px(12.))
+                .gap(px(8.))
+                .child(div().w_full().child(search_trigger))
+                .child(menu)
+                .into_any_element()
         } else {
             el_scrollbar()
                 .id("catalog-scroll")
@@ -639,105 +1051,8 @@ impl Render for Gallery {
                                     ),
                             ),
                         )
-                        .child(
-                            nav.border(false)
-                                .entry(item(Page::Init).icon(nav_glyph(nav_icon::INIT)))
-                                .entry(
-                                    el_sub_menu("basics", s.basics.as_str())
-                                        .icon(nav_glyph(nav_icon::BASICS))
-                                        .entries(
-                                            [
-                                                Page::Button,
-                                                Page::Icon,
-                                                Page::Container,
-                                                Page::Layout,
-                                                Page::Link,
-                                                Page::Text,
-                                                Page::Scrollbar,
-                                                Page::Splitter,
-                                                Page::Space,
-                                            ]
-                                            .map(item),
-                                        ),
-                                )
-                                .entry(
-                                    el_sub_menu("data", s.data.as_str())
-                                        .icon(nav_glyph(nav_icon::DATA))
-                                        .entries(
-                                            [
-                                                Page::Avatar,
-                                                Page::Badge,
-                                                Page::Calendar,
-                                                Page::Card,
-                                                Page::SettingsList,
-                                                Page::Carousel,
-                                                Page::Statistic,
-                                                Page::Chart,
-                                                Page::Skeleton,
-                                                Page::Timeline,
-                                                Page::Tour,
-                                                Page::Result,
-                                                Page::Collapse,
-                                                Page::Image,
-                                                Page::InfiniteScroll,
-                                                Page::Table,
-                                                Page::Tree,
-                                                Page::Tag,
-                                            ]
-                                            .map(item),
-                                        ),
-                                )
-                                .entry(
-                                    el_sub_menu("navigation", s.navigation.as_str())
-                                        .icon(nav_glyph(nav_icon::NAVIGATION))
-                                        .entry(item(Page::Menu))
-                                        .entry(item(Page::TitleBar))
-                                        .entry(item(Page::Breadcrumb))
-                                        .entry(item(Page::Dropdown))
-                                        .entry(item(Page::Pagination))
-                                        .entry(item(Page::Steps))
-                                        .entry(item(Page::Tabs)),
-                                )
-                                .entry(
-                                    el_sub_menu("feedback", s.feedback.as_str())
-                                        .icon(nav_glyph(nav_icon::FEEDBACK))
-                                        .entry(item(Page::Loading))
-                                        .entry(item(Page::Alert))
-                                        .entry(item(Page::Dialog))
-                                        .entry(item(Page::Drawer))
-                                        .entry(item(Page::Message))
-                                        .entry(item(Page::MessageBox))
-                                        .entry(item(Page::Notification))
-                                        .entry(item(Page::Tooltip))
-                                        .entry(item(Page::Popover))
-                                        .entry(item(Page::Popconfirm))
-                                        .entry(item(Page::Progress)),
-                                )
-                                .entry(
-                                    el_sub_menu("form", s.form.as_str())
-                                        .icon(nav_glyph(nav_icon::FORM))
-                                        .entry(item(Page::Switch))
-                                        .entry(item(Page::Checkbox))
-                                        .entry(item(Page::Radio))
-                                        .entry(item(Page::Rate))
-                                        .entry(item(Page::Slider))
-                                        .entry(item(Page::Input))
-                                        .entry(item(Page::InputNumber))
-                                        .entry(item(Page::Capsule))
-                                        .entry(item(Page::Select))
-                                        .entry(item(Page::AutoComplete))
-                                        .entry(item(Page::ColorPicker))
-                                        .entry(item(Page::TimePicker))
-                                        .entry(item(Page::DatePicker))
-                                        .entry(item(Page::Cascader))
-                                        .entry(item(Page::TreeSelect))
-                                        .entry(item(Page::Transfer))
-                                        .entry(item(Page::Form))
-                                        .entry(item(Page::FilePicker))
-                                        .entry(item(Page::ScenarioForm))
-                                        .entry(item(Page::ScenarioTable)),
-                                ),
-                        ),
+                        .child(div().px(px(16.)).pt(px(8.)).child(search_trigger))
+                        .child(menu.border(false)),
                 )
                 .into_any_element()
         };
@@ -763,6 +1078,7 @@ impl Render for Gallery {
             Page::Layout => self.grids(s, cx).into_any_element(),
             Page::Link => self.links(s, cx).into_any_element(),
             Page::Text => self.texts(s, cx).into_any_element(),
+            Page::Marquee => self.marquees(s, cx).into_any_element(),
             Page::Scrollbar => self.scrollbars(s, cx).into_any_element(),
             Page::Splitter => self.splitters(s, cx).into_any_element(),
             Page::Space => self.spaces(s, cx).into_any_element(),
@@ -875,6 +1191,13 @@ impl Render for Gallery {
         };
         let gallery = div()
             .id("gallery")
+            .track_focus(&focus)
+            .focusable()
+            .tab_stop(false)
+            .key_context("Gallery")
+            .on_action(cx.listener(|this, _: &command_palette::Open, _, cx| {
+                this.open_command_palette(cx);
+            }))
             .tab_group()
             .relative()
             .size_full()
@@ -913,7 +1236,8 @@ impl Render for Gallery {
             })
             .child(self.message_overlay(cx))
             .child(self.notification_overlay(cx))
-            .children(resize_handles(window));
+            .children(resize_handles(window))
+            .child(self.command_palette_overlay(s, cx));
         el_window_frame().child(gallery)
     }
 }
@@ -1030,6 +1354,15 @@ fn main() {
             }
             search::bind(cx);
             demo::bind(cx);
+            cx.bind_keys([KeyBinding::new(
+                if cfg!(target_os = "macos") {
+                    "cmd-shift-p"
+                } else {
+                    "ctrl-shift-p"
+                },
+                command_palette::Open,
+                None,
+            )]);
             let bounds = Bounds::centered(None, size(px(1040.), px(760.)), cx);
             if let Err(error) = cx.open_window(
                 WindowOptions {
@@ -1066,7 +1399,15 @@ fn main() {
                         ..Gallery::default()
                     };
                     gallery.apply_theme(cx);
-                    cx.new(|_| gallery)
+                    let gallery = cx.new(|cx| {
+                        let mut gallery = gallery;
+                        gallery.focus = Some(cx.focus_handle());
+                        gallery
+                    });
+                    if let Some(focus) = gallery.read(cx).focus.clone() {
+                        window.focus(&focus, cx);
+                    }
+                    gallery
                 },
             ) {
                 eprintln!("Could not open the gallery window: {error}");

@@ -1,7 +1,10 @@
 basics: Basic
+animation: Animation
 data: Data display
 navigation: Navigation
 feedback: Feedback
+component_search: Search components
+component_search_empty: No components found
 button_intro: Trigger an action with a button. Explore variants, sizes, icons, and keyboard activation.
 calendar_intro: Browse and select dates in a keyboard-navigable month grid with optional ranges, disabled dates, and custom cells.
 icon_intro: Use the application icon pack or choose a source for a single icon.
@@ -273,6 +276,18 @@ skeleton_custom: Custom item variants
 skeleton_sized: Host-sized placeholder
 skeleton_chat: Chat transcript placeholder
 skeleton_loading: Toggle skeleton and real content
+marquee_basic: Overflow scrolling
+marquee_sweep: Sweep highlight
+marquee_speed: Speed presets
+marquee_default: Default
+marquee_fast: Fast
+marquee_slow: Slow
+marquee_motion: Reduced motion and focus
+marquee_motion_note: Both rows use only the sweep. Enable Reduce motion in the titlebar and click another window. The default row pauses; the working row keeps moving.
+marquee_sample: Reading files, searching the workspace, running commands, checking types, and summarizing results x3
+marquee_work_label: Working
+marquee_respect_motion: Default (pauses)
+marquee_ignore_motion: Working (keeps moving)
 timeline_basic: Timestamps and semantic nodes
 timeline_modes: Alternate and end modes
 timeline_custom: Icons, hollow nodes, and custom dots
@@ -392,6 +407,8 @@ tag_checked_count: 'Checked tags: %{count} of 7'
 tag_editable_help: The library has no text input yet, so the button adds the next tag.
 text_intro: Render labels in semantic colors and sizes, with single-line or multi-line ellipsis.
 text_page: Text
+marquee_intro: Scroll a single-line working title inside its container, with an optional sweep highlight plus reduced-motion and focus-loss options.
+marquee_page: Text Marquee
 text_basic: Basic usage
 text_sizes: Sizes
 text_truncated: Ellipsis

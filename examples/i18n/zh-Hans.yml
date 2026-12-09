@@ -1,11 +1,14 @@
-basics: 基础
-data: 数据展示
-navigation: 导航
-feedback: 反馈
+basics: 基础 Basic
+animation: 动效 Animation
+data: 数据展示 Data display
+navigation: 导航 Navigation
+feedback: 反馈 Feedback
+component_search: 搜索组件
+component_search_empty: 未找到组件
 button_intro: 用按钮触发操作。试用不同样式、尺寸、图标与键盘操作。
 calendar_intro: 在可键盘导航的月网格中浏览和选择日期，支持可选范围、禁用日期与自定义单元格。
 icon_intro: 沿用应用默认的图标库，也可以为单个图标指定来源。
-init_title: 初始化
+init_title: Initialization 初始化
 init_intro: 在打开窗口前，配置应用语言和默认图标库。
 init_fonts: 可用 fonts 列表注册嵌入的字体文件。调用 Icon::from_font 时使用字体内部的字族名。
 font_weight_title: 字重对照
@@ -18,7 +21,7 @@ avatar_intro: 用图像、图标或字符头像表示人物或对象，并支持
 badge_intro: 用数字、文本或圆点徽标标记按钮、图标或任意内容。
 card_intro: 用可选标题、可滚动正文、页脚与阴影模式组织相关信息。
 settings_list_intro: 用 macOS 风格的设置行组织标题、说明和右侧控件，可按需启用排序与展开。
-settings_list_page: 设置列表
+settings_list_page: SettingsList 设置列表
 settings_general: 通用设置
 settings_notifications: 通知
 settings_notifications_desc: 后台任务完成时发出通知。
@@ -151,7 +154,7 @@ badge_page: Badge 徽标
 card_page: Card 卡片
 carousel_page: Carousel 轮播图
 chart_intro: 用原生分类图表展示趋势、对比和占比。图表是对 Element Plus 的扩展。
-chart_page: 图表
+chart_page: Charts 图表
 chart_line: 折线与平滑曲线
 chart_bar: 堆叠柱状图
 chart_pie: 环形图
@@ -273,6 +276,18 @@ skeleton_custom: 自定义骨架项变体
 skeleton_sized: 宿主尺寸占位
 skeleton_chat: 聊天记录骨架屏
 skeleton_loading: 切换骨架屏与真实内容
+marquee_basic: 超宽滚动
+marquee_sweep: 扫光高亮
+marquee_speed: 速度预设
+marquee_default: 默认
+marquee_fast: 快速
+marquee_slow: 慢速
+marquee_motion: 减少动效与失焦
+marquee_motion_note: 两行都只演示扫光。在标题栏开启「减少动效」并点击其他窗口：默认行会暂停，工作状态行会继续运行。
+marquee_sample: 读取文件、搜索工作区、运行命令、检查类型并整理结果后继续处理后续任务 x3
+marquee_work_label: 工作中
+marquee_respect_motion: 默认（会暂停）
+marquee_ignore_motion: 工作状态（继续运行）
 timeline_basic: 时间戳与语义节点
 timeline_modes: 交替与末端模式
 timeline_custom: 图标、空心节点与自定义圆点
@@ -392,6 +407,8 @@ tag_checked_count: '已选中 %{count} / 7 个标签'
 tag_editable_help: 本库暂无文本输入组件，此处用按钮添加下一个标签。
 text_intro: 用语义颜色和尺寸展示文本，并支持单行或多行省略。
 text_page: Text 文本
+marquee_intro: 在容器内横向滚动表示工作状态的单行标题，可叠加扫光，并控制减少动效与失焦行为。
+marquee_page: TextMarquee 文字走马灯
 text_basic: 基础用法
 text_sizes: 尺寸
 text_truncated: 文本省略
@@ -445,7 +462,7 @@ splitter_keyboard: 分隔条可键盘聚焦：方向键按 10 px 调整，Shift 
 scrollbar_add_row: 增加一行
 scrollbar_remove_row: 减少一行
 scrollbar_rows: '%{count} 行 · 最大高度 200 px'
-form: 表单
+form: 表单 Form
 switch_intro: 在两个互斥状态间切换，支持尺寸、文字、图标与切换前拦截。
 switch_page: Switch 开关
 switch_basic: 基础用法
@@ -486,13 +503,13 @@ radio_prepare: 备货
 radio_ship: 发货
 radio_pickup: 自提
 pagination_intro: 使用有界分页器浏览服务端数据。
-pagination_page: 分页
+pagination_page: Pagination 分页
 pagination_basic: 基础
 pagination_window: 有界分页窗口
 pagination_more: 每页条数、跳转、总数与右对齐布局
 pagination_small: 带按钮背景的小型分页
 empty_intro: 可组合的空状态，支持可选图片、描述与操作。
-empty_page: 空状态
+empty_page: Empty 空状态
 empty_default: 默认
 empty_custom: 自定义描述与操作
 empty_projects: 暂无项目
@@ -500,7 +517,7 @@ empty_retry: 刷新
 empty_full: 整页空态（160 逻辑像素插画）
 empty_retry_result: 刷新完成，未找到项目。
 progress_intro: 展示可确定的线性或环形进度，并支持状态色。
-progress_page: 进度条
+progress_page: Progress 进度条
 progress_line: 线形
 progress_circle: 环形
 progress_status: 状态
@@ -656,8 +673,8 @@ scenario_table_intro: 筛选、选择和复制虚拟表格中的内容，可切�
 scenario_dataset: 数据规模
 scenario_column: 列
 scenario_long_text: 这是一段用于验证桌面表格滚动和跨单元格文字选择的长中文示例。
-scenario_form_page: 嵌套模态 + 表单
-scenario_table_page: 大数据表格
+scenario_form_page: Scenario Form 嵌套模态 + 表单
+scenario_table_page: Scenario Table 大数据表格
 scenario_nested: 嵌套模态 + 表单
 scenario_table: 大数据表格
 scenario_filter: 筛选行

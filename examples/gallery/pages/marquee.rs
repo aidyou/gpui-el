@@ -1,0 +1,184 @@
+use gpui::{AnyElement, Context, div, prelude::*, px, rgb};
+use gpui_el::el_text_marquee;
+
+use crate::{Gallery, copy::Copy, demo::stack};
+
+impl Gallery {
+    pub(crate) fn marquees(&self, s: &'static Copy, cx: &Context<Self>) -> gpui_el::Space {
+        let section = |id, title, code: &str, controls: AnyElement| {
+            self.section(cx, id, title, || code.into(), controls)
+        };
+        let border = rgb(if self.dark { 0x414243 } else { 0xe4e7ed });
+        let viewport = move |child: AnyElement| {
+            div()
+                .w(px(200.))
+                .h(px(28.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .border_1()
+                .border_color(border)
+                .rounded(px(4.))
+                .overflow_hidden()
+                .text_size(px(13.))
+                .child(child)
+                .into_any_element()
+        };
+        let sample = s.marquee_sample.as_str();
+        let work_label = s.marquee_work_label.as_str();
+        stack(16.)
+            .child(section(
+                "marquee-basic",
+                &s.marquee_basic,
+                r#"el_text_marquee().id("marquee-basic")
+    .label("A title that is wider than its container");"#,
+                viewport(
+                    el_text_marquee()
+                        .id("marquee-basic")
+                        .label(sample)
+                        .into_any_element(),
+                ),
+            ))
+            .child(section(
+                "marquee-sweep",
+                &s.marquee_sweep,
+                r#"el_text_marquee().id("marquee-sweep")
+    .label("Working")
+    .sweep(rgb(0x409eff));"#,
+                viewport(
+                    el_text_marquee()
+                        .id("marquee-sweep")
+                        .label(work_label)
+                        .sweep(rgb(0x409eff))
+                        .into_any_element(),
+                ),
+            ))
+            .child(section(
+                "marquee-speed",
+                &s.marquee_speed,
+                r#"el_text_marquee().id("marquee-fast").label("...").fast();
+el_text_marquee().id("marquee-slow").label("...").slow();"#,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(48.))
+                                    .text_size(px(12.))
+                                    .child(s.marquee_default.as_str()),
+                            )
+                            .child(viewport(
+                                el_text_marquee()
+                                    .id("marquee-default-speed")
+                                    .label(sample)
+                                    .into_any_element(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(48.))
+                                    .text_size(px(12.))
+                                    .child(s.marquee_fast.as_str()),
+                            )
+                            .child(viewport(
+                                el_text_marquee()
+                                    .id("marquee-fast")
+                                    .label(sample)
+                                    .fast()
+                                    .into_any_element(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(48.))
+                                    .text_size(px(12.))
+                                    .child(s.marquee_slow.as_str()),
+                            )
+                            .child(viewport(
+                                el_text_marquee()
+                                    .id("marquee-slow")
+                                    .label(sample)
+                                    .slow()
+                                    .into_any_element(),
+                            )),
+                    )
+                    .into_any_element(),
+            ))
+            .child(section(
+                "marquee-motion",
+                &s.marquee_motion,
+                r#"// Both rows show only the sweep.
+el_text_marquee().id("marquee-working")
+    .label("Working")
+    .sweep(rgb(0x409eff))
+    .ignore_reduced_motion(true)
+    .animate_when_inactive(true);"#,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .child(s.marquee_motion_note.as_str()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(112.))
+                                    .text_size(px(12.))
+                                    .child(s.marquee_respect_motion.as_str()),
+                            )
+                            .child(viewport(
+                                el_text_marquee()
+                                    .id("marquee-respect-motion")
+                                    .label(work_label)
+                                    .sweep(rgb(0x409eff))
+                                    .into_any_element(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(112.))
+                                    .text_size(px(12.))
+                                    .child(s.marquee_ignore_motion.as_str()),
+                            )
+                            .child(viewport(
+                                el_text_marquee()
+                                    .id("marquee-ignore-motion")
+                                    .label(work_label)
+                                    .sweep(rgb(0x409eff))
+                                    .ignore_reduced_motion(true)
+                                    .animate_when_inactive(true)
+                                    .into_any_element(),
+                            )),
+                    )
+                    .into_any_element(),
+            ))
+    }
+}
