@@ -12,8 +12,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, Keystroke, RenderOnce, ScrollHandle,
-    SharedString, WeakFocusHandle, Window, div, prelude::*, px, rgb,
+    AnyElement, App, ElementId, FocusHandle, Hsla, IntoElement, Keystroke, RenderOnce,
+    ScrollHandle, SharedString, WeakFocusHandle, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -453,6 +453,10 @@ impl RenderOnce for Dropdown {
             }
         }
         let theme = Theme::current(cx);
+        // Hovered rows use the configured primary fill and white ink, matching
+        // the select panel and the app's native menu popovers.
+        let item_hover_bg = theme.colors().brand;
+        let item_hover_text: Hsla = rgb(0xffffff).into();
         let locale = Locale::current(cx);
         let items = self.items.clone();
         let command_items = items.clone();
@@ -616,10 +620,10 @@ impl RenderOnce for Dropdown {
                     .border_color(rgb(theme.border_lighter()))
                 })
                 .when(active && !item.disabled, |el| {
-                    el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
+                    el.bg(item_hover_bg).text_color(item_hover_text)
                 })
                 .when(!item.disabled, |el| {
-                    el.hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
+                    el.hover(move |style| style.bg(item_hover_bg).text_color(item_hover_text))
                         .on_hover(move |hovered, window, cx| {
                             if *hovered {
                                 row_state.update(cx, |state, _| state.active = Some(index));

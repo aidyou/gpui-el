@@ -1149,6 +1149,10 @@ impl RenderOnce for Select {
             .collect::<Vec<_>>()
             .join(", ");
         let theme = Theme::current(cx);
+        // Dropdown rows use the configured primary fill and white ink; the
+        // selected accent would otherwise disappear against the fill.
+        let option_hover_bg = theme.colors().brand;
+        let option_hover_text: Hsla = rgb(0xffffff).into();
         let editing = filterable && (focused || open);
         let selected_values: Vec<SharedString> = match &value {
             SelectValue::Multiple(values) => values.clone(),
@@ -1315,7 +1319,9 @@ impl RenderOnce for Select {
             .placeholder(placeholder)
             .when_some(tag_prefix, |input, tags| input.prefix(tags))
             .size(size)
-            .radius(radius.unwrap_or_else(|| InputRadius::themed_or(&theme, size, InputRadius::Small)))
+            .radius(
+                radius.unwrap_or_else(|| InputRadius::themed_or(&theme, size, InputRadius::Small)),
+            )
             .disabled(disabled)
             .readonly(!filterable)
             .suffix(
@@ -1446,6 +1452,10 @@ impl RenderOnce for Select {
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
             let max_h = px(274.).min((viewport.height - px(8.)).max(px(64.)));
+            // The panel may never be narrower than the field it drops from;
+            // wider options may grow it up to the desktop maximum.
+            let popup_min_width = target.size.width.max(px(160.));
+            let popup_max_width = target.size.width.max(px(360.));
             let popup_padding = 6.;
             let popup_border = 1.;
             let row_height = 34.;
@@ -1466,7 +1476,7 @@ impl RenderOnce for Select {
                 && create.is_none()
                 && filtered.len() > 64;
             if let Some(header) = header {
-                content = content.child(div().px(px(10.)).py(px(8.)).child(header));
+                content = content.child(div().px(px(8.)).py(px(8.)).child(header));
             }
             if loading {
                 content = content.child(
@@ -1572,7 +1582,7 @@ impl RenderOnce for Select {
                     if group.is_some() && group != last_group {
                         content = content.child(
                             div()
-                                .px(px(20.))
+                                .px(px(8.))
                                 .py(px(6.))
                                 .text_size(px(12.))
                                 .font_weight(gpui::FontWeight::MEDIUM)
@@ -1614,7 +1624,7 @@ impl RenderOnce for Select {
                         .h(px(row_height))
                         .flex()
                         .items_center()
-                        .px(px(20.))
+                        .px(px(8.))
                         .pr(px(32.))
                         .text_size(px(14.))
                         .whitespace_nowrap()
@@ -1628,7 +1638,7 @@ impl RenderOnce for Select {
                         })
                         .when(selected, |el| el.font_weight(gpui::FontWeight::MEDIUM))
                         .when(active && !option_unavailable, |el| {
-                            el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
+                            el.bg(option_hover_bg).text_color(option_hover_text)
                         })
                         .aria_selected(selected)
                         .aria_label(option.label.clone())
@@ -1642,17 +1652,14 @@ impl RenderOnce for Select {
                                 .absolute()
                                 .right(px(20.))
                                 .debug_selector(move || format!("select-checkmark-{option_index}"))
-                                .text_color(if option_unavailable {
-                                    rgb(theme.disabled_text()).into()
-                                } else {
-                                    selected_text
-                                })
                                 .child(el_icon("check").size(12.)),
                         );
                     }
                     if !option_unavailable {
                         row = row
-                            .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
+                            .hover(move |style| {
+                                style.bg(option_hover_bg).text_color(option_hover_text)
+                            })
                             .on_hover({
                                 let state = state.clone();
                                 move |hovered, window, cx| {
@@ -1720,16 +1727,18 @@ impl RenderOnce for Select {
                         .h(px(34.))
                         .flex()
                         .items_center()
-                        .px(px(20.))
+                        .px(px(8.))
                         .text_size(px(14.))
                         .text_color(row_text)
                         .when(active && !unavailable, |el| {
-                            el.bg(rgb(theme.fill(crate::theme::Fill::Light)))
+                            el.bg(option_hover_bg).text_color(option_hover_text)
                         })
                         .child(label);
                     if !unavailable {
                         row = row
-                            .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
+                            .hover(move |style| {
+                                style.bg(option_hover_bg).text_color(option_hover_text)
+                            })
                             .on_hover({
                                 let state = state.clone();
                                 move |hovered, window, cx| {
@@ -1764,14 +1773,14 @@ impl RenderOnce for Select {
                 }
             }
             if let Some(footer) = footer {
-                content = content.child(div().px(px(10.)).py(px(8.)).child(footer));
+                content = content.child(div().px(px(8.)).py(px(8.)).child(footer));
             }
             let popup = div()
                 .id(popup_id)
                 .debug_selector(|| "select-popup".into())
                 .role(gpui::Role::ListBox)
-                .min_w(px(160.))
-                .max_w(px(360.))
+                .min_w(popup_min_width)
+                .max_w(popup_max_width)
                 .max_h(max_h)
                 .rounded(px(theme.corner_radii.menu().unwrap_or(4.)))
                 .border_1()
