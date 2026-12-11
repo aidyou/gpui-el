@@ -94,13 +94,14 @@ let handle = el_message_box()
     .onconfirm(|_, _| { /* apply the confirmed action in the host */ })
     .oncancel(|_, _| {})
     .onclose(|_, _| {})
-    .open_window(cx, window)?;
+    .open_window(cx, window).await?;
 ```
 
-`open_window(self, cx: &mut App, parent: &Window) -> Result<WindowHandle<DialogWindowView>>`
+`open_window(self, cx: &mut App, parent: &Window) -> gpui::Task<Result<WindowHandle<DialogWindowView>>>`
 opens a real platform dialog window (a sheet on macOS, an owned modal window on
-Windows/Linux) through `el_dialog_window`. This convenience method creates
-its own dialog state and returns only the window handle. Use the callbacks to
+Windows/Linux) through `el_dialog_window`. Await the task outside the synchronous
+GPUI update callback, or detach it if you do not need the handle or error.
+This convenience method creates its own dialog state. Use the callbacks to
 observe an outcome, or use [DialogWindow](dialog-window.md) directly if the
 host needs to hold the result entity.
 

@@ -155,7 +155,7 @@ components. These values are constants, not theme fields.
 | `tokens::FONT_WEIGHT_PRIMARY` | `FontWeight::MEDIUM` |
 | `tokens::font_size` | `EXTRA_SMALL = 11.0`, `SMALL = 12.0`, `BASE = 13.0`, `MEDIUM = 15.0`, `LARGE = 17.0`, `EXTRA_LARGE = 20.0` |
 | `tokens::sheet` | `TITLE_HEIGHT = 44.0`, `PADDING_X = 20.0`, `BODY_PADDING_Y = 16.0`, `FOOTER_PADDING_Y = 12.0`, `DEFAULT_WIDTH = 560.0` |
-| `tokens::titlebar` | `HEIGHT = 40.0`, `CONTROL_WIDTH = 35.0`, `PADDING_X = 12.0`, `MACOS_CONTROLS_INSET = 80.0` |
+| `tokens::titlebar` | `HEIGHT = 40.0`, `CONTROL_WIDTH = 35.0`, `PADDING_X = 16.0`, `MACOS_CONTROLS_INSET = 80.0` |
 
 ## `IconPack`
 

@@ -44,6 +44,21 @@ fn component_search_matches_titles_keys_and_descriptions() {
 }
 
 #[gpui::test]
+fn gallery_titlebar_reserves_height_for_macos_controls(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, _| Gallery::default());
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+
+    let bar = view.debug_bounds("titlebar").expect("gallery titlebar");
+    let expected = if cfg!(target_os = "windows") {
+        32.
+    } else {
+        40.
+    };
+    assert_eq!(bar.size.height, px(expected));
+}
+
+#[gpui::test]
 fn reduced_motion_notice_appears_only_on_animation_pages(cx: &mut gpui::TestAppContext) {
     const NOTICE: &str = "gallery-reduced-motion-notice";
     let (gallery, view) = cx.add_window_view(|_, cx| {

@@ -1372,6 +1372,7 @@ impl gpui::AssetSource for GalleryAssets {
 fn main() {
     gpui_platform::application()
         .with_assets(GalleryAssets)
+        .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
             if let Err(error) = catalog::register()
                 .and_then(|()| el_init!(cx, locale: Locale::English, icons: catalog::PACK))
@@ -1392,7 +1393,7 @@ fn main() {
                 None,
             )]);
             let bounds = Bounds::centered(None, size(px(1040.), px(760.)), cx);
-            if let Err(error) = cx.open_window(
+            let open = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(640.), px(480.))),
@@ -1437,12 +1438,18 @@ fn main() {
                     }
                     gallery
                 },
-            ) {
-                eprintln!("Could not open the gallery window: {error}");
-                cx.quit();
-                return;
-            }
-            cx.activate(true);
+            );
+            cx.spawn(async move |cx| {
+                let result = open.await;
+                let _ = cx.update(|cx| match result {
+                    Ok(_) => cx.activate(true),
+                    Err(error) => {
+                        eprintln!("Could not open the gallery window: {error}");
+                        cx.quit();
+                    }
+                });
+            })
+            .detach();
         });
 }
 

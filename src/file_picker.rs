@@ -1166,21 +1166,34 @@ impl RenderOnce for FilePicker {
                 "Document"
             }))
             .onclick(move |_, window, cx| {
-                if native
-                    && open_native_picker(spec.clone(), native_title.clone(), width, window, cx)
-                {
-                    return;
-                }
-                trigger_state.update(cx, |state, cx| {
-                    state.mode = spec.mode;
-                    state.extensions.clone_from(&spec.extensions);
-                    state.multiple = spec.multiple;
-                    state.onpick.clone_from(&spec.onpick);
-                    if let Some(initial) = &spec.initial {
-                        state.current = resolve_initial(Some(initial));
-                    }
-                    state.open_picker(cx);
+                let task = native.then(|| {
+                    open_native_picker(spec.clone(), native_title.clone(), width, window, cx)
                 });
+                let spec = spec.clone();
+                let trigger_state = trigger_state.clone();
+                let open_overlay = move |cx: &mut App| {
+                    trigger_state.update(cx, |state, cx| {
+                        state.mode = spec.mode;
+                        state.extensions = spec.extensions;
+                        state.multiple = spec.multiple;
+                        state.onpick = spec.onpick;
+                        if let Some(initial) = &spec.initial {
+                            state.current = resolve_initial(Some(initial));
+                        }
+                        state.open_picker(cx);
+                    });
+                };
+                if let Some(task) = task {
+                    window
+                        .spawn(cx, async move |cx| {
+                            if task.await.is_err() {
+                                let _ = cx.update(|_, cx| open_overlay(cx));
+                            }
+                        })
+                        .detach();
+                } else {
+                    open_overlay(cx);
+                }
             });
         let footer = picker_footer(state.clone(), cx);
         let close_state = state.clone();
@@ -1244,7 +1257,7 @@ fn open_native_picker(
     width: f32,
     parent: &mut Window,
     cx: &mut App,
-) -> bool {
+) -> gpui::Task<crate::Result<gpui::WindowHandle<crate::DialogWindowView>>> {
     let parent_handle = parent.window_handle();
     spec.onpick = spec.onpick.map(|handler| {
         Rc::new(move |paths, _: &mut Window, cx: &mut App| {
@@ -1292,7 +1305,6 @@ fn open_native_picker(
             });
         })
         .open(cx, parent)
-        .is_ok()
 }
 
 #[cfg(test)]

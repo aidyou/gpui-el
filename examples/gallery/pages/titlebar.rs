@@ -226,7 +226,13 @@ fn open_titlebar_demo(cx: &mut App, parent: &Window, s: &'static Copy) {
     // transparent host behind the titlebar; the demo owns both.
     options.window_background = WindowBackgroundAppearance::Blurred;
     options.app_id = Some("gpui-el-titlebar-demo".into());
-    let _ = cx.open_window(options, move |_, cx| cx.new(|cx| TitleBarDemo::new(s, cx)));
+    let open = cx.open_window(options, move |_, cx| cx.new(|cx| TitleBarDemo::new(s, cx)));
+    cx.spawn(async move |_| {
+        if let Err(error) = open.await {
+            eprintln!("Could not open the titlebar demo: {error}");
+        }
+    })
+    .detach();
 }
 
 impl Gallery {
@@ -241,7 +247,7 @@ impl Gallery {
             "titlebar-demo",
             &s.titlebar_demo,
             || {
-                "let mut options = TitleBar::window_options();\noptions.window_background = WindowBackgroundAppearance::Blurred;\ncx.open_window(options, |_, cx| cx.new(|cx| TitleBarDemo::new(s, cx)))?;"
+                "let mut options = TitleBar::window_options();\noptions.window_background = WindowBackgroundAppearance::Blurred;\ncx.open_window(options, |_, cx| cx.new(|cx| TitleBarDemo::new(s, cx))).await?;"
                     .into()
             },
             stack(10.)

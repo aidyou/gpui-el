@@ -67,7 +67,7 @@ pub struct TitleBar {
     center: Option<AnyElement>,
     right: Option<AnyElement>,
     height: f32,
-    macos_controls_inset: f32,
+    macos_controls_inset: Option<f32>,
     separator: bool,
     show_controls: bool,
     native_controls: bool,
@@ -99,7 +99,7 @@ impl TitleBar {
             center: None,
             right: None,
             height: Self::default_height(),
-            macos_controls_inset: tokens::titlebar::MACOS_CONTROLS_INSET,
+            macos_controls_inset: None,
             separator: !cfg!(target_os = "macos"),
             show_controls: true,
             native_controls: true,
@@ -120,9 +120,7 @@ impl TitleBar {
 
     /// Default logical height for the custom chrome, not a measured platform frame.
     pub const fn default_height() -> f32 {
-        if cfg!(target_os = "macos") {
-            28.
-        } else if cfg!(target_os = "windows") {
+        if cfg!(target_os = "windows") {
             32.
         } else {
             tokens::titlebar::HEIGHT
@@ -174,11 +172,11 @@ impl TitleBar {
         self
     }
 
-    /// Reserves space on both sides of the centered slot for macOS controls.
-    /// The host may override the fallback using its own native measurements.
+    /// Overrides the total left inset when macOS traffic lights are shown.
+    /// By default, the slot starts one content inset after the native buttons.
     pub fn macos_controls_inset(mut self, inset: f32) -> Self {
         if inset.is_finite() {
-            self.macos_controls_inset = inset.max(0.);
+            self.macos_controls_inset = Some(inset.max(0.));
         }
         self
     }
@@ -278,7 +276,8 @@ impl TitleBar {
         self
     }
 
-    /// Side padding between the window edge and the slot content.
+    /// Gap in logical pixels between slot content and the window edge or adjacent controls.
+    /// Defaults to 16.
     pub fn content_inset(mut self, inset: f32) -> Self {
         self.content_inset = Some(inset.max(0.));
         self
@@ -524,6 +523,39 @@ fn window_button(
         .into_any_element()
 }
 
+#[cfg(target_os = "macos")]
+fn macos_traffic_lights_right_edge(window: &Window) -> Option<Pixels> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSView, NSWindowButton};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let _main_thread = MainThreadMarker::new()?;
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: The borrowed AppKit handle provides a live NSView for this window.
+    // It is accessed on the main thread and never retained past this call.
+    let view = unsafe { &*appkit.ns_view.cast::<NSView>().as_ptr() };
+    let native_window = view.window()?;
+    let right_edge = [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ]
+    .into_iter()
+    .filter_map(|kind| native_window.standardWindowButton(kind))
+    .filter(|button| !button.isHiddenOrHasHiddenAncestor())
+    .map(|button| {
+        // AppKit view coordinates are already in logical points.
+        let bounds = view.convertRect_fromView(button.bounds(), Some(&button));
+        (bounds.origin.x + bounds.size.width) as f32
+    })
+    .filter(|edge| edge.is_finite() && *edge > 0.)
+    .fold(0., f32::max);
+    Some(px(right_edge))
+}
+
 fn titlebar_shadow_color(theme: &Theme) -> Hsla {
     // Mirror the host window: a neutral border tint in light mode and a black
     // edge in dark mode. The dark chrome is nearly black, so a border-colored
@@ -552,25 +584,25 @@ impl RenderOnce for TitleBar {
         let custom_zoom = self.show_controls && self.show_maximize && self.custom_zoom.is_some();
         let show_maximize =
             custom_zoom || (show_custom_controls && supported.maximize && self.show_maximize);
-        let show_native_macos = is_macos && self.show_controls && !window.is_fullscreen();
-        let inset = self
-            .content_inset
-            .map(px)
-            .unwrap_or_else(|| px(tokens::titlebar::PADDING_X));
-        let left_pad = if show_native_macos {
-            px(self.macos_controls_inset)
-        } else {
-            inset
-        };
-        let close_inset = px(tokens::spacing::SMALL);
-        let right_reserve = if show_native_macos || (custom_zoom && !show_custom_controls) {
-            left_pad.max(if custom_zoom {
-                px(tokens::titlebar::CONTROL_WIDTH) + close_inset
+        let inset = px(self.content_inset.unwrap_or(tokens::titlebar::PADDING_X));
+        #[cfg(target_os = "macos")]
+        let left_pad =
+            if self.show_controls && !window.is_fullscreen() && !window.is_simple_fullscreen() {
+                self.macos_controls_inset.map(px).unwrap_or_else(|| {
+                    let extent = macos_traffic_lights_right_edge(window)
+                        .unwrap_or(px(tokens::titlebar::MACOS_CONTROLS_INSET));
+                    extent + inset
+                })
             } else {
-                px(0.)
-            })
-        } else if show_custom_controls {
+                inset
+            };
+        #[cfg(not(target_os = "macos"))]
+        let left_pad = inset;
+        let close_inset = px(tokens::spacing::SMALL);
+        let right_reserve = if show_custom_controls {
             Self::control_width(show_minimize, show_maximize) + inset + close_inset
+        } else if custom_zoom {
+            px(tokens::titlebar::CONTROL_WIDTH) + inset + close_inset
         } else {
             inset
         };
@@ -892,6 +924,78 @@ mod tests {
         assert!(view.debug_bounds("titlebar-center").is_some());
         assert!(view.debug_bounds("titlebar-right").is_some());
         assert!(view.debug_bounds("titlebar-shadow").is_none());
+    }
+
+    #[gpui::test]
+    fn titlebar_slots_use_the_same_gap_from_window_edges_without_controls(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct BarWithoutControls;
+        impl gpui::Render for BarWithoutControls {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_titlebar()
+                    .show_controls(false)
+                    .left(div().debug_selector(|| "edge-left".into()).size(px(24.)))
+                    .right(div().debug_selector(|| "edge-right".into()).size(px(24.)))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| BarWithoutControls);
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bar = view.debug_bounds("titlebar").expect("titlebar");
+        let left = view.debug_bounds("edge-left").expect("left slot content");
+        let right = view.debug_bounds("edge-right").expect("right slot content");
+        assert_eq!(left.left() - bar.left(), px(16.));
+        assert_eq!(bar.right() - right.right(), px(16.));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn macos_titlebar_reserves_right_space_only_for_right_controls(cx: &mut gpui::TestAppContext) {
+        struct MacBar {
+            left_override: Option<f32>,
+            zoom: bool,
+        }
+        impl gpui::Render for MacBar {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_titlebar()
+                    .when_some(self.left_override, |bar, inset| {
+                        bar.macos_controls_inset(inset)
+                    })
+                    .left(div().debug_selector(|| "macbar-left".into()).size(px(24.)))
+                    .right(div().debug_selector(|| "macbar-right".into()).size(px(24.)))
+                    .when(self.zoom, |bar| bar.onzoom(false, |_, _| {}))
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| MacBar {
+            left_override: None,
+            zoom: false,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bar = view.debug_bounds("titlebar").expect("titlebar");
+        let left = view.debug_bounds("macbar-left").expect("left slot content");
+        let right = view
+            .debug_bounds("macbar-right")
+            .expect("right slot content");
+        // The GPUI test window has no AppKit handle, so the group extent falls back to 80 px.
+        assert_eq!(left.left() - bar.left(), px(80. + 16.));
+        assert_eq!(bar.right() - right.right(), px(16.));
+        assert!(view.debug_bounds("titlebar-controls").is_none());
+
+        let (_, view) = cx.add_window_view(|_, _| MacBar {
+            left_override: Some(100.),
+            zoom: true,
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let bar = view.debug_bounds("titlebar").expect("titlebar");
+        let left = view.debug_bounds("macbar-left").expect("left slot content");
+        let right = view
+            .debug_bounds("macbar-right")
+            .expect("right slot content");
+        let zoom = view
+            .debug_bounds("titlebar-custom-zoom")
+            .expect("custom zoom button");
+        assert_eq!(left.left() - bar.left(), px(100.));
+        assert_eq!(zoom.left() - right.right(), px(16.));
     }
 
     #[gpui::test]

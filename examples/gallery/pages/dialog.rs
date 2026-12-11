@@ -123,7 +123,7 @@ impl Gallery {
                     "dialog-native-window",
                     &s.dialog_native_window,
                     || {
-                        "let state = cx.new(|_| DialogWindowState::default());\nel_dialog_window(state).modal(modal).title(\"Confirm\").message(body).fit_content(true).titlebar_separator(false).footer_separator(false).open(cx, window)?;"
+                        "let state = cx.new(|_| DialogWindowState::default());\nel_dialog_window(state).modal(modal).title(\"Confirm\").message(body).fit_content(true).titlebar_separator(false).footer_separator(false).open(cx, window).await?;"
                             .into()
                     },
                     stack(10.)
@@ -224,10 +224,15 @@ impl Gallery {
                 });
             })
             .open(cx, window);
-        if let Err(error) = result {
-            self.dialog.native_error = Some(format!("{error}").into());
-            cx.notify();
-        }
+        cx.spawn(async move |view, cx| {
+            if let Err(error) = result.await {
+                let _ = view.update(cx, |this, cx| {
+                    this.dialog.native_error = Some(format!("{error}").into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn open_native_controlled(
@@ -265,10 +270,15 @@ impl Gallery {
                     })
             })
             .open(cx, window);
-        if let Err(error) = result {
-            self.dialog.native_error = Some(format!("{error}").into());
-            cx.notify();
-        }
+        cx.spawn(async move |view, cx| {
+            if let Err(error) = result.await {
+                let _ = view.update(cx, |this, cx| {
+                    this.dialog.native_error = Some(format!("{error}").into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn dialog_overlay(&self, s: &'static Copy, cx: &Context<Self>) -> AnyElement {

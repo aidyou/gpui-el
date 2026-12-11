@@ -812,8 +812,9 @@ pub mod tokens {
     pub mod titlebar {
         pub const HEIGHT: f32 = 40.;
         pub const CONTROL_WIDTH: f32 = 35.;
-        pub const PADDING_X: f32 = 12.;
-        /// Space reserved for the native macOS traffic lights.
+        /// Gap from slot content to the window edge or adjacent controls.
+        pub const PADDING_X: f32 = 16.;
+        /// Fallback right edge of the native macOS traffic-light group.
         pub const MACOS_CONTROLS_INSET: f32 = 80.;
     }
 }

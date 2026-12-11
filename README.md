@@ -15,7 +15,7 @@
 ```toml
 [dependencies]
 gpui-el = { path = "../gpui-el" }
-gpui = { package = "gpui-fast", version = "=0.1.17" }
+gpui = { package = "gpui-fast", version = "=0.1.22" }
 ```
 
 宿主与本库须使用同一来源和版本的 GPUI，否则 `App`、`Window` 等类型不兼容。宿主自行启动应用、创建窗口和管理业务状态；如需设置全局语言、图标库或注册字体，在打开窗口前调用 [`gpui_el::init`](api/references/application.md)，并处理返回的 `Result`。
@@ -42,7 +42,7 @@ let button = el_button()
 cargo run --example gallery
 ```
 
-展厅使用匹配的 `gpui-fast-platform =0.1.17`。需要可用的图形桌面和相应原生依赖；Linux 示例启用了 X11 和 Wayland，需安装对应窗口系统、图形与字体库（如 FreeType；X11 路径包括 `libxcb.so.1`）。
+展厅使用匹配的 `gpui-fast-platform =0.1.22`。需要可用的图形桌面和相应原生依赖；Linux 示例启用了 X11 和 Wayland，需安装对应窗口系统、图形与字体库（如 FreeType；X11 路径包括 `libxcb.so.1`）。
 
 展厅提供中英文、交互演示、可复制的源码及 API/事件表。**设置列表**在「数据展示 → 设置列表」；**无三角的文件目录**在 `Tree 树` 页的「文件目录」示例。入口是 [`examples/gallery.rs`](examples/gallery.rs)，各演示位于 [`examples/gallery/pages/`](examples/gallery/pages/)。
 

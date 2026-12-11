@@ -15,7 +15,7 @@ Clone this repository next to the host project and add the following to the host
 ```toml
 [dependencies]
 gpui-el = { path = "../gpui-el" }
-gpui = { package = "gpui-fast", version = "=0.1.17" }
+gpui = { package = "gpui-fast", version = "=0.1.22" }
 ```
 
 Use the same GPUI package source and version in the host and library so `App`, `Window` and other types agree. The host owns application startup, windows and business state. To set the application locale and icon pack or register fonts, call [`gpui_el::init`](api/references/application.md) before opening windows and handle its `Result`.
@@ -42,7 +42,7 @@ From this repository's root:
 cargo run --example gallery
 ```
 
-The gallery uses `gpui-fast-platform =0.1.17` and needs a graphical desktop session and its native dependencies. The Linux example enables X11 and Wayland; install the relevant window-system, graphics and font libraries (such as FreeType and, for X11, `libxcb.so.1`).
+The gallery uses `gpui-fast-platform =0.1.22` and needs a graphical desktop session and its native dependencies. The Linux example enables X11 and Wayland; install the relevant window-system, graphics and font libraries (such as FreeType and, for X11, `libxcb.so.1`).
 
 The bilingual gallery has interactive demos, copyable Rust snippets and API/event tables. Find **Settings list** under **Data display** and the caret-free file directory example on the **Tree** page. See the [gallery entry point](examples/gallery.rs) and [component demos](examples/gallery/pages/).
 

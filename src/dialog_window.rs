@@ -255,13 +255,18 @@ impl DialogWindow {
         self
     }
 
-    /// Opens the dialog window and returns its handle.
+    /// Opens the dialog window and returns a task that resolves to its handle.
     ///
     /// Call this while the parent window is active: the platform uses the
     /// active window as the dialog's parent. The requested size is centered on
-    /// the parent bounds; macOS replaces the placement with a sheet attached to
-    /// the parent window.
-    pub fn open(self, cx: &mut App, parent: &Window) -> Result<WindowHandle<DialogWindowView>> {
+    /// the parent bounds; macOS replaces the placement with an attached sheet.
+    /// Await the task to get the handle, or detach it to let creation finish
+    /// without the handle. Dropping a pending task cancels creation.
+    pub fn open(
+        self,
+        cx: &mut App,
+        parent: &Window,
+    ) -> gpui::Task<Result<WindowHandle<DialogWindowView>>> {
         let width = positive(self.width, 460.);
         let height = positive(self.height, 220.);
         let dialog_size = size(px(width), px(height));
@@ -314,10 +319,10 @@ impl DialogWindow {
             app_id: Some("gpui-el-dialog".into()),
             ..Default::default()
         };
-        cx.open_window(options, move |_, cx| {
+        let open = cx.open_window(options, move |_, cx| {
             cx.new(|cx| DialogWindowView::new(self, title, movable, cx))
-        })
-        .map_err(Error::window)
+        });
+        cx.spawn(async move |_| open.await.map_err(Error::window))
     }
 }
 

@@ -14,12 +14,15 @@ Use it when a task should be a separate desktop window. Use `Dialog` (see
 use gpui::{prelude::*, div};
 use gpui_el::{DialogWindowResult, DialogWindowState, el_dialog_window};
 
-fn open_confirm(cx: &mut gpui::App, parent: &gpui::Window) -> gpui_el::Result<()> {
+fn open_confirm(
+    cx: &mut gpui::App,
+    parent: &gpui::Window,
+) -> gpui::Task<gpui_el::Result<gpui::WindowHandle<gpui_el::DialogWindowView>>> {
     let state = cx.new(|_| DialogWindowState::default());
 
     let confirm_state = state.clone();
     let cancel_state = state.clone();
-    let handle = el_dialog_window(state)
+    el_dialog_window(state)
         .title("Delete project")
         .message("This action cannot be undone.")
         .confirm_text("Delete")
@@ -37,13 +40,13 @@ fn open_confirm(cx: &mut gpui::App, parent: &gpui::Window) -> gpui_el::Result<()
                 DialogWindowResult::Cancelled
             );
         })
-        .open(cx, parent)?;
-
-    // The handle can close the window early; normally the dialog closes itself.
-    let _ = handle;
-    Ok(())
+        .open(cx, parent)
 }
 ```
+
+Await the returned task outside the synchronous GPUI update to get the handle
+and handle errors, or detach it if neither is needed. Dropping a pending task
+cancels window creation.
 
 The shared state is an entity, not a serialized payload. Create it in the
 parent view, pass it to `el_dialog_window`, and read `state.read(cx).result`
@@ -89,7 +92,7 @@ the returned `WindowHandle<DialogWindowView>`.
 | `onconfirm(handler)` | `Fn(&mut Window, &mut App)` / none | Runs after a successful confirmation. |
 | `oncancel(handler)` | `Fn(&mut Window, &mut App)` / none | Runs after the Cancel button. |
 | `ondismiss(handler)` | `Fn(&mut Window, &mut App)` / falls back to `oncancel` | Runs on Escape or the custom titlebar close button; a raw platform close bypasses it. |
-| `open(cx, parent)` | `(&mut App, &Window) -> Result<WindowHandle<DialogWindowView>>` | Opens the window and returns its handle. A platform failure is `Error::Window`. |
+| `open(cx, parent)` | `(&mut App, &Window) -> gpui::Task<Result<WindowHandle<DialogWindowView>>>` | Opens the window asynchronously. A platform failure is `Error::Window`. |
 
 ## Result and lifecycle
 
@@ -165,7 +168,7 @@ the titlebar instead.
 `MessageBox` normally renders an in-window `Dialog` overlay. Calling
 `open_window(cx, parent)` on a `MessageBox` instead opens this native
 `DialogWindow` and returns the same
-`Result<WindowHandle<DialogWindowView>>`:
+`gpui::Task<Result<WindowHandle<DialogWindowView>>>`:
 
 ```rust
 use gpui_el::{MessageBoxKind, el_message_box};
@@ -178,7 +181,7 @@ el_message_box()
     .onconfirm(|_, _| { /* confirmed */ })
     .oncancel(|_, _| { /* cancelled */ })
     .onclose(|_, _| { /* dismissed */ })
-    .open_window(cx, parent)?;
+    .open_window(cx, parent).await?;
 ```
 
 Bridge details:

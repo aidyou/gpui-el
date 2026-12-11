@@ -96,11 +96,16 @@ impl Gallery {
                                             });
                                         })
                                         .open_window(cx, window);
-                                    if let Err(error) = result {
-                                        this.message_box.native_error =
-                                            Some(format!("{error}").into());
-                                        cx.notify();
-                                    }
+                                    cx.spawn(async move |view, cx| {
+                                        if let Err(error) = result.await {
+                                            let _ = view.update(cx, |this, cx| {
+                                                this.message_box.native_error =
+                                                    Some(format!("{error}").into());
+                                                cx.notify();
+                                            });
+                                        }
+                                    })
+                                    .detach();
                                 })),
                         ),
                 ),

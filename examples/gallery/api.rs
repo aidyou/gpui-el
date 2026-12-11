@@ -3906,21 +3906,21 @@ const TITLEBAR: &[Row] = &[
     ),
     (
         "TitleBar::height, show_controls, native_controls, draggable, window_radius, glass, bottom_shadow",
-        "f32 / bool / u32 · 28 (macOS) / 32 (Windows) / 40 (other)",
+        "f32 / bool / u32 · 32 (Windows) / 40 (other)",
         "Set the bar height, platform controls, drag behavior, integer top-corner radius (`0` keeps native square corners), translucent material, and an optional 3px downward shadow. `native_controls(false)` keeps app-drawn buttons on Windows so close can run a host handler such as hide-to-tray. Glass needs a blurred window background.",
         "设置高度、平台控件、拖动行为、整数顶部圆角（`0` 保留原生方角）、半透明材质与可选的 3px 向下阴影。`native_controls(false)` 在 Windows 保留自绘按钮，使关闭可以执行隐藏到托盘等宿主逻辑。玻璃效果需要模糊窗口背景。",
     ),
     (
         "background, border_color, content_inset, center_flex",
-        "Hsla / f32 / bool",
-        "Override the bar surface and divider, set side padding, and let the center slot consume the remaining width.",
-        "覆盖标题栏表面与分隔线，设置侧边距，并让中间插槽占用剩余宽度。",
+        "Hsla / f32 / bool · 16 px slot gap",
+        "Override the bar surface and divider, set the gap between slots and the window edge or adjacent controls, and let the center slot consume the remaining width.",
+        "覆盖标题栏表面与分隔线，设置插槽到窗口边缘或相邻窗口按钮的间距，并让中间插槽占用剩余宽度。",
     ),
     (
         "macos_controls_inset, separator",
-        "f32 / bool · 80 / off on macOS",
-        "Reserve room for native macOS controls and configure the bottom divider. The inset can be supplied by the host.",
-        "为 macOS 原生窗口按钮预留空间，并配置底部分隔线；预留宽度可由宿主提供。",
+        "f32 / bool · auto / off on macOS",
+        "Override the total left inset for native macOS controls, or let the bar measure them and add the slot gap. Configure the bottom divider.",
+        "覆盖 macOS 左侧为原生窗口按钮预留的总宽度；默认测量按钮位置并加上插槽间距。也可配置底部分隔线。",
     ),
     (
         "show_maximize, double_click_zoom",

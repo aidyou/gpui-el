@@ -251,7 +251,7 @@ impl MessageBox {
         self,
         cx: &mut App,
         parent: &Window,
-    ) -> Result<WindowHandle<DialogWindowView>> {
+    ) -> gpui::Task<Result<WindowHandle<DialogWindowView>>> {
         let locale = Locale::current(cx);
         let title = self
             .title

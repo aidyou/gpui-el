@@ -154,9 +154,9 @@ Key points:
   handles keep them inside the frame.
 - `set_client_inset` reserves the shadow gutter in the window's client area;
   host layout code should treat the frame's child area as the content area.
-- The custom titlebar's `MACOS_CONTROLS_INSET` (80 px by default) reserves room
-  for the native traffic lights. Override it with `macos_controls_inset` when
-  the host uses different native measurements.
+- The custom titlebar measures the macOS traffic lights and adds the slot gap.
+  `MACOS_CONTROLS_INSET` (80 px) is the fallback when native geometry is
+  unavailable; `macos_controls_inset` explicitly overrides the total left inset.
 - Window control behavior, caption hit-testing, and right-click window menus
   remain platform-specific. GPUI exposes window-level blur, not per-view
   backdrop blur.

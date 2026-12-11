@@ -16,7 +16,7 @@
 //! the application's decision. Library sources are compiled with `unwrap`,
 //! `expect`, `panic!` and index slicing denied outside tests.
 //!
-//! This crate uses the crates.io `gpui-fast` package (`0.1.17`, library name
+//! This crate uses the crates.io `gpui-fast` package (`0.1.22`, library name
 //! `gpui`). Host applications must use the same GPUI package and version for
 //! shared types such as `Window` and `App`. The gallery uses the matching
 //! `gpui-fast-platform` desktop backend.

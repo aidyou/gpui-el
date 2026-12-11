@@ -40,17 +40,17 @@ than hand-writing `TitlebarOptions`.
 | `el_titlebar()`, `TitleBar::new()` | `TitleBar` | Create the bar. The default id is a fixed library code location, shared by every default-id titlebar. |
 | `.id(impl Into<ElementId>)` | fixed library location | Stable id for hover/drag state. |
 | `.left(impl IntoElement)` | unset | Leading slot. |
-| `.center(impl IntoElement)` | unset | Centered slot; space is reserved for macOS controls. |
-| `.right(impl IntoElement)` | unset | Trailing tool slot; the bar reserves the platform control width on the right. |
-| `.height(f32)` | 28 macOS / 32 Windows / 40 otherwise | Logical height, clamped to at least 24; non-finite values fall back to the platform default. |
-| `.macos_controls_inset(f32)` | 80 | Space reserved for the macOS traffic lights; finite values clamp to ≥ 0. |
+| `.center(impl IntoElement)` | unset | Center slot. |
+| `.right(impl IntoElement)` | unset | Trailing tool slot; only controls placed on the right take space from this side. |
+| `.height(f32)` | 32 Windows / 40 otherwise | Logical height, clamped to at least 24; non-finite values fall back to the platform default. |
+| `.macos_controls_inset(f32)` | auto | Overrides the total left inset while reserving space for macOS traffic lights. Finite values clamp to ≥ 0. |
 | `.separator(bool)` | on except macOS | Bottom divider. |
 | `.show_controls(bool)` | `true` | Draws the controls the component owns. On macOS `false` does not hide the native traffic lights; it only stops reserving their inset. |
 | `.draggable(bool)` | `true` | Drag, double-click zoom, and window menu. |
 | `.glass(bool)` | `false` | Translucent material; ignored in high-contrast themes and requires a blurred/transparent window background. |
 | `.background(Hsla)` | theme background | Overrides the bar surface while keeping theme text colors. |
 | `.border_color(Hsla)` | theme border | Overrides the separator color. |
-| `.content_inset(f32)` | platform padding | Side padding before the slots and before reserved window controls. |
+| `.content_inset(f32)` | 16 | Gap in logical pixels from slot content to the window edge or adjacent controls. |
 | `.center_flex(bool)` | `false` | Lets the center slot consume the remaining width instead of balancing the side slots. |
 | `.native_controls(bool)` | `true` | On Windows, keeps custom buttons instead of the native caption hit-test area when closing must run a host handler. |
 | `.window_radius(u32)` | `tokens::radius::WINDOW` | Integer top-corner radius; `0` leaves the platform shape. |
