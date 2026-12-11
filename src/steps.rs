@@ -78,6 +78,7 @@ type Handler = Rc<dyn Fn(usize, usize, &mut App)>;
 #[derive(IntoElement)]
 #[must_use]
 pub struct Steps {
+    scrollbar_always: bool,
     id: ElementId,
     items: Vec<StepItem>,
     active: usize,
@@ -101,6 +102,7 @@ pub fn el_steps() -> Steps {
 impl Default for Steps {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             items: Vec::new(),
             active: 0,
@@ -117,6 +119,7 @@ impl Default for Steps {
 }
 
 impl Steps {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -481,7 +484,8 @@ impl RenderOnce for Steps {
             root = root.child(step);
         }
         if let Some(scroll) = scroll {
-            crate::el_scrollbar().id((self.id, "chrome")).always(true)
+            crate::el_scrollbar().id((self.id, "chrome"))
+                .axis(gpui::Axis::Horizontal).always(self.scrollbar_always)
                 .decorate(root, scroll).into_any_element()
         } else {
             root.into_any_element()

@@ -164,6 +164,7 @@ bar!(
 /// Fixed-width scrollable container region, 300 logical pixels wide by default.
 #[derive(IntoElement)]
 pub struct Aside {
+    scrollbar_always: bool,
     id: ElementId,
     width: f32,
     background: Option<Hsla>,
@@ -178,8 +179,11 @@ impl Default for Aside {
 }
 
 impl Aside {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
+            scrollbar_always: false,
             id: id.into(),
             width: ASIDE_WIDTH,
             background: None,
@@ -225,7 +229,7 @@ impl RenderOnce for Aside {
             .when_some(self.end_border, |el, color| {
                 el.border_r_1().border_color(color)
             })
-            .child(crate::el_scrollbar().id("aside-scrollbar").always(true)
+            .child(crate::el_scrollbar().id("aside-scrollbar").always(self.scrollbar_always)
                 .children(self.children))
     }
 }
@@ -233,6 +237,7 @@ impl RenderOnce for Aside {
 /// Flexible, scrollable main region, with 20 logical pixels of padding by default.
 #[derive(IntoElement)]
 pub struct Main {
+    scrollbar_always: bool,
     id: ElementId,
     padding: f32,
     children: Vec<AnyElement>,
@@ -245,8 +250,11 @@ impl Default for Main {
 }
 
 impl Main {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
+            scrollbar_always: false,
             id: id.into(),
             padding: REGION_PADDING,
             children: Vec::new(),
@@ -276,7 +284,7 @@ impl RenderOnce for Main {
             .flex_auto()
             .min_w_0()
             .min_h_0()
-            .child(crate::el_scrollbar().id("main-scrollbar").always(true)
+            .child(crate::el_scrollbar().id("main-scrollbar").always(self.scrollbar_always)
                 .child(div().size_full().p(px(self.padding)).children(self.children)))
     }
 }

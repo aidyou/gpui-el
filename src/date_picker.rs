@@ -1190,6 +1190,7 @@ impl DatePickerState {
 #[derive(IntoElement)]
 #[must_use]
 pub struct DatePicker {
+    scrollbar_always: bool,
     id: ElementId,
     #[cfg(test)]
     state: Option<gpui::Entity<DatePickerState>>,
@@ -1238,6 +1239,7 @@ pub fn el_date_picker() -> DatePicker {
 impl Default for DatePicker {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             #[cfg(test)]
             state: None,
@@ -1280,6 +1282,7 @@ impl Default for DatePicker {
 }
 
 impl DatePicker {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -1822,6 +1825,7 @@ fn render_range_control(
 impl RenderOnce for DatePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let DatePicker {
+            scrollbar_always,
             id,
             #[cfg(test)]
                 state: provided_state,
@@ -2249,15 +2253,19 @@ impl RenderOnce for DatePicker {
                 footer = footer.child(actions);
                 panel = panel.child(footer);
             }
-            panel = panel.child(measure(state.clone(), true, None));
             root = root.child(
                 deferred(
                     anchored()
                         .attach(target, gpui::Anchor::BottomLeft)
                         .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
-                        .child(crate::el_scrollbar().id((id.clone(), "panel-scrollbar"))
-                            .always(true).decorate(panel, scroll)),
+                        .child(
+                            crate::el_scrollbar()
+                                .id((id.clone(), "panel-scrollbar"))
+                                .always(scrollbar_always)
+                                .decorate(panel, scroll)
+                                .child(measure(state.clone(), true, None)),
+                        ),
                 )
                 .with_priority(popup_layer),
             );

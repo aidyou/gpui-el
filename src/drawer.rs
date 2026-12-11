@@ -72,6 +72,7 @@ impl From<f32> for DrawerSize {
 #[derive(IntoElement)]
 #[must_use]
 pub struct Drawer {
+    scrollbar_always: bool,
     id: ElementId,
     open: bool,
     title: Option<SharedString>,
@@ -118,6 +119,7 @@ pub fn el_drawer() -> Drawer {
 impl Default for Drawer {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             open: false,
             title: None,
@@ -158,6 +160,7 @@ impl Default for Drawer {
 }
 
 impl Drawer {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -569,6 +572,7 @@ fn scroll_body(scroll: &gpui::ScrollHandle, key: &str) -> bool {
 impl RenderOnce for Drawer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Drawer {
+            scrollbar_always,
             id,
             open,
             title,
@@ -1030,7 +1034,7 @@ impl RenderOnce for Drawer {
                         .id(child_id("body"))
                         .viewport_debug("drawer-body")
                         .axis(gpui::Axis::Vertical)
-                        .always(true)
+                        .always(scrollbar_always)
                         .keyboard(false)
                         .handle(state.read(cx).scroll.clone())
                         .child(div().p(px(body_padding)).child(content))

@@ -518,6 +518,7 @@ struct Options {
     show: Duration,
     hide: Duration,
     popup_theme: MenuPopupTheme,
+    scrollbar_always: bool,
     popup_style: Option<PopupStyle>,
     bg: Option<Hsla>,
     text: Option<Hsla>,
@@ -544,6 +545,7 @@ impl Default for Options {
             show: Duration::from_millis(300),
             hide: Duration::from_millis(300),
             popup_theme: MenuPopupTheme::Dark,
+            scrollbar_always: false,
             popup_style: None,
             bg: None,
             text: None,
@@ -587,6 +589,7 @@ pub struct Menu {
     options: Options,
 }
 impl Menu {
+    crate::scrollbar::scrollbar_always_setter!(options.scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -2120,39 +2123,37 @@ impl Frame {
         };
         let scrollbar_id = (ElementId::from(popup_id.clone()), "scrollbar");
         let scroll = self.state.read(cx).scrolls.get(&key).cloned().unwrap_or_default();
+        let popup_bounds = gpui::canvas(
+            {
+                let owner = self.state.clone();
+                let key = key.clone();
+                move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                    let reduced = Theme::motion_reduced(cx);
+                    let mut finished = false;
+                    owner.update(cx, |s, _| {
+                        s.popup_bounds.insert(key.clone(), bounds);
+                        let done = s.fading.get(&key).is_some_and(|fade| {
+                            reduced || (motion::elapsed() - fade.started) >= fade_secs
+                        });
+                        if done {
+                            s.fading.remove(&key);
+                            finished = true;
+                        }
+                    });
+                    if finished {
+                        window.refresh();
+                    } else if owner.read(cx).fading.contains_key(&key) {
+                        window.request_animation_frame();
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
         let popup = styled
             .relative()
             .opacity(progress)
-            .child(
-                gpui::canvas(
-                    {
-                        let owner = self.state.clone();
-                        let key = key.clone();
-                        move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-                            let reduced = Theme::motion_reduced(cx);
-                            let mut finished = false;
-                            owner.update(cx, |s, _| {
-                                s.popup_bounds.insert(key.clone(), bounds);
-                                let done = s.fading.get(&key).is_some_and(|fade| {
-                                    reduced || (motion::elapsed() - fade.started) >= fade_secs
-                                });
-                                if done {
-                                    s.fading.remove(&key);
-                                    finished = true;
-                                }
-                            });
-                            if finished {
-                                window.refresh();
-                            } else if owner.read(cx).fading.contains_key(&key) {
-                                window.request_animation_frame();
-                            }
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
             .id(popup_id)
             .overflow_y_scroll()
             .track_scroll(&scroll)
@@ -2213,8 +2214,14 @@ impl Frame {
                     point(offset, px(0.))
                 })
                 .snap_to_window_with_margin(px(4.))
-                .child(crate::el_scrollbar().id(scrollbar_id)
-                    .always(true).decorate(popup, scroll)),
+                .child(
+                    crate::el_scrollbar()
+                        .id(scrollbar_id)
+                        .axis(gpui::Axis::Vertical)
+                        .always(self.options.scrollbar_always)
+                        .decorate(popup, scroll)
+                        .child(popup_bounds),
+                ),
         )
         .with_priority(popup_priority(depth))
         .into_any_element()

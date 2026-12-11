@@ -83,6 +83,7 @@ type OpenItems = Box<dyn FnOnce(&mut App) -> Vec<DropdownItem>>;
 #[derive(IntoElement)]
 #[must_use]
 pub struct Dropdown {
+    scrollbar_always: bool,
     id: ElementId,
     child: AnyElement,
     items: Vec<DropdownItem>,
@@ -116,6 +117,7 @@ pub fn el_dropdown() -> Dropdown {
 impl Default for Dropdown {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             child: div().into_any_element(),
             items: Vec::new(),
@@ -143,6 +145,7 @@ impl Default for Dropdown {
 }
 
 impl Dropdown {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -261,6 +264,57 @@ impl Dropdown {
     pub fn onclick(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.onclick = Some(Rc::new(handler));
         self
+    }
+}
+
+/// Each mounted menu owns this index. IDs (rather than strong handles) let rows
+/// notify each other without keeping closed menus or virtualized options alive.
+#[derive(Clone, Default)]
+pub(crate) struct HoverRows(
+    Rc<std::cell::RefCell<std::collections::BTreeMap<usize, gpui::EntityId>>>,
+);
+
+type RowRenderer = Box<dyn Fn(&mut App) -> AnyElement>;
+
+#[derive(Default)]
+struct HoverRow(Option<RowRenderer>);
+
+impl gpui::Render for HoverRow {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        self.0
+            .as_ref()
+            .map(|render| render(cx))
+            .unwrap_or_else(|| div().into_any_element())
+    }
+}
+
+impl HoverRows {
+    pub(crate) fn row(
+        &self,
+        index: usize,
+        key: ElementId,
+        window: &mut Window,
+        cx: &mut App,
+        render: impl Fn(&mut App) -> AnyElement + 'static,
+    ) -> AnyElement {
+        // Keep the hit target's identity across mouse-down and mouse-up even if
+        // focus changes cause the host to render in between.
+        let row = window.use_keyed_state((key, "hover-view"), cx, |_, _| HoverRow::default());
+        row.update(cx, |row, _| row.0 = Some(Box::new(render)));
+        self.0.borrow_mut().insert(index, row.entity_id());
+        row.into_any_element()
+    }
+
+    pub(crate) fn moved(&self, previous: Option<usize>, current: usize, cx: &mut App) {
+        if previous == Some(current) {
+            return;
+        }
+        let rows = self.0.borrow();
+        for index in previous.into_iter().chain(Some(current)) {
+            if let Some(id) = rows.get(&index) {
+                cx.notify(*id);
+            }
+        }
     }
 }
 
@@ -458,7 +512,7 @@ impl RenderOnce for Dropdown {
         let item_hover_bg = theme.colors().brand;
         let item_hover_text: Hsla = rgb(0xffffff).into();
         let locale = Locale::current(cx);
-        let items = self.items.clone();
+        let items = Rc::new(if open { self.items } else { Vec::new() });
         let command_items = items.clone();
         let oncommand = self.oncommand.clone();
         let hide_on_click = self.hide_on_click;
@@ -577,81 +631,96 @@ impl RenderOnce for Dropdown {
                     }
                 }
             });
-        for (index, item) in self.items.iter().cloned().enumerate() {
-            let active = state.read(cx).active == Some(index);
+        let hover_rows = HoverRows::default();
+        let size = self.size;
+        for (index, item) in items.iter().cloned().enumerate() {
             let command = command.clone();
-            let row_state = state.clone();
-            let mut row = div()
-                .id(ElementId::NamedChild(
-                    Arc::new(self.id.clone()),
-                    format!("item-{index}").into(),
-                ))
-                .debug_selector(move || format!("dropdown-item-{index}"))
-                .flex()
-                .items_center()
-                .h(px(match self.size {
-                    ButtonSize::Large => 36.,
-                    ButtonSize::Default => 32.,
-                    ButtonSize::Small => 24.,
-                }))
-                .px(px(match self.size {
-                    ButtonSize::Large => 20.,
-                    ButtonSize::Default => 16.,
-                    ButtonSize::Small => 12.,
-                }))
-                .text_size(px(match self.size {
-                    ButtonSize::Large | ButtonSize::Default => 14.,
-                    ButtonSize::Small => 12.,
-                }))
-                .text_color(rgb(if item.disabled {
-                    theme.disabled_text()
-                } else {
-                    theme.regular_text()
-                }))
-                .role(gpui::Role::MenuItem)
-                .aria_selected(active)
-                .when(item.divided, |el| {
-                    el.mt(px(match self.size {
-                        ButtonSize::Large => 8.,
-                        ButtonSize::Default => 6.,
-                        ButtonSize::Small => 4.,
+            let state = state.clone();
+            let updates = hover_rows.clone();
+            let id = self.id.clone();
+            let ink = rgb(if item.disabled {
+                theme.disabled_text()
+            } else {
+                theme.regular_text()
+            });
+            let divider = rgb(theme.border_lighter());
+            let key = ElementId::NamedChild(Arc::new(id.clone()), format!("item-{index}").into());
+            let row = hover_rows.row(index, key, window, cx, move |cx| {
+                let active = state.read(cx).active == Some(index);
+                let command = command.clone();
+                let row_state = state.clone();
+                let updates = updates.clone();
+                let mut row = div()
+                    .id(ElementId::NamedChild(
+                        Arc::new(id.clone()),
+                        format!("item-{index}").into(),
+                    ))
+                    .debug_selector(move || format!("dropdown-item-{index}"))
+                    .flex()
+                    .items_center()
+                    .h(px(match size {
+                        ButtonSize::Large => 36.,
+                        ButtonSize::Default => 32.,
+                        ButtonSize::Small => 24.,
                     }))
-                    .border_t_1()
-                    .border_color(rgb(theme.border_lighter()))
-                })
-                .when(active && !item.disabled, |el| {
-                    el.bg(item_hover_bg).text_color(item_hover_text)
-                })
-                .when(!item.disabled, |el| {
-                    el.hover(move |style| style.bg(item_hover_bg).text_color(item_hover_text))
-                        .on_hover(move |hovered, window, cx| {
-                            if *hovered {
-                                row_state.update(cx, |state, _| state.active = Some(index));
-                                window.refresh();
+                    .px(px(match size {
+                        ButtonSize::Large => 20.,
+                        ButtonSize::Default => 16.,
+                        ButtonSize::Small => 12.,
+                    }))
+                    .text_size(px(match size {
+                        ButtonSize::Large | ButtonSize::Default => 14.,
+                        ButtonSize::Small => 12.,
+                    }))
+                    .text_color(ink)
+                    .role(gpui::Role::MenuItem)
+                    .aria_selected(active)
+                    .when(item.divided, |el| {
+                        el.mt(px(match size {
+                            ButtonSize::Large => 8.,
+                            ButtonSize::Default => 6.,
+                            ButtonSize::Small => 4.,
+                        }))
+                        .border_t_1()
+                        .border_color(divider)
+                    })
+                    .when(active && !item.disabled, |el| {
+                        el.bg(item_hover_bg).text_color(item_hover_text)
+                    })
+                    .when(!item.disabled, |el| {
+                        el.on_mouse_move(move |_, _, cx| {
+                            if row_state.read(cx).active != Some(index) {
+                                let previous =
+                                    row_state.update(cx, |state, _| state.active.replace(index));
+                                updates.moved(previous, index, cx);
                             }
                         })
                         .on_click(move |_, window, cx| command(index, window, cx))
-                })
-                .when(item.disabled, |el| {
-                    el.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                        cx.stop_propagation();
                     })
-                });
-            if let Some(icon) = item.icon {
-                row = row.child(div().mr(px(5.)).child(icon.size(14.)));
-            }
-            row = row.child(item.label);
+                    .when(item.disabled, |el| {
+                        el.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                    });
+                if let Some(icon) = item.icon.clone() {
+                    row = row.child(div().mr(px(5.)).child(icon.size(14.)));
+                }
+                row.child(item.label.clone()).into_any_element()
+            });
             menu = menu.child(row);
         }
         let menu = if self.max_height.is_some() {
-            crate::el_scrollbar().id((self.id.clone(), "menu-scrollbar"))
-                .always(true).decorate(menu, state.read(cx).scroll.clone()).into_any_element()
+            crate::el_scrollbar()
+                .id((self.id.clone(), "menu-scrollbar"))
+                .axis(gpui::Axis::Vertical)
+                .always(self.scrollbar_always)
+                .decorate(menu, state.read(cx).scroll.clone())
+                .into_any_element()
         } else {
             menu.into_any_element()
         };
         let visible_handler = self.onvisible_change.clone();
         let tooltip = Tooltip::new()
-            .menu_surface()
             .id(self.id.clone())
             .content(menu)
             .placement(self.placement)

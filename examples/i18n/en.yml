@@ -139,6 +139,8 @@ high_contrast: Switch to high contrast
 normal_contrast: Switch to normal contrast
 reduce_motion: Reduce motion
 restore_motion: Restore motion
+reduced_motion_gallery: Some animations are paused or simplified because Reduce motion is on. Choose Restore motion in the title bar to see the full effects.
+reduced_motion_system: Some animations are paused or simplified because your system's Reduce motion setting is on. Check your system accessibility settings to see the full effects.
 copy: Copy code
 show_code: Show source
 hide_code: Hide source
@@ -566,6 +568,7 @@ select_clearable: Clearable and value on clear
 select_sizes: Sizes
 select_disabled: Disabled option and disabled select
 select_loading: Loading
+select_long_popup: Popup width with a long option
 select_empty: Empty data
 select_custom: Prefix, suffix, header, and footer
 select_daily: Daily

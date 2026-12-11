@@ -139,6 +139,8 @@ high_contrast: 切换高对比主题
 normal_contrast: 切换普通对比主题
 reduce_motion: 减少动效
 restore_motion: 恢复动效
+reduced_motion_gallery: 已开启「减少动效」，部分动画会暂停或简化。可在标题栏选择「恢复动效」查看完整效果。
+reduced_motion_system: 系统已开启「减少动效」，部分动画会暂停或简化。如需查看完整效果，请检查系统的辅助功能设置。
 copy: 复制代码
 show_code: 查看源码
 hide_code: 收起源码
@@ -566,6 +568,7 @@ select_clearable: 可清空与清空值
 select_sizes: 尺寸
 select_disabled: 禁用选项与禁用选择器
 select_loading: 加载中
+select_long_popup: 长选项时的弹层宽度
 select_empty: 空数据
 select_custom: 前缀、后缀、页眉与页脚
 select_daily: 每天

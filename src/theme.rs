@@ -29,6 +29,7 @@ pub struct CornerRadii {
     pub small_control: Option<f32>,
     pub control: Option<f32>,
     pub panel: Option<f32>,
+    /// Corner radius for menus and anchored hints such as tooltips.
     pub menu: Option<f32>,
 }
 

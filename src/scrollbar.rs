@@ -28,6 +28,19 @@ use crate::{Locale, Theme, TransitionEffect, el_transition};
 
 const SCROLLBAR_IDLE: Duration = Duration::from_millis(1500);
 
+/// Shared builder API for components that own an internal scrollbar.
+macro_rules! scrollbar_always_setter {
+    ($($field:ident).+) => {
+        /// Keeps internal scrollbars visible when their content overflows.
+        /// Defaults to `false`: only scrolling, edge hover or dragging reveals them.
+        pub fn scrollbar_always(mut self, always: bool) -> Self {
+            self.$($field).+ = always;
+            self
+        }
+    };
+}
+pub(crate) use scrollbar_always_setter;
+
 /// Each axis owns its idle timer so a different axis cannot keep it visible.
 #[derive(Clone, Default)]
 pub(crate) struct ScrollActivity(Rc<ScrollActivityInner>);
@@ -43,7 +56,7 @@ impl ScrollActivity {
         self.0.active.get()
     }
 
-    pub(crate) fn reveal(&self, owner: gpui::EntityId, window: &mut Window, cx: &mut App) {
+    pub(crate) fn reveal(&self, owner: gpui::EntityId, cx: &mut App) {
         self.0.active.set(true);
         let activity = Rc::downgrade(&self.0);
         let timer = cx.background_executor().timer(SCROLLBAR_IDLE);
@@ -54,8 +67,9 @@ impl ScrollActivity {
                 cx.update(|cx| cx.notify(owner));
             }
         }));
+        // The offset was already applied. Only thumb geometry/visibility needs
+        // another paint; refreshing the window here invalidates the host as well.
         cx.notify(owner);
-        window.refresh();
     }
 }
 
@@ -392,7 +406,8 @@ impl Scrollbar {
         self
     }
 
-    /// Restricts the viewport and its thumbs to one axis. By default both axes are enabled.
+    /// Selects one axis; by default both axes are enabled.
+    /// For an overlay, this limits the chrome without changing the host viewport.
     pub fn axis(mut self, axis: Axis) -> Self {
         self.axis = Some(axis);
         self
@@ -403,7 +418,8 @@ impl Scrollbar {
         self
     }
 
-    /// Keeps the thumbs visible instead of showing them on hover.
+    /// Keeps thumbs visible where content overflows. The default (`false`)
+    /// reveals them only during scrolling, edge hover, or drag.
     /// Calling this switches from system visibility to an explicit setting.
     pub fn always(mut self, always: bool) -> Self {
         self.always = always;
@@ -475,7 +491,11 @@ impl Scrollbar {
     /// Use this when the chrome spans pinned columns outside the scrollable
     /// viewport, so the track and thumb still represent the full table width.
     pub fn viewport_width_offset(mut self, offset: f32) -> Self {
-        self.viewport_width_offset = offset.max(0.).min(1_000_000.);
+        self.viewport_width_offset = if offset.is_nan() {
+            0.
+        } else {
+            offset.clamp(0., 1_000_000.)
+        };
         self
     }
 
@@ -563,6 +583,7 @@ struct ScrollbarChrome {
     state: Entity<ScrollbarState>,
     handle: ScrollHandle,
     sink: Rc<Sink>,
+    axis: Option<Axis>,
     follow_system_visibility: bool,
     always: bool,
     min_size: f32,
@@ -812,20 +833,24 @@ impl gpui::Render for ScrollbarChrome {
                     ),
                 )
         };
-        if let Some(geometry) = thumb(
-            viewport.height.as_f32(),
-            max.y.as_f32(),
-            position.y,
-            min_size,
-        ) {
+        if self.axis != Some(Axis::Horizontal)
+            && let Some(geometry) = thumb(
+                viewport.height.as_f32(),
+                max.y.as_f32(),
+                position.y,
+                min_size,
+            )
+        {
             root = root.child(make_track(Axis::Vertical, geometry));
         }
-        if let Some(geometry) = thumb(
-            viewport.width.as_f32(),
-            max.x.as_f32(),
-            position.x,
-            min_size,
-        ) {
+        if self.axis != Some(Axis::Vertical)
+            && let Some(geometry) = thumb(
+                viewport.width.as_f32(),
+                max.x.as_f32(),
+                position.x,
+                min_size,
+            )
+        {
             root = root.child(make_track(Axis::Horizontal, geometry));
         }
 
@@ -849,12 +874,12 @@ impl gpui::Render for ScrollbarChrome {
                             if previous.is_some_and(|previous| previous.x != offset.x)
                                 && max.x > px(0.)
                             {
-                                x.reveal(sync_chrome.entity_id(), window, cx);
+                                x.reveal(sync_chrome.entity_id(), cx);
                             }
                             if previous.is_some_and(|previous| previous.y != offset.y)
                                 && max.y > px(0.)
                             {
-                                y.reveal(sync_chrome.entity_id(), window, cx);
+                                y.reveal(sync_chrome.entity_id(), cx);
                             }
                         }
                     }
@@ -878,12 +903,12 @@ impl gpui::Render for ScrollbarChrome {
                 move |_, _, window, _| {
                     let up_state = up_state.clone();
                     let up_chrome = event_chrome.clone();
-                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                    window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
                         if phase == gpui::DispatchPhase::Capture
                             && event.button == MouseButton::Left
                             && up_state.read(cx).drag.is_some()
                         {
-                            finish_drag(&up_state, up_chrome.entity_id(), window, cx);
+                            finish_drag(&up_state, up_chrome.entity_id(), cx);
                             cx.stop_propagation();
                         }
                     });
@@ -900,7 +925,7 @@ impl gpui::Render for ScrollbarChrome {
                                 return;
                             };
                             if event.pressed_button != Some(MouseButton::Left) {
-                                finish_drag(&state, move_chrome.entity_id(), window, cx);
+                                finish_drag(&state, move_chrome.entity_id(), cx);
                                 return;
                             }
                             let max = handle.max_offset();
@@ -960,7 +985,6 @@ impl ThumbDrag {
 fn finish_drag(
     state: &Entity<ScrollbarState>,
     owner: gpui::EntityId,
-    window: &mut Window,
     cx: &mut App,
 ) {
     if let Some(drag) = state.read(cx).drag {
@@ -972,7 +996,7 @@ fn finish_drag(
                 state.activity_x.clone()
             }
         });
-        activity.reveal(owner, window, cx);
+        activity.reveal(owner, cx);
     }
 }
 
@@ -1132,6 +1156,7 @@ impl RenderOnce for Scrollbar {
                     state: chrome_state.clone(),
                     handle: chrome_handle.clone(),
                     sink: chrome_sink.clone(),
+                    axis,
                     follow_system_visibility,
                     always,
                     min_size,
@@ -1146,6 +1171,7 @@ impl RenderOnce for Scrollbar {
                 chrome.state = state.clone();
                 chrome.handle = handle.clone();
                 chrome.sink = sink.clone();
+                chrome.axis = axis;
                 chrome.follow_system_visibility = follow_system_visibility;
                 chrome.always = always;
                 chrome.min_size = min_size;
@@ -1878,6 +1904,40 @@ mod tests {
             (position - expected).abs() < 0.5,
             "{position} vs {expected}"
         );
+    }
+
+    #[gpui::test]
+    fn overlay_axis_limits_chrome_without_limiting_host_scroll(cx: &mut gpui::TestAppContext) {
+        struct Harness(ScrollHandle);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_scrollbar()
+                    .id("vertical-overlay")
+                    .axis(Axis::Vertical)
+                    .always(true)
+                    .decorate(
+                        div()
+                            .id("two-axis-host")
+                            .w(px(240.))
+                            .h(px(180.))
+                            .overflow_scroll()
+                            .track_scroll(&self.0)
+                            .child(div().w(px(500.)).h(px(500.))),
+                        self.0.clone(),
+                    )
+            }
+        }
+        let handle = ScrollHandle::new();
+        let (_, view) = cx.add_window_view(|_, cx| {
+            cx.set_reduce_motion(true);
+            Harness(handle.clone())
+        });
+        for _ in 0..2 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(handle.max_offset().x > px(0.) && handle.max_offset().y > px(0.));
+        assert!(view.debug_bounds("scrollbar-thumb-v").is_some());
+        assert!(view.debug_bounds("scrollbar-region-h").is_none());
     }
 
     #[gpui::test]

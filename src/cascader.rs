@@ -541,6 +541,7 @@ fn selection_paths(selection: &CascaderSelection) -> Vec<&Vec<SharedString>> {
 #[derive(IntoElement)]
 #[must_use]
 pub struct Cascader {
+    scrollbar_always: bool,
     id: ElementId,
     selection: CascaderSelection,
     options: Vec<CascaderOption>,
@@ -576,6 +577,7 @@ pub fn el_cascader() -> Cascader {
 impl Default for Cascader {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             selection: CascaderSelection::default(),
             options: Vec::new(),
@@ -605,6 +607,7 @@ impl Default for Cascader {
 }
 
 impl Cascader {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -794,6 +797,7 @@ fn measure(
 impl RenderOnce for Cascader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Cascader {
+            scrollbar_always,
             id,
             selection,
             options,
@@ -1135,7 +1139,7 @@ impl RenderOnce for Cascader {
                     }
                     panel = panel.child(crate::el_scrollbar()
                         .id((id.clone(), format!("column-scrollbar-{column}")))
-                        .always(true).decorate(list, scroll));
+                        .axis(gpui::Axis::Vertical).always(scrollbar_always).decorate(list, scroll));
                 }
             } else {
                 let paths = filtered_paths(
@@ -1191,7 +1195,7 @@ impl RenderOnce for Cascader {
                 }
                 panel = panel.child(div().w(px(280.)).child(
                     crate::el_scrollbar().id((id.clone(), "results-scrollbar"))
-                        .always(true).axis(gpui::Axis::Vertical).keyboard(false)
+                        .always(scrollbar_always).axis(gpui::Axis::Vertical).keyboard(false)
                         .max_height(274.).child(list),
                 ));
             }

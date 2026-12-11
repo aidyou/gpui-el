@@ -426,6 +426,7 @@ struct SuggestionPolicy {
 #[derive(IntoElement)]
 #[must_use]
 pub struct Input {
+    scrollbar_always: bool,
     id: Option<ElementId>,
     /// Host-owned editing state. Without it the field keeps its state keyed by
     /// the element id.
@@ -493,6 +494,7 @@ impl Styled for Input {
 impl Default for Input {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: None,
             state: None,
             style: StyleRefinement::default(),
@@ -540,6 +542,7 @@ impl Default for Input {
 }
 
 impl Input {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     /// Creates an empty field.
     #[track_caller]
     pub fn new() -> Self {
@@ -1863,6 +1866,7 @@ impl RenderOnce for Input {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let locale = crate::Locale::current(cx);
         let Input {
+            scrollbar_always,
             id,
             state: supplied_state,
             style,
@@ -2878,7 +2882,7 @@ impl RenderOnce for Input {
                 el.child(crate::el_scrollbar()
                     .id((id.clone(), "textarea-scrollbar"))
                     .axis(gpui::Axis::Vertical)
-                    .follow_system_visibility(cfg!(target_os = "macos"))
+                    .always(scrollbar_always)
                     .with_colors(scrollbar_color, scrollbar_track_color)
                     .overlay(state.read(cx).scroll.clone()))
             });

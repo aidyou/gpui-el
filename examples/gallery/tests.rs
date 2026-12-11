@@ -39,6 +39,58 @@ fn component_search_matches_titles_keys_and_descriptions() {
 }
 
 #[gpui::test]
+fn reduced_motion_notice_appears_only_on_animation_pages(cx: &mut gpui::TestAppContext) {
+    const NOTICE: &str = "gallery-reduced-motion-notice";
+    let (gallery, view) = cx.add_window_view(|_, cx| {
+        cx.set_reduce_motion(false);
+        let gallery = Gallery {
+            page: Page::Loading,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(760.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds(NOTICE).is_none());
+
+    for page in [
+        Page::Loading,
+        Page::Skeleton,
+        Page::Progress,
+        Page::Carousel,
+        Page::Marquee,
+        Page::Button,
+    ] {
+        gallery.update(view, |gallery, cx| {
+            gallery.page = page;
+            gallery.reduced_motion = true;
+            gallery.apply_theme(cx);
+            cx.notify();
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(view.debug_bounds(NOTICE).is_some(), page != Page::Button);
+    }
+
+    gallery.update(view, |gallery, cx| {
+        gallery.page = Page::Loading;
+        gallery.reduced_motion = false;
+        gallery.apply_theme(cx);
+        cx.set_reduce_motion(true);
+        cx.notify();
+    });
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds(NOTICE).is_some());
+
+    gallery.update(view, |_, cx| {
+        cx.set_reduce_motion(false);
+        cx.notify();
+    });
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.debug_bounds(NOTICE).is_none());
+}
+
+#[gpui::test]
 fn command_palette_filters_and_navigates(cx: &mut gpui::TestAppContext) {
     let (gallery, view) = cx.add_window_view(|_, cx| {
         Locale::English.set(cx);
@@ -946,6 +998,34 @@ fn gallery_select_opens_and_selects_with_pointer_and_keyboard(cx: &mut gpui::Tes
             Some("interval")
         );
     });
+}
+
+#[gpui::test]
+fn gallery_select_popup_grows_for_long_labels(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Select,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(660.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let target = view
+        .debug_bounds("select-long-popup")
+        .expect("long-label select bounds");
+    view.simulate_click(target.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let popup = view
+        .debug_bounds("select-popup")
+        .expect("long-label select popup");
+    assert!(
+        popup.size.width > target.size.width,
+        "popup={popup:?} should grow past target={target:?}"
+    );
 }
 
 #[gpui::test]

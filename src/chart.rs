@@ -128,6 +128,7 @@ type Domain = (f64, f64, f64);
 #[derive(IntoElement)]
 pub struct Chart {
     id: ElementId,
+    scrollbar_always: bool,
     kind: Kind,
     labels: Vec<SharedString>,
     series: Vec<ChartSeries>,
@@ -175,9 +176,11 @@ pub fn el_pie_chart() -> Chart {
 }
 
 impl Chart {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     fn new(id: &'static str, kind: Kind) -> Self {
         Self {
             id: id.into(),
+            scrollbar_always: false,
             kind,
             labels: Vec::new(),
             series: Vec::new(),
@@ -1999,6 +2002,7 @@ impl RenderOnce for Chart {
         let id = self.id.clone();
         let accessibility_label = self.accessibility_label.clone();
         let height = self.height;
+        let scrollbar_always = self.scrollbar_always;
         let legend = self.legend;
         let legend_position = self.legend_position;
         let legend_align = self.legend_align;
@@ -2659,7 +2663,7 @@ impl RenderOnce for Chart {
                 .min_w_0()
                 .pt(tick_height / 2.)
                 .child(crate::el_scrollbar().id((id.clone(), "zoom-scrollbar"))
-                    .always(true).decorate(scroller, scroll.clone()))
+                    .axis(gpui::Axis::Horizontal).always(scrollbar_always).decorate(scroller, scroll.clone()))
                 .when(dense, |el| {
                     el.child(data_zoom(
                         interaction.clone(),

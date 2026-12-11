@@ -706,6 +706,7 @@ pub fn el_tree() -> Tree {
 #[derive(IntoElement)]
 #[must_use]
 pub struct Tree {
+    scrollbar_always: bool,
     id: ElementId,
     nodes: Vec<TreeNode>,
     selected: Option<BTreeSet<SharedString>>,
@@ -734,6 +735,7 @@ pub struct Tree {
 impl Default for Tree {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             nodes: Vec::new(),
             selected: None,
@@ -761,6 +763,7 @@ impl Default for Tree {
 }
 
 impl Tree {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -1261,7 +1264,7 @@ impl RenderOnce for Tree {
             );
         }
         body = body.child(crate::el_scrollbar().id((self.id.clone(), "tree-scrollbar"))
-            .always(true).decorate(list, scroll.clone()));
+            .axis(gpui::Axis::Vertical).always(self.scrollbar_always).decorate(list, scroll.clone()));
         div()
             .id(self.id)
             .flex()

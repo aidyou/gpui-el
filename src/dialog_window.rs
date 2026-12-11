@@ -71,6 +71,7 @@ pub fn el_dialog_window(state: Entity<DialogWindowState>) -> DialogWindow {
 /// closes itself after Confirm, Cancel, or Escape; the host can still close it
 /// early through the returned [`WindowHandle`].
 pub struct DialogWindow {
+    scrollbar_always: bool,
     state: Entity<DialogWindowState>,
     title: Option<SharedString>,
     message: SharedString,
@@ -94,8 +95,11 @@ pub struct DialogWindow {
 }
 
 impl DialogWindow {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
+
     pub fn new(state: Entity<DialogWindowState>) -> Self {
         Self {
+            scrollbar_always: false,
             state,
             title: None,
             message: SharedString::default(),
@@ -384,6 +388,7 @@ fn fitted_height(
 
 /// The root view rendered inside a native [`DialogWindow`].
 pub struct DialogWindowView {
+    scrollbar_always: bool,
     state: Entity<DialogWindowState>,
     title: SharedString,
     message: SharedString,
@@ -416,6 +421,7 @@ impl DialogWindowView {
     ) -> Self {
         let locale = Locale::current(cx);
         Self {
+            scrollbar_always: window.scrollbar_always,
             state: window.state,
             title,
             message: window.message,
@@ -598,6 +604,7 @@ impl Render for DialogWindowView {
             .child(
                 crate::el_scrollbar()
                     .id("dialog-window-body")
+                    .always(self.scrollbar_always)
                     .flex()
                     .when_some(self.fit_height.as_ref(), |scrollbar, fit| {
                         scrollbar.axis(gpui::Axis::Vertical).handle(fit.scroll.clone())

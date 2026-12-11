@@ -732,6 +732,7 @@ impl TimePickerState {
 #[derive(IntoElement)]
 #[must_use]
 pub struct TimePicker {
+    scrollbar_always: bool,
     id: ElementId,
     #[cfg(test)]
     state: Option<gpui::Entity<TimePickerState>>,
@@ -769,6 +770,7 @@ pub fn el_time_picker() -> TimePicker {
 impl Default for TimePicker {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             #[cfg(test)]
             state: None,
@@ -800,6 +802,7 @@ impl Default for TimePicker {
 }
 
 impl TimePicker {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -987,6 +990,7 @@ fn measure(
 }
 
 struct TimeColumns<'a> {
+    scrollbar_always: bool,
     state: &'a gpui::Entity<TimePickerState>,
     id: &'a ElementId,
     side: usize,
@@ -1225,7 +1229,7 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
         }
         column_lists = column_lists.child(crate::el_scrollbar()
             .id((columns.id.clone(), format!("time-scrollbar-{}-{name}", columns.side)))
-            .always(true).decorate(list, scroll).flex_1());
+            .axis(gpui::Axis::Vertical).always(columns.scrollbar_always).decorate(list, scroll).flex_1());
     }
     column_lists
 }
@@ -1491,6 +1495,7 @@ fn render_range_control(
 impl RenderOnce for TimePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let TimePicker {
+            scrollbar_always,
             id,
             #[cfg(test)]
                 state: provided_state,
@@ -1765,6 +1770,7 @@ impl RenderOnce for TimePicker {
                     };
                     let columns = render_time_columns(
                         TimeColumns {
+                            scrollbar_always,
                             state: &state,
                             id: &id,
                             side,
@@ -1811,6 +1817,7 @@ impl RenderOnce for TimePicker {
                 let time = state.read(cx).current_time();
                 panel = panel.child(render_time_columns(
                     TimeColumns {
+                        scrollbar_always,
                         state: &state,
                         id: &id,
                         side: 0,

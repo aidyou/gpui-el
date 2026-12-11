@@ -631,6 +631,7 @@ impl ColorPickerState {
 #[derive(IntoElement)]
 #[must_use]
 pub struct ColorPicker {
+    scrollbar_always: bool,
     id: ElementId,
     value: Option<SharedString>,
     format: ColorFormat,
@@ -659,6 +660,7 @@ pub fn el_color_picker() -> ColorPicker {
 impl Default for ColorPicker {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             value: None,
             format: ColorFormat::Hex,
@@ -681,6 +683,7 @@ impl Default for ColorPicker {
 }
 
 impl ColorPicker {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -958,6 +961,7 @@ fn request_host_color(
 impl RenderOnce for ColorPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ColorPicker {
+            scrollbar_always,
             id,
             value,
             format,
@@ -1135,12 +1139,11 @@ impl RenderOnce for ColorPicker {
             let pure = Color::from_hsv(hue, 1., 1., 1.).hsla();
             let scroll = window.use_keyed_state((id.clone(), "panel-scroll"), cx,
                 |_, _| gpui::ScrollHandle::new()).read(cx).clone();
-            let mut panel = div()
+            let viewport_panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "color-picker-panel".into())
                 .w(px(304.).min((viewport.width - px(8.)).max(px(0.))))
                 .max_h(max_h)
-                .p(px(12.))
                 .flex()
                 .flex_col()
                 .rounded(px(4.))
@@ -1152,6 +1155,8 @@ impl RenderOnce for ColorPicker {
                 .track_scroll(&scroll)
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .occlude();
+            // Preserve the controls' natural height; only the viewport is clamped.
+            let mut panel = div().flex().flex_col().flex_none().p(px(12.));
             let sv = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "sv".into()))
                 .relative()
@@ -1622,17 +1627,24 @@ impl RenderOnce for ColorPicker {
                 );
             }
             panel = panel.child(actions);
-            panel = panel.child(measure(state.clone(), |state, bounds| {
+            // Measuring the frame inside this padded viewport would create overflow.
+            let popup_bounds = measure(state.clone(), |state, bounds| {
                 state.popup_bounds = Some(bounds)
-            }));
+            });
             root = root.child(
                 deferred(
                     anchored()
                         .attach(target, gpui::Anchor::BottomLeft)
                         .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
-                        .child(crate::el_scrollbar().id((id.clone(), "panel-scrollbar"))
-                            .always(true).decorate(panel, scroll)),
+                        .child(
+                            crate::el_scrollbar()
+                                .id((id.clone(), "panel-scrollbar"))
+                                .axis(gpui::Axis::Vertical)
+                                .always(scrollbar_always)
+                                .decorate(viewport_panel.child(panel), scroll)
+                                .child(popup_bounds),
+                        ),
                 )
                 .with_priority(popup_layer),
             );
@@ -1740,6 +1752,36 @@ mod tests {
             assert!((round_trip.r - color.r).abs() < 1e-6);
             assert!((round_trip.g - color.g).abs() < 1e-6);
             assert!((round_trip.b - color.b).abs() < 1e-6);
+        }
+    }
+
+    #[gpui::test]
+    fn panel_scrollbar_visibility_requires_overflow(cx: &mut gpui::TestAppContext) {
+        struct Harness(bool);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).child(
+                    el_color_picker()
+                        .id("color-picker-scrollbar-visibility")
+                        .show_alpha(true)
+                        .when(self.0, |el| el.scrollbar_always(true)),
+                )
+            }
+        }
+        for (always, height, visible) in [(false, 220., false), (true, 220., true), (true, 600., false)] {
+            let (_, view) = cx.add_window_view(|_, cx| {
+                cx.set_reduce_motion(true);
+                Harness(always)
+            });
+            view.simulate_resize(gpui::size(px(640.), px(height)));
+            view.simulate_click(point(px(36.), px(36.)), Default::default());
+            view.simulate_mouse_move(point(px(500.), px(100.)), None, Default::default());
+            for _ in 0..3 {
+                view.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            assert!(view.debug_bounds("color-picker-panel").is_some());
+            assert!(view.debug_bounds("scrollbar-thumb-h").is_none());
+            assert_eq!(view.debug_bounds("scrollbar-thumb-v").is_some(), visible, "always={always}, height={height}");
         }
     }
 

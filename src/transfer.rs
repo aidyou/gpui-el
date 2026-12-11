@@ -312,6 +312,7 @@ impl TransferState {
 #[derive(IntoElement)]
 #[must_use]
 pub struct Transfer {
+    scrollbar_always: bool,
     id: ElementId,
     data: Vec<TransferItem>,
     value: Vec<SharedString>,
@@ -342,6 +343,7 @@ pub fn el_transfer() -> Transfer {
 impl Default for Transfer {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             data: Vec::new(),
             value: Vec::new(),
@@ -366,6 +368,7 @@ impl Default for Transfer {
 }
 
 impl Transfer {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -493,6 +496,7 @@ impl Transfer {
 impl RenderOnce for Transfer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Transfer {
+            scrollbar_always,
             id,
             data,
             value,
@@ -761,7 +765,7 @@ impl RenderOnce for Transfer {
                 );
             }
             root = root.child(crate::el_scrollbar().id((id.clone(), side))
-                .always(true).decorate(list, scroll));
+                .axis(gpui::Axis::Vertical).always(scrollbar_always).decorate(list, scroll));
             let footer = if right {
                 right_footer.take()
             } else {

@@ -324,6 +324,7 @@ fn filtered_indices(props: &AutoCompleteProps) -> Vec<usize> {
 #[derive(IntoElement)]
 #[must_use]
 pub struct AutoComplete {
+    scrollbar_always: bool,
     id: ElementId,
     #[cfg(test)]
     state: Option<gpui::Entity<AutoCompleteState>>,
@@ -365,6 +366,7 @@ pub fn el_auto_complete() -> AutoComplete {
 impl Default for AutoComplete {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             #[cfg(test)]
             state: None,
@@ -400,6 +402,7 @@ impl Default for AutoComplete {
 }
 
 impl AutoComplete {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -585,6 +588,7 @@ impl AutoComplete {
 impl RenderOnce for AutoComplete {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let AutoComplete {
+            scrollbar_always,
             id,
             #[cfg(test)]
                 state: provided_state,
@@ -981,26 +985,32 @@ impl RenderOnce for AutoComplete {
                 );
             }
             let measure = state.clone();
-            popup = popup.child(
-                gpui::canvas(
-                    move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                        if measure.read(cx).popup_bounds != Some(bounds) {
-                            measure.update(cx, |state, _| state.popup_bounds = Some(bounds));
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            );
+            // Keep the full-panel measurement outside the padded scroll viewport:
+            // GPUI includes absolute children in the scrollable extent.
+            let popup_bounds = gpui::canvas(
+                move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                    if measure.read(cx).popup_bounds != Some(bounds) {
+                        measure.update(cx, |state, _| state.popup_bounds = Some(bounds));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0();
             root = root.child(
                 deferred(
                     anchored()
                         .attach(target, gpui::Anchor::BottomLeft)
                         .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
-                        .child(crate::el_scrollbar().id((id.clone(), "popup-scrollbar"))
-                            .always(true).decorate(popup, state.read(cx).scroll.clone())),
+                        .child(
+                            crate::el_scrollbar()
+                                .id((id.clone(), "popup-scrollbar"))
+                                .axis(gpui::Axis::Vertical)
+                                .always(scrollbar_always)
+                                .decorate(popup, state.read(cx).scroll.clone())
+                                .child(popup_bounds),
+                        ),
                 )
                 .with_priority(popup_layer),
             );
@@ -1024,6 +1034,50 @@ mod tests {
             AutoCompleteOption::new("gpui", "GPUI"),
             AutoCompleteOption::new("element", "Element Plus"),
         ]
+    }
+
+    #[gpui::test]
+    fn popup_scrollbar_visibility_requires_overflow(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            always: bool,
+            count: usize,
+            state: gpui::Entity<AutoCompleteState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).w(px(240.)).child(
+                    el_auto_complete()
+                        .id("autocomplete-scrollbar-visibility")
+                        .state(self.state.clone())
+                        .when(self.always, |el| el.scrollbar_always(true))
+                        .options((0..self.count).map(|i| {
+                            AutoCompleteOption::new(format!("item-{i}"), format!("Item {i}"))
+                        })),
+                )
+            }
+        }
+        for (always, count, visible) in [(false, 40, false), (true, 40, true), (true, 1, false)] {
+            let (harness, view) = cx.add_window_view(|_, cx| {
+                cx.set_reduce_motion(true);
+                Harness { always, count, state: cx.new(|_| AutoCompleteState::default()) }
+            });
+            view.simulate_resize(gpui::size(px(640.), px(600.)));
+            view.simulate_click(gpui::point(px(100.), px(36.)), Default::default());
+            for _ in 0..3 {
+                view.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            view.simulate_mouse_move(gpui::point(px(500.), px(500.)), None, Default::default());
+            view.executor().advance_clock(std::time::Duration::from_secs(2));
+            view.run_until_parked();
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(view.debug_bounds("autocomplete-popup").is_some());
+            assert!(view.debug_bounds("scrollbar-thumb-h").is_none());
+            let (bounds, max) = view.update(|_, cx| {
+                let scroll = &harness.read(cx).state.read(cx).scroll;
+                (scroll.bounds(), scroll.max_offset())
+            });
+            assert_eq!(view.debug_bounds("scrollbar-thumb-v").is_some(), visible, "always={always}, count={count}, bounds={bounds:?}, max={max:?}");
+        }
     }
 
     #[test]

@@ -1240,6 +1240,7 @@ pub struct Table<T: 'static> {
     height: Option<f32>,
     max_height: Option<f32>,
     outside_scrollbar: bool,
+    scrollbar_always: bool,
     empty: Option<AnyElement>,
     row_background: Option<RowBackground<T>>,
     row_height: Option<RowHeight<T>>,
@@ -1279,6 +1280,7 @@ pub fn el_table<T: 'static>(rows: impl IntoIterator<Item = T>) -> Table<T> {
 }
 
 impl<T: 'static> Table<T> {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     /// Creates a table with the given rows.
     ///
     /// The construction site doubles as the table's element key, so several
@@ -1301,6 +1303,7 @@ impl<T: 'static> Table<T> {
             height: None,
             max_height: None,
             outside_scrollbar: true,
+            scrollbar_always: false,
             empty: None,
             row_background: None,
             row_height: None,
@@ -2520,6 +2523,7 @@ fn merge_layout<T: 'static>(
 impl<T: 'static> RenderOnce for Table<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Table {
+            scrollbar_always,
             rows,
             shared,
             columns,
@@ -3715,7 +3719,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 .child(
                                     crate::el_scrollbar()
                                         .id((body_id, "chrome"))
-                                        .always(true)
+                                        .always(scrollbar_always)
                                         .overlay(handle.clone()),
                                 ),
                         )
@@ -3727,7 +3731,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                             el.child(
                                 crate::el_scrollbar()
                                     .id((body_id, "chrome"))
-                                    .always(true)
+                                    .always(scrollbar_always)
                                     .overlay(handle.clone()),
                             )
                         })
@@ -3793,7 +3797,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                             .child(
                                 crate::el_scrollbar()
                                     .id((body_id, "chrome"))
-                                    .always(true)
+                                    .always(scrollbar_always)
                                     .overlay(handle.0.borrow().base_handle.clone()),
                             ),
                     )
@@ -3805,7 +3809,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         el.child(
                             crate::el_scrollbar()
                                 .id((body_id, "chrome"))
-                                .always(true)
+                                .always(scrollbar_always)
                                 .overlay(handle.0.borrow().base_handle.clone()),
                         )
                     })
@@ -4012,7 +4016,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .child(
                             crate::el_scrollbar()
                                 .id((body_id, "chrome"))
-                                .always(true)
+                                .always(scrollbar_always)
                                 .overlay(static_scroll.clone()),
                         ),
                 );
@@ -4030,7 +4034,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .axis(gpui::Axis::Horizontal)
                         .height(16.)
                         .viewport_width_offset(left_width + right_width)
-                        .always(false)
+                        .always(scrollbar_always)
                         .overlay(horizontal_handle),
                 );
             div()
@@ -4170,7 +4174,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .axis(gpui::Axis::Horizontal)
                         .height(16.)
                         .viewport_width_offset(left_width + right_width)
-                        .always(false)
+                        .always(scrollbar_always)
                         .overlay(horizontal_handle),
                 );
             div()
@@ -4229,7 +4233,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 .child(
                                     crate::el_scrollbar()
                                         .id((body_id, "chrome"))
-                                        .always(true)
+                                        .always(scrollbar_always)
                                         .overlay(virtual_scroll.0.borrow().base_handle.clone()),
                                 ),
                         )
@@ -4240,7 +4244,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .child(
                             crate::el_scrollbar()
                                 .id((body_id, "chrome"))
-                                .always(true)
+                                .always(scrollbar_always)
                                 .overlay(virtual_scroll.0.borrow().base_handle.clone()),
                         )
                         .into_any_element()
@@ -4294,7 +4298,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                                     .child(
                                         crate::el_scrollbar()
                                             .id((body_id, "chrome"))
-                                            .always(true)
+                                            .always(scrollbar_always)
                                             .overlay(static_scroll.clone()),
                                     ),
                             )
@@ -4305,7 +4309,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                             .child(
                                 crate::el_scrollbar()
                                     .id((body_id, "chrome"))
-                                    .always(true)
+                                    .always(scrollbar_always)
                                     .overlay(static_scroll.clone()),
                             )
                             .into_any_element()
@@ -4728,7 +4732,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         el.child(
                             crate::el_scrollbar()
                                 .id((key.clone(), "horizontal-chrome"))
-                                .always(false)
+                                .always(scrollbar_always)
                                 .overlay(horizontal.clone()),
                         )
                     })
@@ -4741,7 +4745,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                                 .child(
                                     crate::el_scrollbar()
                                         .id((key.clone(), "horizontal-chrome"))
-                                        .always(false)
+                                        .always(scrollbar_always)
                                         .height(16.)
                                         .overlay(horizontal.clone()),
                                 ),

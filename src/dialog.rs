@@ -104,6 +104,7 @@ fn client_inset(window: &Window) -> Pixels {
 #[derive(IntoElement)]
 #[must_use]
 pub struct Dialog {
+    scrollbar_always: bool,
     id: ElementId,
     open: bool,
     presentation: DialogPresentation,
@@ -152,6 +153,7 @@ pub fn el_dialog() -> Dialog {
 impl Default for Dialog {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             open: false,
             presentation: DialogPresentation::Auto,
@@ -194,6 +196,7 @@ impl Default for Dialog {
 }
 
 impl Dialog {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -1217,6 +1220,7 @@ impl RenderOnce for Dialog {
         panel = panel.child(
             crate::el_scrollbar()
                 .id(child_id("body"))
+                .always(self.scrollbar_always)
                 .viewport_debug("dialog-body")
                 .flex()
                 .keyboard(false)
@@ -1227,6 +1231,7 @@ impl RenderOnce for Dialog {
             panel = panel.child(
                 div().flex_none().child(crate::el_scrollbar()
                     .id(child_id("footer"))
+                    .always(self.scrollbar_always)
                     .max_height(f32::from((max_height * 0.45).max(px(32.)).min(max_height)))
                     .keyboard(false)
                     .child(

@@ -32,6 +32,7 @@ pub fn el_card() -> Card {
 #[derive(IntoElement)]
 #[must_use]
 pub struct Card {
+    scrollbar_always: bool,
     id: ElementId,
     header_label: Option<SharedString>,
     header: Option<AnyElement>,
@@ -56,10 +57,12 @@ impl Default for Card {
 }
 
 impl Card {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     /// Creates a default card with a stable call-site ID.
     #[track_caller]
     pub fn new() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             header_label: None,
             header: None,
@@ -267,7 +270,7 @@ impl RenderOnce for Card {
         root = if let Some(height) = self.body_max_height {
             root.child(crate::el_scrollbar().id((self.id.clone(), "body"))
                 .viewport_debug("card-body").axis(gpui::Axis::Vertical)
-                .always(true).max_height(height).child(body))
+                .always(self.scrollbar_always).max_height(height).child(body))
         } else {
             root.child(body.id((self.id.clone(), "body"))
                 .debug_selector(|| "card-body".into()))

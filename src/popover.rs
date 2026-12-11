@@ -221,7 +221,6 @@ impl RenderOnce for Popover {
         }
         content = content.child(self.content);
         let mut tooltip = Tooltip::new()
-            .menu_surface()
             .id(self.id)
             .child(self.child)
             .content(content)

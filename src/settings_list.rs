@@ -107,6 +107,7 @@ pub fn el_settings_list() -> SettingsList {
 #[derive(IntoElement)]
 #[must_use]
 pub struct SettingsList {
+    scrollbar_always: bool,
     id: ElementId,
     title: Option<SharedString>,
     header_action: Option<AnyElement>,
@@ -131,10 +132,12 @@ impl Default for SettingsList {
 }
 
 impl SettingsList {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     /// Creates a list with no header and no reordering.
     #[track_caller]
     pub fn new() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             title: None,
             header_action: None,
@@ -377,7 +380,8 @@ impl RenderOnce for SettingsList {
             } else { viewport.flex_1() };
             let list = list.min_h_0().when(!fit, |el| el.flex_1());
             let root = root.flex().flex_col().min_h_0().when(!fit, |el| el.h_full());
-            let chrome = crate::el_scrollbar().id((self.id.clone(), "chrome"));
+            let chrome = crate::el_scrollbar().id((self.id.clone(), "chrome"))
+                .axis(gpui::Axis::Vertical).always(self.scrollbar_always);
             if self.outside_scrollbar {
                 // Align the separate hit region with the list body, not the
                 // card header. Keep the card's clipping and viewport intact.

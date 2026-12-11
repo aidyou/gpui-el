@@ -37,6 +37,7 @@ pub fn el_infinite_scroll() -> InfiniteScroll {
 #[derive(IntoElement)]
 #[must_use]
 pub struct InfiniteScroll {
+    scrollbar_always: bool,
     id: ElementId,
     content: AnyElement,
     height: f32,
@@ -59,10 +60,12 @@ impl Default for InfiniteScroll {
 }
 
 impl InfiniteScroll {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     /// Creates a 320 px scroll container with a 200 ms load throttle.
     #[track_caller]
     pub fn new() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             content: div().into_any_element(),
             height: 320.,
@@ -330,7 +333,7 @@ impl RenderOnce for InfiniteScroll {
         let delay = self.delay;
         let distance = self.distance;
         let handle = state.read(cx).handle.clone();
-        crate::el_scrollbar().id((self.id, "chrome")).always(true)
+        crate::el_scrollbar().id((self.id, "chrome")).axis(gpui::Axis::Vertical).always(self.scrollbar_always)
             .onscroll(move |event, window, cx| {
                 let offset = -event.scroll_top;
                 let previous = state.read(cx).last_offset;

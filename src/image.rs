@@ -86,6 +86,7 @@ pub fn el_image(source: impl Into<ImageSource>) -> Image {
 #[derive(IntoElement)]
 #[must_use]
 pub struct Image {
+    scrollbar_always: bool,
     id: ElementId,
     source: ImageSource,
     alt: Option<SharedString>,
@@ -115,10 +116,12 @@ pub struct Image {
 }
 
 impl Image {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     /// Creates an image with a stable call-site ID.
     #[track_caller]
     pub fn new(source: impl Into<ImageSource>) -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             source: source.into(),
             alt: None,
@@ -726,7 +729,7 @@ impl RenderOnce for Image {
                     .close_on_press_escape(self.close_on_press_escape)
                     .accessibility_label(locale.image_preview())
                     .child(crate::el_scrollbar().id((self.id.clone(), "preview-chrome"))
-                        .always(true).decorate(
+                        .always(self.scrollbar_always).decorate(
                         div()
                             .id((self.id.clone(), "preview-scroll"))
                             .w_full()

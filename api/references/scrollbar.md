@@ -44,7 +44,7 @@ Thumb appearance:
 
 | Builder | Type | Default |
 | --- | --- | --- |
-| `always` | `bool` | `false`; thumb appears on hover/drag |
+| `always` | `bool` | `false`; the thumb appears during scrolling, edge hover, or drag, then hides when idle |
 | `follow_system_visibility` | `bool` | `false`; when true, follows the platform auto-hide preference |
 | `inactive_color` | `impl Into<Hsla>` | secondary text at 30% opacity |
 | `active_color` | `impl Into<Hsla>` | secondary text at 50% opacity |
@@ -52,7 +52,15 @@ Thumb appearance:
 
 Calling `always(...)` leaves system-follow mode and restores an explicit
 visibility setting. `follow_system_visibility` does not replace custom thumbs
-with operating-system-drawn scrollbars.
+with operating-system-drawn scrollbars. A thumb is never shown on an axis
+where the content fits, even with `always(true)`.
+
+Components with an internal `el_scrollbar`, such as `AutoComplete`,
+`ColorPicker`, `Select`, and `Table`, use the same auto-hide behavior by
+default. Use `.scrollbar_always(true)` on an individual component to keep its
+thumbs visible where content overflows, or `.scrollbar_always(false)` to
+restore auto-hide. This setting does not change viewport size or how content
+scrolls.
 
 Behavior:
 
@@ -86,8 +94,8 @@ scroll position; dragging the thumb continues from there.
 
 ## Native differences
 
-- Thumbs appear on hover or with `always`, without the upstream 340 ms / 120 ms
-  fade.
+- In auto-hide mode, thumbs also appear while scrolling and hide after the
+  idle delay once scrolling, edge hover, and dragging have ended.
 - The gradient `mask` property, `wrap`/`view` class and style hooks, and the
   `noresize` flag are not reproduced; layout owns geometry here.
 - Content wider than the viewport must state a width (for example

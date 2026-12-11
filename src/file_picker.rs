@@ -55,6 +55,7 @@ struct Location {
 
 #[derive(Clone)]
 struct DialogSpec {
+    scrollbar_always: bool,
     mode: FilePickerMode,
     initial: Option<PathBuf>,
     extensions: Vec<String>,
@@ -63,6 +64,7 @@ struct DialogSpec {
 }
 
 struct FilePickerDialog {
+    scrollbar_always: bool,
     open: bool,
     native_window: bool,
     mode: FilePickerMode,
@@ -96,6 +98,7 @@ impl FilePickerDialog {
             open: false,
             native_window: false,
             mode: spec.mode,
+            scrollbar_always: spec.scrollbar_always,
             extensions: spec.extensions,
             multiple: spec.multiple,
             onpick: spec.onpick,
@@ -641,7 +644,7 @@ impl Render for FilePickerDialog {
             .id("file-picker-list")
             .flex()
             .axis(gpui::Axis::Vertical)
-            .always(true)
+            .always(self.scrollbar_always)
             .keyboard(false)
             .handle(self.scroll.clone());
         if self.loading {
@@ -976,6 +979,7 @@ fn common_locations(locale: Locale) -> Vec<Location> {
 #[derive(IntoElement)]
 #[must_use]
 pub struct FilePicker {
+    scrollbar_always: bool,
     id: ElementId,
     label: Option<SharedString>,
     title: Option<SharedString>,
@@ -1003,9 +1007,11 @@ impl Default for FilePicker {
 }
 
 impl FilePicker {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     #[track_caller]
     pub fn new() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             label: None,
             title: None,
@@ -1127,6 +1133,7 @@ impl RenderOnce for FilePicker {
             }
         });
         let spec = DialogSpec {
+            scrollbar_always: self.scrollbar_always,
             mode: self.mode,
             initial: self.initial_directory,
             extensions: self.extensions,
@@ -1140,6 +1147,12 @@ impl RenderOnce for FilePicker {
         let state = window.use_keyed_state(trigger_id.clone(), cx, |_, cx| {
             FilePickerDialog::new(cx, spec.clone())
         });
+        if state.read(cx).scrollbar_always != self.scrollbar_always {
+            state.update(cx, |state, cx| {
+                state.scrollbar_always = self.scrollbar_always;
+                cx.notify();
+            });
+        }
         let open = state.read(cx).open;
         let trigger_state = state.clone();
         let trigger = el_button()
@@ -1341,6 +1354,7 @@ mod tests {
         let target = temp.path().join("project").join("needle");
         std::fs::create_dir_all(&target).unwrap();
         let spec = DialogSpec {
+            scrollbar_always: false,
             mode: FilePickerMode::Directories,
             initial: Some(temp.path().to_path_buf()),
             extensions: Vec::new(),

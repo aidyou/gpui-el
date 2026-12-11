@@ -28,6 +28,7 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(IntoElement)]
 #[must_use]
 pub struct Popconfirm {
+    scrollbar_always: bool,
     id: ElementId,
     child: AnyElement,
     title: SharedString,
@@ -57,6 +58,7 @@ pub fn el_popconfirm() -> Popconfirm {
 impl Default for Popconfirm {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             child: div().into_any_element(),
             title: String::new().into(),
@@ -83,6 +85,7 @@ impl Default for Popconfirm {
 }
 
 impl Popconfirm {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -314,7 +317,7 @@ impl RenderOnce for Popconfirm {
                     .max_height(f32::from(question_height))
                     .axis(gpui::Axis::Vertical)
                     .keyboard(false)
-                    .always(true)
+                    .always(self.scrollbar_always)
                     .child(main),
             )
             .child(
@@ -373,6 +376,7 @@ impl RenderOnce for Popconfirm {
                     ),
             );
         let mut tooltip = Tooltip::new()
+            .keep_default_radius()
             .id(self.id)
             .child(self.child)
             .content(content)

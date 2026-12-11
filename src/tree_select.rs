@@ -395,6 +395,7 @@ fn selected_values(value: &TreeSelectValue) -> Vec<&SharedString> {
 #[derive(IntoElement)]
 #[must_use]
 pub struct TreeSelect {
+    scrollbar_always: bool,
     id: ElementId,
     value: TreeSelectValue,
     options: Vec<CascaderOption>,
@@ -425,6 +426,7 @@ pub fn el_tree_select() -> TreeSelect {
 impl Default for TreeSelect {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             value: TreeSelectValue::default(),
             options: Vec::new(),
@@ -449,6 +451,7 @@ impl Default for TreeSelect {
 }
 
 impl TreeSelect {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -607,6 +610,7 @@ fn measure(
 impl RenderOnce for TreeSelect {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let TreeSelect {
+            scrollbar_always,
             id,
             value,
             options,
@@ -936,15 +940,20 @@ impl RenderOnce for TreeSelect {
                         .h(px((rows.len() - last) as f32 * row_height)),
                 );
             }
-            panel = panel.child(measure(state.clone(), true, None));
             root = root.child(
                 deferred(
                     anchored()
                         .attach(target, gpui::Anchor::BottomLeft)
                         .offset(point(px(0.), px(4.)))
                         .snap_to_window_with_margin(px(4.))
-                        .child(crate::el_scrollbar().id((id.clone(), "popup-scrollbar"))
-                            .always(true).decorate(panel, state.read(cx).scroll.clone())),
+                        .child(
+                            crate::el_scrollbar()
+                                .id((id.clone(), "popup-scrollbar"))
+                                .axis(gpui::Axis::Vertical)
+                                .always(scrollbar_always)
+                                .decorate(panel, state.read(cx).scroll.clone())
+                                .child(measure(state.clone(), true, None)),
+                        ),
                 )
                 .with_priority(popup_layer),
             );

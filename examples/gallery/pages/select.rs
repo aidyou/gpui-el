@@ -92,6 +92,22 @@ impl Gallery {
                 .debug_selector(|| "select-basic".into())
                 .child(field(0, "select-basic".into(), self.select.basic.clone())),
         );
+        // The trigger stays 240 px; the panel grows because one label is much
+        // longer than the field.
+        let long_popup = row().child(
+            div()
+                .w(px(240.))
+                .debug_selector(|| "select-long-popup".into())
+                .child(
+                    el_select()
+                        .id("select-long-popup")
+                        .selected("daily")
+                        .options(options([
+                            ("daily", s.select_daily.as_str()),
+                            ("header", s.select_header.as_str()),
+                        ])),
+                ),
+        );
         let filterable = row().child(
             div().w(px(240.)).max_w_full().child(
                 field(
@@ -287,6 +303,13 @@ impl Gallery {
                 &s.select_basic,
                 || "el_select().selected(\"daily\").options([\n    SelectOption::new(\"daily\", \"Daily\"),\n    SelectOption::new(\"interval\", \"Interval\"),\n]);".into(),
                 basic.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "select-long-popup",
+                &s.select_long_popup,
+                || "// The panel is never narrower than the trigger and grows for\n// labels that need more room.\nel_select().options([\n    SelectOption::new(\"daily\", \"Daily\"),\n    SelectOption::new(\"header\", \"A much longer option label\"),\n]);".into(),
+                long_popup.into_any_element(),
             ))
             .child(self.section(
                 cx,

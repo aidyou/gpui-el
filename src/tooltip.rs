@@ -64,7 +64,7 @@ pub struct Tooltip {
     disabled: bool,
     offset: f32,
     width: Option<f32>,
-    menu_surface: bool,
+    use_theme_radius: bool,
     padding_x: f32,
     padding_y: f32,
     /// Body text size; pure tooltips stay at 12 LP, interactive popovers ask
@@ -118,7 +118,7 @@ impl Default for Tooltip {
             disabled: false,
             offset: 12.,
             width: None,
-            menu_surface: false,
+            use_theme_radius: true,
             padding_x: 11.,
             padding_y: 5.,
             content_text_size: 12.,
@@ -204,9 +204,18 @@ impl Tooltip {
         self
     }
 
-    pub(crate) fn menu_surface(mut self) -> Self {
-        self.menu_surface = true;
+    pub(crate) fn keep_default_radius(mut self) -> Self {
+        self.use_theme_radius = false;
         self
+    }
+
+    fn popup_radius(&self, theme: &Theme) -> Pixels {
+        let theme_radius = if self.use_theme_radius {
+            theme.corner_radii.menu()
+        } else {
+            None
+        };
+        px(theme_radius.unwrap_or(4.))
     }
 
     pub fn padding(mut self, padding: f32) -> Self {
@@ -590,6 +599,7 @@ impl RenderOnce for Tooltip {
         }
         let priority = layers::sync(window, cx, open, &state, |state| &state.layer);
         let theme = Theme::current(cx);
+        let popup_radius = self.popup_radius(&theme);
         let onhide = self.onhide.clone();
         let measure = state.clone();
         let mut root = div()
@@ -921,11 +931,7 @@ impl RenderOnce for Tooltip {
                 .px(px(self.padding_x))
                 .py(px(self.padding_y))
                 .max_w(max_width)
-                .rounded(px(if self.menu_surface {
-                    theme.corner_radii.menu().unwrap_or(4.)
-                } else {
-                    4.
-                }))
+                .rounded(popup_radius)
                 .border_1()
                 .border_color(rgb(border))
                 .bg(rgb(background))
@@ -1063,6 +1069,18 @@ impl RenderOnce for Tooltip {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn tooltip_uses_the_popup_radius_override() {
+        let default = Theme::light();
+        let themed = default.clone().corner_radii(crate::CornerRadii {
+            menu: Some(8.),
+            ..Default::default()
+        });
+        assert_eq!(el_tooltip().popup_radius(&default), px(4.));
+        assert_eq!(el_tooltip().popup_radius(&themed), px(8.));
+        assert_eq!(el_tooltip().keep_default_radius().popup_radius(&themed), px(4.));
+    }
 
     #[test]
     fn hover_delay_defaults_to_100ms_and_remains_configurable() {

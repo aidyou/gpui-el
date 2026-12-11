@@ -281,6 +281,14 @@ enum Page {
 }
 
 impl Page {
+    const ANIMATION: [Self; 5] = [
+        Self::Loading,
+        Self::Skeleton,
+        Self::Progress,
+        Self::Carousel,
+        Self::Marquee,
+    ];
+
     const ALL: [Self; 68] = [
         Self::Init,
         Self::Button,
@@ -703,16 +711,7 @@ fn catalog_menu(
         .entry(
             el_sub_menu("animation", s.animation.as_str())
                 .icon(nav_glyph(nav_icon::ANIMATION))
-                .entries(
-                    [
-                        Page::Loading,
-                        Page::Skeleton,
-                        Page::Progress,
-                        Page::Carousel,
-                        Page::Marquee,
-                    ]
-                    .map(item),
-                ),
+                .entries(Page::ANIMATION.map(item)),
         )
         .entry(
             el_sub_menu("data", s.data.as_str())
@@ -1149,7 +1148,36 @@ impl Render for Gallery {
                     ),
                 )
             })
-            .child(el_text().label(page.description(s)));
+            .child(el_text().label(page.description(s)))
+            .when(Page::ANIMATION.contains(&page), |heading| {
+                let theme = Theme::current(cx);
+                let notice = if cx.reduce_motion() {
+                    Some(s.reduced_motion_system.as_str())
+                } else if theme.reduced_motion {
+                    Some(s.reduced_motion_gallery.as_str())
+                } else {
+                    None
+                };
+                heading.when_some(notice, |heading, notice| {
+                    let colors = theme.colors();
+                    heading.child(
+                        div()
+                            .id("gallery-reduced-motion-notice")
+                            .debug_selector(|| "gallery-reduced-motion-notice".into())
+                            .role(gpui::Role::Status)
+                            .w_full()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(colors.warning)
+                            .bg(colors.warning.opacity(0.10))
+                            .text_color(colors.text_primary)
+                            .text_size(px(tokens::font_size::BASE))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .child(notice),
+                    )
+                })
+            });
         let page_view = el_scrollbar().id(("gallery-page", page as u32)).child(
             // Constrain the reading width; Scrollbar and Space own scrolling and layout.
             div()

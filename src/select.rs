@@ -120,7 +120,7 @@ type OptionRender = Rc<dyn Fn(&SelectOption) -> AnyElement>;
 #[derive(Clone)]
 struct SelectProps {
     value: SelectValue,
-    options: Vec<SelectOption>,
+    options: Rc<Vec<SelectOption>>,
     multiple: bool,
     multiple_limit: usize,
     disabled: bool,
@@ -139,7 +139,7 @@ impl Default for SelectProps {
     fn default() -> Self {
         Self {
             value: SelectValue::default(),
-            options: Vec::new(),
+            options: Rc::default(),
             multiple: false,
             multiple_limit: 0,
             disabled: false,
@@ -674,6 +674,7 @@ fn first_selectable_or_create(
 #[derive(IntoElement)]
 #[must_use]
 pub struct Select {
+    scrollbar_always: bool,
     id: ElementId,
     state: Option<gpui::Entity<SelectState>>,
     value: Option<SharedString>,
@@ -724,6 +725,7 @@ pub fn el_select() -> Select {
 impl Default for Select {
     fn default() -> Self {
         Self {
+            scrollbar_always: false,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             state: None,
             value: None,
@@ -768,6 +770,7 @@ impl Default for Select {
 }
 
 impl Select {
+    crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
     }
@@ -1035,6 +1038,7 @@ fn label_for(value: &SharedString, options: &[SelectOption]) -> SharedString {
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Select {
+            scrollbar_always,
             id,
             state: provided_state,
             value,
@@ -1088,6 +1092,8 @@ impl RenderOnce for Select {
         } else {
             SelectValue::Single(value)
         };
+        // The field, popup, and event handlers share one immutable option snapshot.
+        let options = Rc::new(options);
         let props = SelectProps {
             value: value.clone(),
             options: options.clone(),
@@ -1423,12 +1429,16 @@ impl RenderOnce for Select {
                 .h(px(0.)),
             )
             .child(input)
-            .on_hover({
-                let state = state.clone();
-                move |hovered, window, cx| {
-                    state.update(cx, |state, _| state.hovered = *hovered);
-                    window.refresh();
-                }
+            .when(clearable && !disabled && value.has_value(), |el| {
+                el.on_hover({
+                    let state = state.clone();
+                    move |hovered, window, cx| {
+                        state.update(cx, |state, _| state.hovered = *hovered);
+                        if !state.read(cx).focused {
+                            window.refresh();
+                        }
+                    }
+                })
             })
             .on_mouse_down_out({
                 let state = state.clone();
@@ -1452,10 +1462,10 @@ impl RenderOnce for Select {
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
             let max_h = px(274.).min((viewport.height - px(8.)).max(px(64.)));
-            // The panel may never be narrower than the field it drops from;
-            // wider options may grow it up to the desktop maximum.
-            let popup_min_width = target.size.width.max(px(160.));
-            let popup_max_width = target.size.width.max(px(360.));
+            // The panel starts at the field width and may grow for longer
+            // option labels, but never spills past the window edge.
+            let popup_min_width = target.size.width;
+            let popup_max_width = (viewport.width - px(8.)).max(popup_min_width);
             let popup_padding = 6.;
             let popup_border = 1.;
             let row_height = 34.;
@@ -1566,6 +1576,7 @@ impl RenderOnce for Select {
                 if virtualize && first > 0 {
                     content = content.child(div().flex_none().h(px(first as f32 * row_height)));
                 }
+                let hover_rows = crate::dropdown::HoverRows::default();
                 let first_option_child = child_index;
                 let mut last_group = None;
                 for (active_index, option_index) in filtered
@@ -1707,7 +1718,6 @@ impl RenderOnce for Select {
                     if reveal.map(Reveal::index) == Some(active_index) {
                         scroll.scroll_to_item(child_index);
                     }
-                    let active = state.read(cx).active == Some(active_index);
                     // Upstream keeps the create row visible at the limit but
                     // marks it disabled; it cannot be created until capacity
                     // frees up.
@@ -1718,50 +1728,56 @@ impl RenderOnce for Select {
                     } else {
                         rgb(theme.regular_text()).into()
                     };
-                    let mut row = div()
-                        .id(ElementId::NamedChild(
-                            Arc::new(id.clone()),
-                            "create-option".into(),
-                        ))
-                        .debug_selector(|| "select-create-option".into())
-                        .h(px(34.))
-                        .flex()
-                        .items_center()
-                        .px(px(8.))
-                        .text_size(px(14.))
-                        .text_color(row_text)
-                        .when(active && !unavailable, |el| {
-                            el.bg(option_hover_bg).text_color(option_hover_text)
-                        })
-                        .child(label);
-                    if !unavailable {
-                        row = row
-                            .hover(move |style| {
-                                style.bg(option_hover_bg).text_color(option_hover_text)
+                    let id = id.clone();
+                    let state = state.clone();
+                    let updates = hover_rows.clone();
+                    let key = ElementId::NamedChild(Arc::new(id.clone()), "create-option".into());
+                    let row = hover_rows.row(active_index, key, window, cx, move |cx| {
+                        let active = state.read(cx).active == Some(active_index);
+                        let mut row = div()
+                            .id(ElementId::NamedChild(
+                                Arc::new(id.clone()),
+                                "create-option".into(),
+                            ))
+                            .debug_selector(|| "select-create-option".into())
+                            .h(px(34.))
+                            .flex()
+                            .items_center()
+                            .px(px(8.))
+                            .text_size(px(14.))
+                            .text_color(row_text)
+                            .when(active && !unavailable, |el| {
+                                el.bg(option_hover_bg).text_color(option_hover_text)
                             })
-                            .on_hover({
-                                let state = state.clone();
-                                move |hovered, window, cx| {
-                                    if *hovered {
-                                        state.update(cx, |state, _| {
-                                            state.active = Some(active_index)
+                            .child(label.clone());
+                        if !unavailable {
+                            row = row
+                                .on_mouse_move({
+                                    let state = state.clone();
+                                    let updates = updates.clone();
+                                    move |_, _, cx| {
+                                        if state.read(cx).active != Some(active_index) {
+                                            let previous = state.update(cx, |state, _| {
+                                                state.active.replace(active_index)
+                                            });
+                                            updates.moved(previous, active_index, cx);
+                                        }
+                                    }
+                                })
+                                .on_click({
+                                    let state = state.clone();
+                                    let option = option.clone();
+                                    move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        state.update(cx, |state, cx| {
+                                            state.select_option(option.clone(), window, cx)
                                         });
                                         window.refresh();
                                     }
-                                }
-                            })
-                            .on_click({
-                                let state = state.clone();
-                                let option = option.clone();
-                                move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    state.update(cx, |state, cx| {
-                                        state.select_option(option.clone(), window, cx)
-                                    });
-                                    window.refresh();
-                                }
-                            });
-                    }
+                                });
+                        }
+                        row.into_any_element()
+                    });
                     content = content.child(row);
                 }
                 if virtualize && last < filtered.len() {
@@ -1794,6 +1810,7 @@ impl RenderOnce for Select {
                             Arc::new(id.clone()),
                             "popup-scroll".into(),
                         ))
+                        .always(scrollbar_always)
                         .max_height(f32::from(max_h))
                         .keyboard(false)
                         .handle(scroll)
@@ -1874,12 +1891,12 @@ mod tests {
     #[test]
     fn filters_labels_case_insensitively_and_skips_no_options() {
         let mut props = SelectProps {
-            options: options(),
+            options: options().into(),
             filterable: true,
             ..Default::default()
         };
         assert_eq!(filtered_indices(&props, ""), [0, 1, 2]);
-        props.options[0].label = "Daily report".into();
+        Rc::make_mut(&mut props.options)[0].label = "Daily report".into();
         assert_eq!(filtered_indices(&props, "report"), [0]);
         assert_eq!(filtered_indices(&props, "REPORT"), [0]);
         assert_eq!(filtered_indices(&props, "missing"), Vec::<usize>::new());
@@ -1888,7 +1905,7 @@ mod tests {
     #[test]
     fn allow_create_offers_only_new_nonempty_queries() {
         let mut props = SelectProps {
-            options: options(),
+            options: options().into(),
             filterable: true,
             allow_create: true,
             ..Default::default()
@@ -1931,7 +1948,7 @@ mod tests {
             move |_, cx| {
                 let state = cx.new(|_| SelectState::default());
                 state.update(cx, |state, _| {
-                    state.props.options = options();
+                    state.props.options = options().into();
                     state.handlers.onchange = Some(Rc::new({
                         let changes = changes.clone();
                         move |value, _, _| changes.borrow_mut().push(value)
@@ -1979,7 +1996,7 @@ mod tests {
                 state.update(cx, |state, _| {
                     state.props.multiple = true;
                     state.props.multiple_limit = 2;
-                    state.props.options = options();
+                    state.props.options = options().into();
                     state.props.value = SelectValue::Multiple(vec!["daily".into()]);
                     state.handlers.onchange = Some(Rc::new({
                         let changes = changes.clone();
@@ -2029,7 +2046,8 @@ mod tests {
                 SelectOption::new("interval", "Interval"),
                 SelectOption::new("weekly", "Weekly"),
                 SelectOption::new("once", "Once").disabled(true),
-            ],
+            ]
+            .into(),
             multiple: true,
             multiple_limit: 2,
             value: SelectValue::Multiple(vec!["daily".into(), "interval".into()]),
@@ -2057,7 +2075,7 @@ mod tests {
 
         // Single selection ignores the multiple limit, and zero is unlimited.
         let mut single = SelectProps {
-            options: vec![SelectOption::new("daily", "Daily")],
+            options: vec![SelectOption::new("daily", "Daily")].into(),
             multiple: false,
             multiple_limit: 1,
             ..Default::default()
@@ -2077,7 +2095,8 @@ mod tests {
             SelectOption::new("a", "Alpha"),
             SelectOption::new("b", "Beta"),
             SelectOption::new("c", "Charlie"),
-        ];
+        ]
+        .into();
         state.props.multiple = true;
         state.props.multiple_limit = 1;
         state.props.value = SelectValue::Multiple(vec!["a".into()]);
@@ -2401,8 +2420,52 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         let popup = view.debug_bounds("select-popup").expect("popup bounds");
         assert!(
+            popup.size.width >= target.size.width,
+            "popup {popup:?} should not be narrower than field {target:?}"
+        );
+        assert!(
             popup.bottom() <= target.top() + px(1.),
             "popup {popup:?} should flip above target {target:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn popup_grows_past_the_field_for_long_labels(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).w(px(240.)).child(
+                    el_select()
+                        .id("long-label-select")
+                        .state(self.state.clone())
+                        .options([
+                            SelectOption::new("short", "Daily"),
+                            SelectOption::new(
+                                "long",
+                                "A deliberately long option label that cannot fit in the field",
+                            ),
+                        ]),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| SelectState::default()),
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let target = view
+            .update(|_, cx| cx.read_entity(&state, |state, _| state.bounds))
+            .expect("select bounds");
+        view.simulate_click(target.center(), gpui::Modifiers::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("select-popup").expect("popup bounds");
+        assert!(
+            popup.size.width > target.size.width,
+            "popup {popup:?} should grow past field {target:?}"
         );
     }
 
@@ -2410,9 +2473,11 @@ mod tests {
     fn hovering_options_moves_one_active_row(cx: &mut gpui::TestAppContext) {
         struct Harness {
             state: gpui::Entity<SelectState>,
+            renders: usize,
         }
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                self.renders += 1;
                 div().p(px(20.)).w(px(240.)).child(
                     el_select()
                         .id("hover-select")
@@ -2423,6 +2488,7 @@ mod tests {
         }
         let (harness, view) = cx.add_window_view(|_, cx| Harness {
             state: cx.new(|_| SelectState::default()),
+            renders: 0,
         });
         view.simulate_resize(gpui::size(px(800.), px(600.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
@@ -2444,8 +2510,31 @@ mod tests {
             view.update(|_, cx| cx.read_entity(&state, |state, _| state.active)),
             Some(0)
         );
-        view.simulate_mouse_move(second.center(), None, gpui::Modifiers::default());
+        // Measure traversal through an already open popup, not its initial
+        // layout, focus transfer, or scrollbar geometry synchronization.
+        view.executor().advance_clock(Duration::from_millis(350));
+        view.run_until_parked();
+        for _ in 0..3 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let before = view.update(|_, cx| harness.read(cx).renders);
+        view.simulate_mouse_move(
+            first.center() + point(px(1.), px(0.)),
+            None,
+            Default::default(),
+        );
         view.update(|window, cx| window.draw(cx).clear(cx));
+        let baseline = view.update(|_, cx| harness.read(cx).renders);
+        view.simulate_mouse_move(second.center(), None, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let after = view.update(|_, cx| harness.read(cx).renders);
+        assert_eq!(baseline, before, "moving within an option rebuilt the host");
+        // Changing the hit target can still draw the host in the deferred popup.
+        // Do not pay for a second pass solely to move the active highlight.
+        assert!(
+            after - baseline <= 1,
+            "crossing a row scheduled extra host renders"
+        );
         assert_eq!(
             view.update(|_, cx| cx.read_entity(&state, |state, _| state.active)),
             Some(1)
@@ -2580,7 +2669,7 @@ mod tests {
             move |_, cx| {
                 let state = cx.new(|_| SelectState::default());
                 state.update(cx, |state, _| {
-                    state.props.options = options();
+                    state.props.options = options().into();
                     state.props.multiple = true;
                     state.props.filterable = true;
                     state.props.clearable = true;
@@ -2633,7 +2722,7 @@ mod tests {
         let (harness, view) = cx.add_window_view(|_, cx| {
             let state = cx.new(|_| SelectState::default());
             state.update(cx, |state, _| {
-                state.props.options = options();
+                state.props.options = options().into();
                 state.props.multiple = true;
                 state.props.filterable = true;
                 // "once" is a disabled option and must not be removable.
@@ -2668,7 +2757,7 @@ mod tests {
             move |_, cx| {
                 let state = cx.new(|_| SelectState::default());
                 state.update(cx, |state, _| {
-                    state.props.options = options();
+                    state.props.options = options().into();
                     state.handlers.onchange = Some(Rc::new({
                         let changes = changes.clone();
                         move |value, _, _| changes.borrow_mut().push(value)
