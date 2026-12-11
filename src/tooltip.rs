@@ -126,8 +126,10 @@ impl Default for Tooltip {
             enterable: false,
             shadow: true,
             persistent: false,
-            show_after: Duration::from_millis(100),
-            hide_after: Duration::from_millis(200),
+            show_after: Duration::from_millis(50),
+            // Hover hints should leave with the pointer; keeping them alive
+            // after exit made the whole interface feel one interaction behind.
+            hide_after: Duration::ZERO,
             auto_close: Duration::ZERO,
             pointer_anchor: None,
             accessibility_label: None,
@@ -1079,12 +1081,16 @@ mod tests {
         });
         assert_eq!(el_tooltip().popup_radius(&default), px(4.));
         assert_eq!(el_tooltip().popup_radius(&themed), px(8.));
-        assert_eq!(el_tooltip().keep_default_radius().popup_radius(&themed), px(4.));
+        assert_eq!(
+            el_tooltip().keep_default_radius().popup_radius(&themed),
+            px(4.)
+        );
     }
 
     #[test]
-    fn hover_delay_defaults_to_100ms_and_remains_configurable() {
-        assert_eq!(Tooltip::default().show_after, Duration::from_millis(100));
+    fn hover_delay_defaults_to_50ms_and_remains_configurable() {
+        assert_eq!(Tooltip::default().show_after, Duration::from_millis(50));
+        assert_eq!(Tooltip::default().hide_after, Duration::ZERO);
         assert_eq!(
             Tooltip::default().show_after(Duration::ZERO).show_after,
             Duration::ZERO
