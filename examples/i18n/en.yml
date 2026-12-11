@@ -161,7 +161,7 @@ chart_line: Line and smooth curves
 chart_bar: Stacked columns
 chart_pie: Doughnut chart
 chart_pie_other: Pie ranking and Other
-chart_dense: 10k bars with data zoom
+chart_dense: 10k points with data zoom
 chart_other: Other
 statistic_page: Statistic
 skeleton_page: Skeleton

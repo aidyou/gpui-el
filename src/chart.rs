@@ -9,17 +9,18 @@
 //! Legends can sit on any side, align start/center/end, and page vertically
 //! when they run out of room. Clicking a legend item toggles its series or pie
 //! slice. Pies can sort by value, merge their tail into one "Other" slice, and
-//! pop a slice outward with a short animation. Dense vertical bars keep a
-//! minimum bar width and expose a pannable data zoom with 1×–32× zoom controls.
+//! pop a slice outward with a short animation. Dense series expose a pannable
+//! data zoom: bars keep a minimum bar width, while lines drop their point
+//! markers and may be squeezed or stretched without a density limit.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, Div, ElementId, Entity, HitboxBehavior, Hsla,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, PathBuilder, Pixels, Point,
-    RenderOnce, ScrollHandle, SharedString, Window, canvas, div, fill, point, prelude::*, px,
-    relative, rgb, size,
+    AnyElement, App, Bounds, CursorStyle, DispatchPhase, Div, ElementId, Entity, HitboxBehavior,
+    Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Pixels, Point, RenderOnce, ScrollHandle, SharedString, Window, canvas, div, fill, point,
+    prelude::*, px, relative, rgb, size,
 };
 
 use crate::{
@@ -270,8 +271,8 @@ impl Chart {
     }
 
     /// Forces the horizontal data zoom on or off. By default it appears only
-    /// for dense vertical bar charts. The strip can be dragged to pan and its
-    /// −/+ controls zoom from 1× to 32×.
+    /// when the series would crowd the plot. Drag the selection window to pan;
+    /// drag a handle inward to zoom (bars stop at 32×, lines keep going).
     pub fn data_zoom(mut self, visible: bool) -> Self {
         self.data_zoom = Some(visible);
         self
@@ -471,14 +472,20 @@ fn accessible_color(colors: SemanticColors, mut color: Hsla) -> Hsla {
     }
 }
 
-fn normalized_domain(series: &[ChartSeries], n: usize, stacked: bool) -> Option<Domain> {
-    normalized_domain_for(series.iter(), n, stacked)
+fn normalized_domain(
+    series: &[ChartSeries],
+    n: usize,
+    stacked: bool,
+    zero_baseline: bool,
+) -> Option<Domain> {
+    normalized_domain_for(series.iter(), n, stacked, zero_baseline)
 }
 
 fn normalized_domain_for<'a>(
     series: impl IntoIterator<Item = &'a ChartSeries>,
     n: usize,
     stacked: bool,
+    zero_baseline: bool,
 ) -> Option<Domain> {
     let series = series.into_iter().collect::<Vec<_>>();
     let max_abs = series
@@ -494,6 +501,10 @@ fn normalized_domain_for<'a>(
     let norm = max_abs.max(f64::MIN_POSITIVE);
     let mut low: f64 = 0.;
     let mut high: f64 = 0.;
+    // Lines hug their own range so the curve fills the plot; bars keep the
+    // zero baseline that their lengths encode.
+    let mut data_low = f64::INFINITY;
+    let mut data_high = f64::NEG_INFINITY;
     for category in 0..n {
         let mut above: f64 = 0.;
         let mut below: f64 = 0.;
@@ -508,12 +519,26 @@ fn normalized_domain_for<'a>(
             } else {
                 above = above.max(value);
                 below = below.min(value);
+                data_low = data_low.min(value);
+                data_high = data_high.max(value);
             }
         }
         low = low.min(below);
         high = high.max(above);
     }
-    Some((low, if low == high { 1. } else { high }, norm))
+    if stacked || zero_baseline {
+        Some((low, if low == high { 1. } else { high }, norm))
+    } else {
+        let low = data_low.min(data_high);
+        let high = data_high.max(data_low);
+        if low == high {
+            // A flat line centers its axis on the value.
+            let pad = (low.abs() * 0.1).max(1e-6);
+            Some((low - pad, high + pad, norm))
+        } else {
+            Some((low, high, norm))
+        }
+    }
 }
 
 fn nice_step(raw: f64) -> f64 {
@@ -561,6 +586,70 @@ fn nice_bounds(low: f64, high: f64, intervals: usize) -> (f64, f64, f64) {
     }
     if max <= min {
         max = min + step;
+    }
+    (min, max, step)
+}
+
+/// The next finer step on the 1, 2, 2.5, 5 ladder.
+fn finer_step(step: f64) -> f64 {
+    if !step.is_finite() || step <= 0. {
+        return step;
+    }
+    let exponent = step.log10().floor();
+    let magnitude = 10f64.powf(exponent);
+    if !magnitude.is_finite() || magnitude <= 0. {
+        return step;
+    }
+    let fraction = step / magnitude;
+    let finer = if fraction > 5. {
+        5.
+    } else if fraction > 2.5 {
+        2.5
+    } else if fraction > 2. {
+        2.
+    } else if fraction > 1. {
+        1.
+    } else {
+        5. * 10f64.powi(exponent as i32 - 1) / magnitude
+    };
+    finer * magnitude
+}
+
+/// Axis bounds that stay close to the data range. `nice_bounds` snaps outward
+/// from zero, which can waste a third of a plot whose values never reach zero;
+/// the tight variant steps down the nice ladder until the padding shrinks,
+/// while keeping the label count readable.
+fn tight_bounds(low: f64, high: f64, intervals: usize) -> (f64, f64, f64) {
+    let intervals = intervals.max(1) as f64;
+    let span = high - low;
+    if !span.is_finite() || span <= 0. {
+        return nice_bounds(low, high, intervals as usize);
+    }
+    let mut step = nice_step(span / intervals);
+    if !step.is_finite() || step <= 0. {
+        return (low, high, span / intervals);
+    }
+    let round = |step: f64| {
+        let min = (low / step).floor() * step;
+        let max = (high / step).ceil() * step;
+        (min, max.max(min + step))
+    };
+    let (mut min, mut max) = round(step);
+    for _ in 0..6 {
+        let next = finer_step(step);
+        if !next.is_finite() || next <= 0. {
+            break;
+        }
+        let (next_min, next_max) = round(next);
+        if next_max - next_min >= max - min {
+            break;
+        }
+        if (next_max - next_min) / next > intervals * 1.6 {
+            break;
+        }
+        step = next;
+        min = next_min;
+        max = next_max;
     }
     (min, max, step)
 }
@@ -662,9 +751,23 @@ struct AxisScale {
 
 impl AxisScale {
     fn new((low, high, norm): Domain, intervals: usize) -> Self {
+        Self::build(low, high, norm, intervals, false)
+    }
+
+    /// A line axis hugs its data so the curve fills the plot height; a bar
+    /// axis keeps the zero baseline its lengths encode.
+    fn tight((low, high, norm): Domain, intervals: usize) -> Self {
+        Self::build(low, high, norm, intervals, true)
+    }
+
+    fn build(low: f64, high: f64, norm: f64, intervals: usize, tight: bool) -> Self {
         let raw_low = saturating_mul(low, norm);
         let raw_high = saturating_mul(high, norm);
-        let (raw_min, raw_max, step) = nice_bounds(raw_low, raw_high, intervals);
+        let (raw_min, raw_max, step) = if tight {
+            tight_bounds(raw_low, raw_high, intervals)
+        } else {
+            nice_bounds(raw_low, raw_high, intervals)
+        };
         let mut min = raw_min / norm;
         let mut max = raw_max / norm;
         if !min.is_finite() {
@@ -924,6 +1027,7 @@ fn paint_line(
 ) {
     let mut path = PathBuilder::stroke(px(2.));
     let mut previous: Option<Point<Pixels>> = None;
+    let show_symbols = show_line_symbols(bounds.size.width, n);
     for i in 0..n {
         let Some(value) = series.value(i) else {
             previous = None;
@@ -944,22 +1048,29 @@ fn paint_line(
         } else {
             path.move_to(current);
         }
-        let marker = px(2.);
-        window.paint_quad(
-            fill(
-                Bounds::new(
-                    current - point(marker, marker),
-                    size(marker * 2., marker * 2.),
-                ),
-                color,
-            )
-            .corner_radii(marker),
-        );
+        if show_symbols {
+            let marker = px(2.);
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        current - point(marker, marker),
+                        size(marker * 2., marker * 2.),
+                    ),
+                    color,
+                )
+                .corner_radii(marker),
+            );
+        }
         previous = Some(current);
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }
+}
+
+/// Point markers stop painting once neighbouring points would collide.
+fn show_line_symbols(width: Pixels, n: usize) -> bool {
+    n == 0 || f32::from(width) / n as f32 >= MIN_SYMBOL_SPACING
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1212,6 +1323,22 @@ struct ChartInteraction {
     scroll: ScrollHandle,
     zoom: f32,
     pending_scroll: Option<f32>,
+    /// An in-progress data-zoom drag: the grabbed window edge or handle.
+    zoom_drag: Option<ZoomDrag>,
+    /// The slider part under the pointer; drives the hover cursor.
+    zoom_hover: Option<ZoomRegion>,
+}
+
+/// Which part of the data-zoom slider a pointer drag is moving.
+#[derive(Clone, Copy, Debug)]
+enum ZoomDrag {
+    /// Dragging the selection window; `grab` is the pointer offset from the
+    /// window's left edge where the press started.
+    Window { grab: f32 },
+    /// Dragging the right handle; the window's left edge stays anchored.
+    RightHandle,
+    /// Dragging the left handle; the window's right edge stays anchored.
+    LeftHandle,
 }
 
 impl Default for ChartInteraction {
@@ -1227,6 +1354,8 @@ impl Default for ChartInteraction {
             scroll: ScrollHandle::new(),
             zoom: 1.,
             pending_scroll: None,
+            zoom_drag: None,
+            zoom_hover: None,
         }
     }
 }
@@ -1669,8 +1798,13 @@ fn place_legend(
     }
 }
 
-const MIN_BAR_WIDTH: f32 = 3.;
+/// A bar never paints narrower than this; the slot adds the inter-bar gap.
+const MIN_BAR_WIDTH: f32 = 2.;
 const BAR_SLOT_FACTOR: f32 = 0.72 * 0.92;
+/// A line chart shows its data zoom once points get closer than this.
+const MIN_POINT_WIDTH: f32 = 2.;
+/// Point markers vanish once neighbouring points are closer than this.
+const MIN_SYMBOL_SPACING: f32 = 8.;
 /// Gap kept on both sides of a category label when choosing its slot.
 const X_LABEL_GAP: f32 = 16.;
 /// More labels than this make a category axis noisy even on wide cards.
@@ -1720,33 +1854,37 @@ fn x_label_indices(count: usize, budget: usize) -> Vec<usize> {
     indices
 }
 
-fn dense_plot_width(chart: &Chart, n: usize) -> Option<f32> {
-    // Widen the scrollable content until every bar keeps the minimum width.
-    if !matches!(
-        chart.kind,
+/// Base content width for the data zoom. Bars need at least 2px per bar plus
+/// their slot gap, so their base is the whole series. Lines have no lower
+/// bound: points are drawn without markers once they crowd, so the base is a
+/// single viewport and zooming only widens it. Without an explicit `data_zoom`
+/// setting the zoom appears exactly when the natural content would overflow
+/// `viewport`.
+fn dense_plot_width(chart: &Chart, n: usize, viewport: f32) -> Option<f32> {
+    if n == 0 {
+        return None;
+    }
+    let viewport = viewport.max(1.);
+    let (base, auto) = match chart.kind {
         Kind::Bar {
             horizontal: false,
+            layout,
             ..
+        } => {
+            let k = if matches!(layout, BarLayout::Stacked) {
+                1
+            } else {
+                chart.series.len().max(1)
+            };
+            let content = (n as f32 * k as f32 * MIN_BAR_WIDTH / BAR_SLOT_FACTOR).ceil();
+            (content, content > viewport)
         }
-    ) {
-        return None;
-    }
-    let visible = chart.data_zoom.unwrap_or(n >= 48);
-    if !visible || n == 0 {
-        return None;
-    }
-    let k = if matches!(
-        chart.kind,
-        Kind::Bar {
-            layout: BarLayout::Stacked,
-            ..
-        }
-    ) {
-        1
-    } else {
-        chart.series.len().max(1)
+        Kind::Line { .. } => (viewport, n as f32 * MIN_POINT_WIDTH > viewport),
+        _ => return None,
     };
-    Some((n as f32 * k as f32 * MIN_BAR_WIDTH / BAR_SLOT_FACTOR).ceil())
+    let visible = chart.data_zoom.unwrap_or(auto);
+    // An explicit request keeps the slider usable even when everything fits.
+    visible.then(|| base.max(viewport))
 }
 
 #[cfg(test)]
@@ -1767,45 +1905,83 @@ fn set_data_zoom(scroll: &ScrollHandle, bounds: Bounds<Pixels>, x: Pixels) -> bo
     true
 }
 
+/// Moves the selection window so its left edge sits at `left` track pixels.
+fn drag_data_window(scroll: &ScrollHandle, bounds: Bounds<Pixels>, left: f32) -> bool {
+    let viewport = f32::from(bounds.size.width);
+    let max = f32::from(scroll.max_offset().x);
+    if max <= 0. || viewport <= 0. {
+        return false;
+    }
+    let content = viewport + max;
+    let thumb = zoom_thumb_width(viewport, content);
+    let range = (viewport - thumb).max(0.);
+    let offset = (left / range * max).clamp(0., max);
+    scroll.set_offset(point(-px(offset), scroll.offset().y));
+    true
+}
+
 const MAX_DATA_ZOOM: f32 = 32.;
 
-fn next_data_zoom(zoom: f32, factor: f32) -> f32 {
-    (zoom * factor).clamp(1., MAX_DATA_ZOOM)
+/// Widest zoom the slider may reach. Bars stop at a fixed multiple because a
+/// bar narrower than a pixel stops reading as a bar; a line can be drawn at
+/// any density once its markers are dropped, so it is never capped.
+fn zoom_limit(kind: &Kind) -> f32 {
+    match kind {
+        Kind::Line { .. } => f32::INFINITY,
+        _ => MAX_DATA_ZOOM,
+    }
 }
 
-fn zoom_target_offset(
-    base_width: f32,
-    old_zoom: f32,
-    new_zoom: f32,
-    viewport: f32,
-    scroll_position: f32,
-) -> f32 {
-    let old_content = (base_width * old_zoom).max(1.);
-    let target_content = (base_width * new_zoom).max(1.);
-    let center = ((scroll_position + viewport / 2.) / old_content).clamp(0., 1.);
-    let visible = (viewport / target_content).clamp(0., 1.);
-    let start = (center - visible / 2.).clamp(0., 1. - visible);
-    start * target_content
+/// The selection window's on-screen width: exactly the visible fraction of the
+/// scrollable content, so the drag mapping stays proportional. The window maps
+/// to the data range `[f_left*V, f_right*V]` on the track, matching ECharts.
+fn zoom_thumb_width(viewport: f32, content: f32) -> f32 {
+    if content <= 0. || viewport <= 0. {
+        return viewport.max(0.);
+    }
+    let floor = 4_f32.min(viewport);
+    (viewport * viewport / content).clamp(floor, viewport)
 }
 
-fn zoom_chart(
+/// The data zoom's width budget: 1x content plus the widest allowed zoom.
+#[derive(Clone, Copy, Debug)]
+struct ZoomBounds {
+    base: f32,
+    limit: f32,
+}
+
+/// Resizes the window while one edge follows the pointer and the opposite edge
+/// stays anchored at its data fraction, then stores the zoom and target offset.
+fn drag_data_handle(
     interaction: &Entity<ChartInteraction>,
     scroll: &ScrollHandle,
-    base_width: f32,
-    factor: f32,
+    bounds: Bounds<Pixels>,
+    zoom: ZoomBounds,
+    x: Pixels,
+    drag: ZoomDrag,
     cx: &mut App,
 ) {
-    if !base_width.is_finite() || base_width <= 0. {
+    let viewport = f32::from(bounds.size.width);
+    if viewport <= 0. || zoom.base <= 0. {
         return;
     }
-    let old_zoom = interaction.read(cx).zoom;
-    let new_zoom = next_data_zoom(old_zoom, factor);
-    if (new_zoom - old_zoom).abs() < 1e-4 {
-        return;
-    }
-    let viewport = f32::from(scroll.bounds().size.width);
-    let scroll_position = f32::from(-scroll.offset().x);
-    let target = zoom_target_offset(base_width, old_zoom, new_zoom, viewport, scroll_position);
+    let max = f32::from(scroll.max_offset().x);
+    let content = viewport + max;
+    let slider = ZoomSlider::from_scroll(scroll, bounds);
+    let pointer = f32::from(x - bounds.origin.x);
+    // `span` is the window width the pointer asks for; `anchor` is the data
+    // fraction of the edge that must not move.
+    let (span, anchor) = match drag {
+        ZoomDrag::RightHandle => ((pointer - slider.left).max(1.), slider.left / viewport),
+        ZoomDrag::LeftHandle => {
+            let right = slider.left + slider.thumb;
+            ((right - pointer).max(1.), pointer / viewport)
+        }
+        ZoomDrag::Window { .. } => return,
+    };
+    let new_zoom = (content * slider.thumb / span / zoom.base).clamp(1., zoom.limit.max(1.));
+    let new_content = zoom.base * new_zoom;
+    let target = (anchor * new_content).clamp(0., (new_content - viewport).max(0.));
     interaction.update(cx, |state, cx| {
         state.zoom = new_zoom;
         state.pending_scroll = Some(target);
@@ -1813,184 +1989,272 @@ fn zoom_chart(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-fn zoom_button(
-    interaction: Entity<ChartInteraction>,
-    id: ElementId,
-    scroll: ScrollHandle,
-    colors: SemanticColors,
-    base_width: f32,
-    factor: f32,
-    enabled: bool,
-    debug: &'static str,
-    label: &'static str,
-    aria: &'static str,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .debug_selector(move || debug.into())
-        .size(px(18.))
-        .flex()
-        .justify_center()
-        .items_center()
-        .rounded_sm()
-        .border_1()
-        .border_color(colors.border)
-        .role(gpui::Role::Button)
-        .aria_label(aria)
-        .text_size(px(tokens::font_size::EXTRA_SMALL))
-        .text_color(if enabled {
-            colors.text_regular
-        } else {
-            colors.text_placeholder
-        })
-        .when(!enabled, |el| el.opacity(0.45))
-        .when(enabled, |el| {
-            el.cursor_pointer()
-                .hover(move |style| style.border_color(colors.brand).text_color(colors.brand))
-        })
-        .child(label)
-        .on_click(move |_, _, cx| {
-            if enabled {
-                zoom_chart(&interaction, &scroll, base_width, factor, cx);
-            }
-        })
+/// The data-zoom slider geometry shared by painting and hit testing.
+struct ZoomSlider {
+    left: f32,
+    thumb: f32,
 }
+
+impl ZoomSlider {
+    fn from_scroll(scroll: &ScrollHandle, bounds: Bounds<Pixels>) -> Self {
+        let viewport = f32::from(bounds.size.width);
+        let max = f32::from(scroll.max_offset().x);
+        let content = viewport + max;
+        let thumb = zoom_thumb_width(viewport, content);
+        let left = if max > 0. {
+            f32::from(-scroll.offset().x) / max * (viewport - thumb)
+        } else {
+            0.
+        };
+        Self { left, thumb }
+    }
+
+    /// The pointer offset from the track's left edge.
+    fn local(&self, bounds: Bounds<Pixels>, x: Pixels) -> f32 {
+        f32::from(x - bounds.origin.x)
+    }
+
+    /// Which slider part the pointer is over. Handles win near the edges; when
+    /// the window is narrower than the hit padding the closer edge wins.
+    fn region(&self, bounds: Bounds<Pixels>, x: Pixels) -> ZoomRegion {
+        let local = self.local(bounds, x);
+        const HANDLE_HIT: f32 = 6.;
+        let left_distance = (local - self.left).abs();
+        let right_distance = (local - (self.left + self.thumb)).abs();
+        if left_distance <= HANDLE_HIT && left_distance <= right_distance {
+            ZoomRegion::LeftHandle
+        } else if right_distance <= HANDLE_HIT {
+            ZoomRegion::RightHandle
+        } else if local >= self.left && local <= self.left + self.thumb {
+            ZoomRegion::Window
+        } else {
+            ZoomRegion::Track
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZoomRegion {
+    Track,
+    Window,
+    LeftHandle,
+    RightHandle,
+}
+
+const ZOOM_SLIDER_HEIGHT: f32 = 20.;
+const ZOOM_HANDLE_WIDTH: f32 = 8.;
 
 fn data_zoom(
     interaction: Entity<ChartInteraction>,
     id: ElementId,
     scroll: ScrollHandle,
     colors: SemanticColors,
-    base_width: f32,
-    zoom: f32,
+    zoom: ZoomBounds,
+    preview: Vec<f32>,
 ) -> impl IntoElement {
-    // A compact ECharts-style brush with explicit zoom controls.
-    let can_zoom_out = zoom > 1.001;
-    let can_zoom_in = zoom < MAX_DATA_ZOOM - 0.001;
     let canvas_interaction = interaction.clone();
     div()
+        .id(ElementId::NamedChild(Arc::new(id), "data-zoom".into()))
         .debug_selector(|| "native-chart-data-zoom".into())
         .w_full()
         .mt(px(2.))
-        .flex()
-        .flex_col()
-        .gap(px(2.))
+        .cursor_pointer()
+        .role(gpui::Role::Slider)
+        .aria_label("Data zoom")
         .child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(tokens::font_size::EXTRA_SMALL))
-                        .text_color(colors.text_secondary)
-                        .child(format!("{zoom:.1}×")),
-                )
-                .child(zoom_button(
-                    interaction.clone(),
-                    ElementId::NamedChild(Arc::new(id.clone()), "zoom-out".into()),
-                    scroll.clone(),
-                    colors,
-                    base_width,
-                    1. / 1.5,
-                    can_zoom_out,
-                    "native-chart-zoom-out",
-                    "−",
-                    "Zoom out",
-                ))
-                .child(zoom_button(
-                    interaction,
-                    ElementId::NamedChild(Arc::new(id), "zoom-in".into()),
-                    scroll.clone(),
-                    colors,
-                    base_width,
-                    1.5,
-                    can_zoom_in,
-                    "native-chart-zoom-in",
-                    "+",
-                    "Zoom in",
-                )),
-        )
-        .child(
-            div().h(px(14.)).w_full().child(
-                canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |bounds, hitbox, window, cx| {
-                        let pending = canvas_interaction.read(cx).pending_scroll;
-                        if let Some(target) = pending {
-                            let max = f32::from(scroll.max_offset().x);
-                            if max > 0. {
-                                let target = target.clamp(0., max);
-                                scroll.set_offset(point(-px(target), scroll.offset().y));
-                                canvas_interaction.update(cx, |state, _| {
-                                    state.pending_scroll = None;
-                                });
-                                window.refresh();
-                            }
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |bounds, hitbox, window, cx| {
+                    let pending = canvas_interaction.read(cx).pending_scroll;
+                    if let Some(target) = pending {
+                        let max = f32::from(scroll.max_offset().x);
+                        if max > 0. {
+                            let target = target.clamp(0., max);
+                            scroll.set_offset(point(-px(target), scroll.offset().y));
+                            canvas_interaction.update(cx, |state, _| {
+                                state.pending_scroll = None;
+                            });
+                            window.refresh();
                         }
-                        let viewport = bounds.size.width;
-                        let max = scroll.max_offset().x;
-                        let content = viewport + max;
-                        let thumb = if content > px(0.) {
-                            px(
-                                (f32::from(viewport) * f32::from(viewport) / f32::from(content))
-                                    .clamp(8., f32::from(viewport)),
-                            )
-                        } else {
-                            viewport
-                        };
-                        let left = if max > px(0.) {
-                            -scroll.offset().x / max * (viewport - thumb)
-                        } else {
-                            px(0.)
-                        };
-                        let track = colors.border_light;
-                        window.paint_quad(
-                            fill(bounds, track).corner_radii(px(tokens::radius::SMALL)),
+                    }
+                    let slider = ZoomSlider::from_scroll(&scroll, bounds);
+                    let hover = canvas_interaction.read(cx).zoom_hover;
+                    let cursor = match hover {
+                        Some(ZoomRegion::LeftHandle | ZoomRegion::RightHandle) => {
+                            CursorStyle::ResizeLeftRight
+                        }
+                        Some(ZoomRegion::Window) => CursorStyle::OpenHand,
+                        _ => CursorStyle::PointingHand,
+                    };
+                    window.set_cursor_style(cursor, &hitbox);
+                    let track_radius = px(tokens::radius::SMALL);
+                    let width = f32::from(bounds.size.width);
+                    let height = f32::from(bounds.size.height);
+                    // ECharts-style track with the series envelope painted as
+                    // a faint area shadow behind the selection window.
+                    window.paint_quad(fill(bounds, colors.border_light).corner_radii(track_radius));
+                    if preview.len() > 1 && width > 0. {
+                        let mut path = PathBuilder::fill();
+                        path.move_to(bounds.origin + point(px(0.), px(height)));
+                        let buckets = (width / 2.).ceil().max(1.) as usize;
+                        let count = preview.len();
+                        for bucket in 0..buckets {
+                            let start = bucket * count / buckets;
+                            let end = ((bucket + 1) * count / buckets).max(start + 1).min(count);
+                            let value = preview
+                                .get(start..end)
+                                .map(|chunk| chunk.iter().copied().fold(0., f32::max))
+                                .unwrap_or(0.);
+                            let x = (bucket as f32 + 0.5) * width / buckets as f32;
+                            path.line_to(bounds.origin + point(px(x), px(height * (1. - value))));
+                        }
+                        path.line_to(bounds.origin + point(px(width), px(height)));
+                        path.close();
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, colors.text_secondary.opacity(0.28));
+                        }
+                    }
+                    window.paint_quad(
+                        fill(
+                            Bounds::new(
+                                bounds.origin + point(px(slider.left), px(0.)),
+                                size(px(slider.thumb), bounds.size.height),
+                            ),
+                            colors.brand.opacity(0.22),
+                        )
+                        .corner_radii(track_radius),
+                    );
+                    // ECharts handles: a light grip with a brand border and
+                    // shadow lines, riding the window's edges. Inset at the
+                    // track ends so a full-width window still shows both.
+                    for edge in [slider.left, slider.left + slider.thumb] {
+                        let edge = edge.clamp(
+                            ZOOM_HANDLE_WIDTH / 2.,
+                            (width - ZOOM_HANDLE_WIDTH / 2.).max(ZOOM_HANDLE_WIDTH / 2.),
                         );
+                        let grip = Bounds::new(
+                            bounds.origin + point(px(edge - ZOOM_HANDLE_WIDTH / 2.), px(0.)),
+                            size(px(ZOOM_HANDLE_WIDTH), bounds.size.height),
+                        );
+                        window
+                            .paint_quad(fill(grip, colors.brand.opacity(0.6)).corner_radii(px(2.)));
                         window.paint_quad(
                             fill(
                                 Bounds::new(
-                                    bounds.origin + point(left, px(0.)),
-                                    size(thumb, bounds.size.height),
+                                    grip.origin + point(px(1.), px(1.)),
+                                    size(px(ZOOM_HANDLE_WIDTH - 2.), bounds.size.height - px(2.)),
                                 ),
-                                colors.brand.opacity(0.55),
+                                colors.surface,
                             )
-                            .corner_radii(px(tokens::radius::SMALL)),
+                            .corner_radii(px(1.)),
                         );
+                        for offset in [-1.5, 1.5] {
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    grip.center() + point(px(offset), px(-4.)),
+                                    size(px(1.), px(8.)),
+                                ),
+                                colors.text_secondary.opacity(0.6),
+                            ));
+                        }
+                    }
 
-                        let down_scroll = scroll.clone();
-                        let down_hitbox = hitbox.clone();
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                            if event.button != MouseButton::Left || !down_hitbox.is_hovered(window)
-                            {
-                                return;
+                    let down_interaction = canvas_interaction.clone();
+                    let down_scroll = scroll.clone();
+                    let down_hitbox = hitbox.clone();
+                    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                        if event.button != MouseButton::Left || !down_hitbox.is_hovered(window) {
+                            return;
+                        }
+                        let slider = ZoomSlider::from_scroll(&down_scroll, bounds);
+                        let drag = match slider.region(bounds, event.position.x) {
+                            ZoomRegion::LeftHandle => ZoomDrag::LeftHandle,
+                            ZoomRegion::RightHandle => ZoomDrag::RightHandle,
+                            ZoomRegion::Window => ZoomDrag::Window {
+                                grab: slider.local(bounds, event.position.x) - slider.left,
+                            },
+                            ZoomRegion::Track => {
+                                // Jump so the click centers the window, then
+                                // keep dragging it from there.
+                                if set_data_zoom(&down_scroll, bounds, event.position.x) {
+                                    window.refresh();
+                                }
+                                ZoomDrag::Window {
+                                    grab: slider.thumb / 2.,
+                                }
                             }
-                            if set_data_zoom(&down_scroll, bounds, event.position.x) {
-                                window.refresh();
-                            }
-                            if phase == DispatchPhase::Bubble {
-                                cx.stop_propagation();
-                            }
+                        };
+                        down_interaction.update(cx, |state, cx| {
+                            state.zoom_drag = Some(drag);
+                            cx.notify();
                         });
-                        let move_scroll = scroll;
-                        window.on_mouse_event(move |event: &MouseMoveEvent, _, window, _| {
-                            if event.pressed_button != Some(MouseButton::Left)
-                                || !hitbox.is_hovered(window)
-                            {
-                                return;
-                            }
-                            if set_data_zoom(&move_scroll, bounds, event.position.x) {
-                                window.refresh();
-                            }
+                        if phase == DispatchPhase::Bubble {
+                            cx.stop_propagation();
+                        }
+                    });
+                    let move_interaction = canvas_interaction.clone();
+                    let move_scroll = scroll.clone();
+                    let cursor_scroll = scroll.clone();
+                    let cursor_hitbox = hitbox.clone();
+                    let cursor_interaction = canvas_interaction.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, _, window, cx| {
+                        // Handles resize left/right, the window pans, and the
+                        // empty track jumps; paint applies the hover cursor.
+                        let cursor_slider = ZoomSlider::from_scroll(&cursor_scroll, bounds);
+                        let region = cursor_hitbox
+                            .is_hovered(window)
+                            .then(|| cursor_slider.region(bounds, event.position.x));
+                        let changed = cursor_interaction.update(cx, |state, _| {
+                            let changed = state.zoom_hover != region;
+                            state.zoom_hover = region;
+                            changed
                         });
-                    },
-                )
-                .size_full(),
-            ),
+                        if changed {
+                            window.refresh();
+                        }
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            return;
+                        }
+                        let Some(drag) = move_interaction.read(cx).zoom_drag else {
+                            return;
+                        };
+                        match drag {
+                            ZoomDrag::Window { grab } => {
+                                let left = f32::from(event.position.x - bounds.origin.x) - grab;
+                                if drag_data_window(&move_scroll, bounds, left) {
+                                    window.refresh();
+                                }
+                            }
+                            ZoomDrag::LeftHandle | ZoomDrag::RightHandle => {
+                                drag_data_handle(
+                                    &move_interaction,
+                                    &move_scroll,
+                                    bounds,
+                                    zoom,
+                                    event.position.x,
+                                    drag,
+                                    cx,
+                                );
+                            }
+                        }
+                    });
+                    let up_interaction = canvas_interaction.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, _, window, cx| {
+                        if event.button != MouseButton::Left {
+                            return;
+                        }
+                        if up_interaction.read(cx).zoom_drag.is_some() {
+                            up_interaction.update(cx, |state, cx| {
+                                state.zoom_drag = None;
+                                cx.notify();
+                            });
+                            window.refresh();
+                        }
+                    });
+                },
+            )
+            .h(px(ZOOM_SLIDER_HEIGHT))
+            .w_full(),
         )
 }
 
@@ -2387,12 +2651,17 @@ impl RenderOnce for Chart {
                 .map(|(_, series)| series),
             labels.len(),
             stacked,
+            matches!(self.kind, Kind::Bar { .. }),
         );
         let Some(domain) = domain else {
             return place_legend(root, empty(), legend, legend_position);
         };
         let tick_count = self.tick_count;
-        let scale = AxisScale::new(domain, tick_count);
+        let scale = if matches!(self.kind, Kind::Line { .. }) {
+            AxisScale::tight(domain, tick_count)
+        } else {
+            AxisScale::new(domain, tick_count)
+        };
         let secondary = self
             .secondary_line
             .as_ref()
@@ -2407,7 +2676,7 @@ impl RenderOnce for Chart {
                 ) {
                     return None;
                 }
-                normalized_domain(std::slice::from_ref(series), labels.len(), false)
+                normalized_domain(std::slice::from_ref(series), labels.len(), false, true)
                     .map(|domain| (series, *format, AxisScale::new(domain, tick_count)))
             });
         let hover = window.use_keyed_state(
@@ -2432,7 +2701,6 @@ impl RenderOnce for Chart {
         let axis_formatter = self.resolved_axis_formatter();
         let axis_label_color = self.axis_label_color.unwrap_or(colors.text_secondary);
         let label_count = labels.len();
-        let dense_width = dense_plot_width(&self, label_count);
         let x_label_measure = window.use_keyed_state(
             ElementId::NamedChild(Arc::new(id.clone()), "x-label-width".into()),
             cx,
@@ -2444,18 +2712,49 @@ impl RenderOnce for Chart {
         } else {
             f32::from(window.viewport_size().width)
         };
+        let dense_width = dense_plot_width(&self, label_count, x_label_width);
+        // Upper envelope of the visible series for the slider's data shadow.
+        let zoom_preview = if dense_width.is_some() {
+            let mut envelope = vec![0_f32; label_count];
+            for (index, series) in self.series.iter().enumerate() {
+                if hidden_series.contains(&index) {
+                    continue;
+                }
+                for (slot, point_index) in envelope.iter_mut().zip(0..label_count) {
+                    if let Some(value) = series.value(point_index) {
+                        *slot = slot.max(scale.position(value));
+                    }
+                }
+            }
+            envelope
+        } else {
+            Vec::new()
+        };
         let secondary_formatter = secondary.as_ref().map(|(_, format, _)| *format);
         let secondary_scale = secondary.as_ref().map(|(_, _, scale)| scale.clone());
         let paint_scale = scale.clone();
         let paint_secondary = secondary_scale.clone();
         let paint_hover = hover.clone();
         let paint_hidden = hidden_series.clone();
+        let dense = dense_width.is_some();
+        let base_width = dense_width.unwrap_or(0.);
+        let zoom_bounds = ZoomBounds {
+            base: base_width,
+            limit: zoom_limit(&self.kind),
+        };
+        // The slider is carved out of the requested height so the chart keeps
+        // its footprint whether or not the data zoom is present.
+        let plot_height = if dense {
+            (height - ZOOM_SLIDER_HEIGHT - 2.).max(24.)
+        } else {
+            height
+        };
         let plot = div()
             .relative()
             .when(secondary_scale.is_some(), |plot| {
                 plot.debug_selector(|| "native-chart-combined-plot".into())
             })
-            .h(px(height))
+            .h(px(plot_height))
             .w_full()
             .min_w_0()
             .child(
@@ -2550,7 +2849,7 @@ impl RenderOnce for Chart {
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .h(px(height) + tick_height)
+                    .h(px(plot_height) + tick_height)
                     .children(scale.ticks.iter().rev().enumerate().map(|(tick, value)| {
                         let text = format_axis_value(*value, scale.decimals, formatter);
                         let label = axis_label(text.into())
@@ -2565,8 +2864,6 @@ impl RenderOnce for Chart {
                         }
                     }))
             };
-            let dense = dense_width.is_some();
-            let base_width = dense_width.unwrap_or(0.);
             let content_width = base_width * zoom;
             let label_budget = x_label_budget(x_label_width, &labels);
             let visible_labels = x_label_indices(labels.len(), label_budget);
@@ -2594,9 +2891,6 @@ impl RenderOnce for Chart {
                             }),
                     )
             } else {
-                let measure = x_label_measure.clone();
-                let measure_labels = labels.clone();
-                let owner = window.current_view();
                 div()
                     .debug_selector(move || format!("native-chart-x-labels-{label_budget}"))
                     .relative()
@@ -2614,27 +2908,6 @@ impl RenderOnce for Chart {
                                 .child(axis_label(label)),
                         )
                     }))
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                let width = f32::from(bounds.size.width);
-                                let stored = *measure.read(cx);
-                                if width > 0. && (width - stored).abs() > 1. {
-                                    let budget_changed = stored <= 0.
-                                        || x_label_budget(width, &measure_labels)
-                                            != x_label_budget(stored, &measure_labels);
-                                    measure.update(cx, |value, _| *value = width);
-                                    if budget_changed {
-                                        cx.notify(owner);
-                                        window.refresh();
-                                    }
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
             };
             let mut scroller = div()
                 .id(ElementId::NamedChild(
@@ -2658,20 +2931,49 @@ impl RenderOnce for Chart {
                 content.w_full()
             };
             let scroller = scroller.child(content);
+            // The x area is the plot's viewport: measuring it keeps the data
+            // zoom base equal to the space the chart actually gets instead of
+            // the whole window.
+            let measure = x_label_measure.clone();
+            let owner = window.current_view();
             let x_area = div()
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .pt(tick_height / 2.)
-                .child(crate::el_scrollbar().id((id.clone(), "zoom-scrollbar"))
-                    .axis(gpui::Axis::Horizontal).always(scrollbar_always).decorate(scroller, scroll.clone()))
+                .child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            let width = f32::from(bounds.size.width);
+                            let stored = *measure.read(cx);
+                            if width > 0. && (width - stored).abs() > 1. {
+                                measure.update(cx, |value, _| *value = width);
+                                // The width drives both the label budget and the
+                                // data zoom base, so any change re-renders.
+                                cx.notify(owner);
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .child(
+                    crate::el_scrollbar()
+                        .id((id.clone(), "zoom-scrollbar"))
+                        .axis(gpui::Axis::Horizontal)
+                        .always(scrollbar_always)
+                        .decorate(scroller, scroll.clone()),
+                )
                 .when(dense, |el| {
                     el.child(data_zoom(
                         interaction.clone(),
                         id.clone(),
                         scroll.clone(),
                         colors,
-                        base_width,
-                        zoom,
+                        zoom_bounds,
+                        zoom_preview.clone(),
                     ))
                 });
             div()
@@ -2723,11 +3025,11 @@ mod tests {
             ChartSeries::new("A", [3., -2., 900.]),
             ChartSeries::new("B", [2., -1.]),
         ];
-        let (low, high, norm) = normalized_domain(&input, 2, true).unwrap();
+        let (low, high, norm) = normalized_domain(&input, 2, true, true).unwrap();
         assert_eq!(norm, 3.);
         assert!((low * norm + 3.).abs() < 1e-10);
         assert!((high * norm - 5.).abs() < 1e-10);
-        assert_eq!(normalized_domain(&input, 0, false), None);
+        assert_eq!(normalized_domain(&input, 0, false, true), None);
     }
 
     #[test]
@@ -2737,8 +3039,14 @@ mod tests {
             "Errors",
             [Some(2.), None, Some(100.)],
         )];
-        assert_eq!(normalized_domain(&counts, 2, false), Some((0., 1., 6000.)));
-        assert_eq!(normalized_domain(&rates, 2, false), Some((0., 1., 2.)));
+        assert_eq!(
+            normalized_domain(&counts, 2, false, true),
+            Some((0., 1., 6000.))
+        );
+        assert_eq!(
+            normalized_domain(&rates, 2, false, true),
+            Some((0., 1., 2.))
+        );
         assert_eq!(rates[0].value(1), None);
     }
 
@@ -2881,7 +3189,34 @@ mod tests {
     #[test]
     fn all_zero_series_keep_a_readable_domain() {
         let input = [ChartSeries::new("Flat", [0., 0., 0.])];
-        assert_eq!(normalized_domain(&input, 3, false), Some((0., 1., 1.)));
+        assert_eq!(
+            normalized_domain(&input, 3, false, true),
+            Some((0., 1., 1.))
+        );
+    }
+
+    #[test]
+    fn line_domains_hug_the_data_range() {
+        let input = [ChartSeries::new("Requests", [45., 115.])];
+        let (low, high, norm) = normalized_domain(&input, 2, false, false).unwrap();
+        assert_eq!(norm, 115.);
+        assert!((low * norm - 45.).abs() < 1e-10);
+        assert!((high * norm - 115.).abs() < 1e-10);
+        // Bars keep the zero baseline their lengths encode.
+        let (low, high, _) = normalized_domain(&input, 2, false, true).unwrap();
+        assert_eq!(low, 0.);
+        assert!((high * norm - 115.).abs() < 1e-10);
+        // A flat line centers its axis on the value instead of collapsing.
+        let flat = [ChartSeries::new("Flat", [5., 5.])];
+        let (low, high, norm) = normalized_domain(&flat, 2, false, false).unwrap();
+        assert!(low * norm < 5. && high * norm > 5.);
+    }
+
+    #[test]
+    fn dense_lines_drop_their_point_markers() {
+        assert!(show_line_symbols(px(600.), 7));
+        assert!(!show_line_symbols(px(600.), 10_000));
+        assert!(show_line_symbols(px(80_000.), 10_000));
     }
 
     #[test]
@@ -2989,8 +3324,37 @@ mod tests {
         let chart = el_bar_chart()
             .data_zoom(true)
             .series(ChartSeries::new("Requests", [1.]));
-        let width = dense_plot_width(&chart, 10_000).unwrap();
+        let width = dense_plot_width(&chart, 10_000, 400.).unwrap();
         assert!(bar_pixel_width(width, 10_000, 1) >= MIN_BAR_WIDTH - 1e-3);
+    }
+
+    #[test]
+    fn data_zoom_auto_decision_follows_the_chart_type() {
+        // Bars need 2px plus their slot gap, so a 400px viewport holds ~130.
+        let bars = el_bar_chart().series(ChartSeries::new("Requests", [1.]));
+        assert!(dense_plot_width(&bars, 120, 400.).is_none());
+        assert!(dense_plot_width(&bars, 200, 400.).is_some());
+        // Lines only need point spacing, so the same viewport holds 200 points.
+        let line = el_line_chart().series(ChartSeries::new("Requests", [1.]));
+        assert!(dense_plot_width(&line, 200, 400.).is_none());
+        assert!(dense_plot_width(&line, 300, 400.).is_some());
+        // An explicit request keeps the slider even when everything fits.
+        let fixed = el_line_chart()
+            .data_zoom(true)
+            .series(ChartSeries::new("Requests", [1.]));
+        assert_eq!(dense_plot_width(&fixed, 10, 400.), Some(400.));
+        assert_eq!(dense_plot_width(&line, 0, 400.), None);
+        // A line's base is the viewport itself, however many points it holds:
+        // the whole series fits and the window can always span the full track.
+        assert_eq!(dense_plot_width(&line, 10_000, 400.), Some(400.));
+        assert_eq!(zoom_limit(&Kind::Line { smooth: false }), f32::INFINITY);
+        assert_eq!(
+            zoom_limit(&Kind::Bar {
+                horizontal: false,
+                layout: BarLayout::Grouped,
+            }),
+            MAX_DATA_ZOOM
+        );
     }
 
     #[test]
@@ -3123,6 +3487,60 @@ mod tests {
     }
 
     #[gpui::test]
+    fn dense_line_zoom_spans_the_whole_viewport(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_line_chart()
+                    .data_zoom(true)
+                    .height(180.)
+                    .labels((0..10_000).map(|index| index.to_string()))
+                    .series(ChartSeries::new(
+                        "Requests",
+                        (0..10_000).map(|index| 20. + (index % 9) as f64),
+                    ))
+            })
+        });
+        view.simulate_resize(size(px(420.), px(320.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let content = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        let slider = view
+            .debug_bounds("native-chart-data-zoom")
+            .expect("data zoom slider");
+        // The whole series starts inside one viewport, so the selection window
+        // already spans the full track instead of a n*2px strip of it.
+        assert!(
+            (f32::from(content.size.width) - f32::from(slider.size.width)).abs() <= 1.,
+            "content {:?} slider {:?}",
+            content.size,
+            slider.size
+        );
+        // Dragging the right handle inward zooms past the bar ceiling.
+        let viewport = f32::from(slider.size.width);
+        let handle = slider.origin + point(px(viewport - 2.), slider.size.height / 2.);
+        let target = slider.origin + point(px(10.), slider.size.height / 2.);
+        view.simulate_mouse_down(handle, gpui::MouseButton::Left, Default::default());
+        view.simulate_mouse_move(target, Some(gpui::MouseButton::Left), Default::default());
+        view.simulate_mouse_up(target, gpui::MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let zoomed = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        assert!(
+            f32::from(zoomed.size.width) > viewport * MAX_DATA_ZOOM,
+            "line zoom should not stop at {}x: {:?}",
+            MAX_DATA_ZOOM,
+            zoomed.size
+        );
+    }
+
+    #[gpui::test]
     fn dense_bar_renders_the_data_zoom(cx: &mut gpui::TestAppContext) {
         cx.set_global(Theme {
             reduced_motion: true,
@@ -3142,13 +3560,20 @@ mod tests {
         });
         view.simulate_resize(size(px(420.), px(320.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(view.debug_bounds("native-chart-data-zoom").is_some());
-        assert!(view.debug_bounds("native-chart-zoom-in").is_some());
-        assert!(view.debug_bounds("native-chart-zoom-out").is_some());
+        let slider = view
+            .debug_bounds("native-chart-data-zoom")
+            .expect("data zoom slider");
+        // The slider sits directly below the x-axis area and keeps the
+        // ECharts height.
+        let content = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        assert!(slider.origin.y >= content.origin.y + content.size.height);
+        assert_eq!(slider.size.height, px(ZOOM_SLIDER_HEIGHT));
     }
 
     #[gpui::test]
-    fn dense_bar_zoom_buttons_widen_the_scrollable_plot(cx: &mut gpui::TestAppContext) {
+    fn dense_bar_handle_drag_widens_the_scrollable_plot(cx: &mut gpui::TestAppContext) {
         cx.set_global(Theme {
             reduced_motion: true,
             ..Theme::light()
@@ -3158,10 +3583,10 @@ mod tests {
                 el_bar_chart()
                     .data_zoom(true)
                     .height(180.)
-                    .labels((0..120).map(|index| index.to_string()))
+                    .labels((0..1_000).map(|index| index.to_string()))
                     .series(ChartSeries::new(
                         "Requests",
-                        (0..120).map(|index| 20. + (index % 9) as f64),
+                        (0..1_000).map(|index| 20. + (index % 9) as f64),
                     ))
             })
         });
@@ -3170,8 +3595,26 @@ mod tests {
         let before = view
             .debug_bounds("native-chart-zoom-content")
             .expect("zoom content");
-        let zoom_in = view.debug_bounds("native-chart-zoom-in").expect("zoom in");
-        view.simulate_click(zoom_in.center(), gpui::Modifiers::default());
+        let slider = view
+            .debug_bounds("native-chart-data-zoom")
+            .expect("data zoom slider");
+        // The right handle starts where the selection window ends: at the
+        // thumb width, which mirrors viewport^2 / content. Grab it just inside
+        // the track, since a full-width window ends exactly on the edge.
+        let viewport = f32::from(slider.size.width);
+        let thumb = viewport * viewport / f32::from(before.size.width);
+        let handle = slider.origin + point(px(thumb - 2.), slider.size.height / 2.);
+        view.simulate_mouse_down(handle, gpui::MouseButton::Left, Default::default());
+        view.simulate_mouse_move(
+            handle - point(px(viewport * 0.25), px(0.)),
+            Some(gpui::MouseButton::Left),
+            Default::default(),
+        );
+        view.simulate_mouse_up(
+            handle - point(px(viewport * 0.25), px(0.)),
+            gpui::MouseButton::Left,
+            Default::default(),
+        );
         view.run_until_parked();
         view.update(|window, cx| window.draw(cx).clear(cx));
         let after = view
@@ -3181,14 +3624,18 @@ mod tests {
             after.size.width > before.size.width,
             "{before:?} -> {after:?}"
         );
-        assert!(
-            after.origin.x < before.origin.x,
-            "zoom should keep the viewport center: {before:?} -> {after:?}"
+        // Dragging the handle back to the right edge restores the full window.
+        // The thumb is floor-clamped, so grab just inside the painted grip.
+        let thumb_after = (viewport * viewport / f32::from(after.size.width)).max(4.);
+        let handle_after = slider.origin + point(px(thumb_after - 1.), slider.size.height / 2.);
+        let right_edge = slider.origin + point(slider.size.width, slider.size.height / 2.);
+        view.simulate_mouse_down(handle_after, gpui::MouseButton::Left, Default::default());
+        view.simulate_mouse_move(
+            right_edge,
+            Some(gpui::MouseButton::Left),
+            Default::default(),
         );
-        let zoom_out = view
-            .debug_bounds("native-chart-zoom-out")
-            .expect("zoom out");
-        view.simulate_click(zoom_out.center(), gpui::Modifiers::default());
+        view.simulate_mouse_up(right_edge, gpui::MouseButton::Left, Default::default());
         view.run_until_parked();
         view.update(|window, cx| window.draw(cx).clear(cx));
         let restored = view
@@ -3197,13 +3644,139 @@ mod tests {
         assert!((restored.size.width - before.size.width).abs() < px(0.5));
     }
 
+    #[gpui::test]
+    fn data_zoom_handle_drag_anchors_the_opposite_edge(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_bar_chart()
+                    .data_zoom(true)
+                    .height(180.)
+                    .labels((0..10_000).map(|index| index.to_string()))
+                    .series(ChartSeries::new(
+                        "Requests",
+                        (0..10_000).map(|index| 20. + (index % 9) as f64),
+                    ))
+            })
+        });
+        view.simulate_resize(size(px(420.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let slider = view
+            .debug_bounds("native-chart-data-zoom")
+            .expect("data zoom slider");
+        let viewport = f32::from(slider.size.width);
+        // Pan to the middle so the anchored edge sits mid-content.
+        let center = slider.origin + point(px(viewport / 2.), slider.size.height / 2.);
+        view.simulate_click(center, gpui::Modifiers::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let content = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        let content_width = f32::from(content.size.width);
+        let scroll = f32::from(slider.origin.x) - f32::from(content.origin.x);
+        let anchored = scroll / content_width;
+        assert!(anchored > 0.2, "pan should move mid-content: {anchored}");
+        let thumb = viewport * viewport / content_width;
+        let left = anchored * viewport;
+        let handle = slider.origin + point(px(left + thumb), slider.size.height / 2.);
+        let target = handle - point(px(3.), px(0.));
+        view.simulate_mouse_down(handle, gpui::MouseButton::Left, Default::default());
+        view.simulate_mouse_move(target, Some(gpui::MouseButton::Left), Default::default());
+        view.simulate_mouse_up(target, gpui::MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let after = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        let content_after = f32::from(after.size.width);
+        assert!(content_after > content_width * 1.2);
+        let scroll_after = f32::from(slider.origin.x) - f32::from(after.origin.x);
+        let anchored_after = scroll_after / content_after;
+        assert!(
+            (anchored_after - anchored).abs() < 0.005,
+            "{anchored} -> {anchored_after}"
+        );
+    }
+
+    #[gpui::test]
+    fn data_zoom_handle_drag_keeps_the_window_proportional(cx: &mut gpui::TestAppContext) {
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
+        let (_, view) = cx.add_window_view(|_, _| {
+            ChartHarness(|| {
+                el_bar_chart()
+                    .data_zoom(true)
+                    .height(180.)
+                    .labels((0..10_000).map(|index| index.to_string()))
+                    .series(ChartSeries::new(
+                        "Requests",
+                        (0..10_000).map(|index| 20. + (index % 9) as f64),
+                    ))
+            })
+        });
+        view.simulate_resize(size(px(420.), px(400.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let slider = view
+            .debug_bounds("native-chart-data-zoom")
+            .expect("data zoom slider");
+        let viewport = f32::from(slider.size.width);
+        let before = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        let content_before = f32::from(before.size.width);
+        let thumb_before = viewport * viewport / content_before;
+        // Tiny windows must stay proportional rather than snapped to a bigger
+        // minimum: that clamp broke handle drags.
+        assert!(thumb_before < viewport * 0.05, "{thumb_before}");
+        let handle = slider.origin + point(px(thumb_before), slider.size.height / 2.);
+        let target = handle - point(px(2.), px(0.));
+        view.simulate_mouse_down(handle, gpui::MouseButton::Left, Default::default());
+        view.simulate_mouse_move(target, Some(gpui::MouseButton::Left), Default::default());
+        view.simulate_mouse_up(target, gpui::MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let after = view
+            .debug_bounds("native-chart-zoom-content")
+            .expect("zoom content");
+        let content_after = f32::from(after.size.width);
+        assert!(
+            content_after > content_before * 1.5,
+            "{content_before} -> {content_after}"
+        );
+        // The window spans exactly what the pointer dragged: 2px narrower.
+        let thumb_after = viewport * viewport / content_after;
+        assert!(
+            (thumb_after - (thumb_before - 2.)).abs() < 0.3,
+            "{thumb_before} -> {thumb_after}"
+        );
+        // The anchored left edge kept the content at its start.
+        assert!(
+            (f32::from(after.origin.x) - f32::from(before.origin.x)).abs() < 0.5,
+            "{before:?} -> {after:?}"
+        );
+    }
+
     #[test]
-    fn data_zoom_keeps_the_center_and_clamps_the_scale() {
-        assert_eq!(next_data_zoom(1., 1.5), 1.5);
-        assert_eq!(next_data_zoom(1., 1. / 1.5), 1.);
-        assert_eq!(next_data_zoom(MAX_DATA_ZOOM, 2.), MAX_DATA_ZOOM);
-        let target = zoom_target_offset(1_000., 1., 2., 200., 400.);
-        assert!((target - 900.).abs() < 0.01, "{target}");
+    fn data_zoom_slider_regions_prioritize_handles() {
+        let slider = ZoomSlider {
+            left: 100.,
+            thumb: 200.,
+        };
+        let bounds: Bounds<Pixels> = Bounds::new(point(px(0.), px(0.)), size(px(600.), px(20.)));
+        assert_eq!(slider.region(bounds, px(100.)), ZoomRegion::LeftHandle);
+        assert_eq!(slider.region(bounds, px(300.)), ZoomRegion::RightHandle);
+        assert_eq!(slider.region(bounds, px(200.)), ZoomRegion::Window);
+        assert_eq!(slider.region(bounds, px(50.)), ZoomRegion::Track);
+        assert_eq!(slider.region(bounds, px(400.)), ZoomRegion::Track);
+        // The handle hit padding reaches past the window edges.
+        assert_eq!(slider.region(bounds, px(95.)), ZoomRegion::LeftHandle);
+        assert_eq!(slider.region(bounds, px(305.)), ZoomRegion::RightHandle);
     }
 
     #[test]

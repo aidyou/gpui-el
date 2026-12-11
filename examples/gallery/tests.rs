@@ -661,6 +661,31 @@ fn gallery_file_tree_can_toggle_directory_lines(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn gallery_dense_demo_zooms_a_line_chart(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        let gallery = Gallery {
+            page: Page::Chart,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1600.), px(2400.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let slider = view
+        .debug_bounds("native-chart-data-zoom")
+        .expect("dense demo renders the data zoom slider");
+    assert!(slider.size.width > px(0.));
+    // A line has no density limit: the whole series fits one viewport, so the
+    // window starts spanning the full track and can still be zoomed in.
+    let content = view
+        .debug_bounds("native-chart-zoom-content")
+        .expect("dense demo renders its plot");
+    assert_eq!(content.size.width, slider.size.width);
+}
+
+#[gpui::test]
 fn gallery_chart_page_draws_native_plots(cx: &mut gpui::TestAppContext) {
     let (_, view) = cx.add_window_view(|_, cx| {
         Locale::English.set(cx);

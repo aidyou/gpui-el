@@ -8,13 +8,13 @@ use gpui_el::{
 
 use crate::{Gallery, copy::Copy, demo::stack};
 
-struct DenseBars {
+struct DenseSeries {
     labels: Vec<SharedString>,
     values: Vec<f64>,
 }
 
-fn dense_bars() -> &'static DenseBars {
-    static DATA: OnceLock<DenseBars> = OnceLock::new();
+fn dense_series() -> &'static DenseSeries {
+    static DATA: OnceLock<DenseSeries> = OnceLock::new();
     DATA.get_or_init(|| {
         let labels = (0..10_000)
             .map(|index| SharedString::from(index.to_string()))
@@ -26,13 +26,13 @@ fn dense_bars() -> &'static DenseBars {
                 (80. + wave + noise).max(1.)
             })
             .collect();
-        DenseBars { labels, values }
+        DenseSeries { labels, values }
     })
 }
 
 impl Gallery {
     pub(crate) fn charts(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
-        let dense = dense_bars();
+        let dense = dense_series();
         stack(16.)
             .child(self.section(cx, "chart-line", &s.chart_line, || {
                 "el_line_chart().smooth(true)\n    .legend_position(LegendPosition::Top)\n    .legend_align(LegendAlign::End)\n    .labels([\"Mon\", \"Tue\", \"Wed\", \"Thu\", \"Fri\", \"Sat\", \"Sun\"])\n    .series(ChartSeries::new(\"Visits\", [820., 932., 901., 934., 1290., 1330., 1320.]))\n    .series(ChartSeries::new(\"Orders\", [320., 432., 501., 534., 690., 730., 620.]));".into()
@@ -56,8 +56,8 @@ impl Gallery {
                     format!("{v:.0}%")
                 })))
             .child(self.section(cx, "chart-dense", &s.chart_dense, || {
-                "el_bar_chart().data_zoom(true)\n    .labels(0..10_000)\n    .series(ChartSeries::new(\"Requests\", values));".into()
-            }, el_bar_chart().id("chart-dense")
+                "el_line_chart().data_zoom(true)\n    .labels(0..10_000)\n    .series(ChartSeries::new(\"Requests\", values));".into()
+            }, el_line_chart().id("chart-dense")
                 .data_zoom(true)
                 .height(220.)
                 .labels(dense.labels.iter().cloned())

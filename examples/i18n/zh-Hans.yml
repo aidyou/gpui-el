@@ -161,7 +161,7 @@ chart_line: 折线与平滑曲线
 chart_bar: 堆叠柱状图
 chart_pie: 环形图
 chart_pie_other: 饼图聚合与排序
-chart_dense: 1 万点柱状图与缩放
+chart_dense: 1 万点曲线图与缩放
 chart_other: 其他
 statistic_page: Statistic 统计值
 skeleton_page: Skeleton 骨架屏
