@@ -18,7 +18,7 @@ use gpui::{
 
 use crate::{
     Button, ButtonSize, ButtonType, Icon, Locale, PopupPlacement, Theme, Tooltip, TooltipEffect,
-    el_button, el_icon,
+    el_button, el_component_icon,
 };
 
 /// Dropdown activation method.
@@ -841,7 +841,7 @@ impl RenderOnce for Dropdown {
                         Arc::new(self.id.clone()),
                         "caret".into(),
                     ))
-                    .icon(el_icon("arrow-down").size(14.))
+                    .icon(el_component_icon("arrow-down").size(14.))
                     .accessibility_label(locale.dropdown_toggle())
                     .disabled(self.disabled),
                 self.size,

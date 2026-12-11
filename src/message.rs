@@ -21,7 +21,7 @@ use gpui::{
     Window, deferred, div, prelude::*, px, rgb,
 };
 
-use crate::{FeedbackType, Locale, Theme, el_button, el_icon, layers};
+use crate::{FeedbackType, Locale, Theme, el_button, el_component_icon, layers};
 
 /// Message placement relative to the window.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -449,7 +449,7 @@ impl RenderOnce for MessageStack {
                             })
                         }
                     })
-                    .child(el_icon(options.kind.icon()).size(16.))
+                    .child(el_component_icon(options.kind.icon()).size(16.))
                     .child(
                         div()
                             .debug_selector(|| "message-text".into())
@@ -474,7 +474,7 @@ impl RenderOnce for MessageStack {
                                     ))
                                     .text()
                                     .small()
-                                    .icon(el_icon("close").size(16.))
+                                    .icon(el_component_icon("close").size(16.))
                                     .accessibility_label(locale.tag_close())
                                     .onclick({
                                         let state = self.state.clone();

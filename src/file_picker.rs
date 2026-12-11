@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use crate::{
-    DialogWindowState, Locale, Theme, el_button, el_dialog, el_dialog_window, el_icon, el_input,
+    DialogWindowState, Locale, Theme, el_button, el_dialog, el_dialog_window, el_component_icon, el_input,
     theme::Fill,
 };
 
@@ -543,7 +543,7 @@ impl Render for FilePickerDialog {
             .id("file-picker-up")
             .text()
             .circle()
-            .icon(el_icon("ArrowUp"))
+            .icon(el_component_icon("ArrowUp"))
             .accessibility_label(locale.file_picker_up())
             .onclick(cx.listener(|this, _, _, cx| this.go_up(cx)));
         let search = el_button()
@@ -551,7 +551,7 @@ impl Render for FilePickerDialog {
             .text()
             .circle()
             .when(self.search_open, |button| button.primary())
-            .icon(el_icon("Search"))
+            .icon(el_component_icon("Search"))
             .accessibility_label(locale.file_picker_search())
             .onclick(cx.listener(|this, _, _, cx| this.toggle_search(cx)));
         let search_panel = self.search_open.then(|| {
@@ -622,7 +622,7 @@ impl Render for FilePickerDialog {
                     .when(active, |el| el.bg(selected_bg))
                     .hover(move |style| style.bg(hover))
                     .child(
-                        el_icon("Folder")
+                        el_component_icon("Folder")
                             .size(14.)
                             .color(if active { accent } else { muted }),
                     )
@@ -699,7 +699,7 @@ impl Render for FilePickerDialog {
                     .when(row_selected, |el| el.bg(selected_bg))
                     .hover(move |style| style.bg(hover))
                     .child(
-                        el_icon(if entry.is_dir { "Folder" } else { "Document" })
+                        el_component_icon(if entry.is_dir { "Folder" } else { "Document" })
                             .size(14.)
                             .color(if entry.is_dir { accent } else { text }),
                     )
@@ -713,7 +713,7 @@ impl Render for FilePickerDialog {
                             .child(entry.name.clone()),
                     )
                     .when(entry.is_dir, |el| {
-                        el.child(el_icon("ArrowRight").size(12.).color(muted))
+                        el.child(el_component_icon("ArrowRight").size(12.).color(muted))
                     })
                     .on_click(move |event, window, cx| {
                         view.update(cx, |this, cx| {
@@ -1160,7 +1160,7 @@ impl RenderOnce for FilePicker {
             .label(label)
             .disabled(self.disabled)
             .loading(self.loading)
-            .icon(el_icon(if self.mode == FilePickerMode::Directories {
+            .icon(el_component_icon(if self.mode == FilePickerMode::Directories {
                 "Folder"
             } else {
                 "Document"

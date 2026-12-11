@@ -65,6 +65,7 @@ const ALL_SECTIONS: [&str; 41] = [
 #[gpui::test]
 #[ignore = "timing probe, run with --release --ignored"]
 fn perf_draw(cx: &mut gpui::TestAppContext) {
+    catalog::register_for_test();
     for (label, expanded) in [
         ("default", HashSet::default()),
         ("all-expanded", HashSet::from(ALL_SECTIONS)),
@@ -73,6 +74,7 @@ fn perf_draw(cx: &mut gpui::TestAppContext) {
             let expanded = expanded.clone();
             let window = cx.add_window(move |_, cx| {
                 Locale::English.set(cx);
+                catalog::PACK.set(cx);
                 cx.set_reduce_motion(true);
                 let gallery = Gallery {
                     page,

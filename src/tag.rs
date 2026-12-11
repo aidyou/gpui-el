@@ -9,7 +9,7 @@ use gpui::{
     SharedString, Window, div, prelude::*, px, rgb, rgba,
 };
 
-use crate::{Locale, Theme, icon::Icon, tokens};
+use crate::{Locale, Theme, tokens};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App)>;
@@ -423,7 +423,7 @@ fn close_button(
         .size(px(metrics.icon_size.max(20.)))
         .rounded_full()
         .text_color(rgb(palette.text))
-        .child(Icon::named("close").size(metrics.close_icon))
+        .child(crate::el_component_icon("close").size(metrics.close_icon))
         .hover(move |style| style.text_color(on_brand).bg(rgb(palette.close_hover_bg)))
         .focus_visible(move |style| {
             style.shadow(vec![gpui::BoxShadow {

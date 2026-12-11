@@ -1,7 +1,7 @@
 use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{Icon, IconPack, Locale, el_button, el_space, el_titlebar, tokens};
+use gpui_el::{Icon, Locale, el_button, el_space, el_titlebar, tokens};
 
-use crate::{Gallery, copy::Copy, dark_shell};
+use crate::{Gallery, catalog, copy::Copy, dark_shell};
 
 impl Gallery {
     pub(crate) fn titlebar(&self, s: &'static Copy, cx: &Context<Self>, locale: Locale) -> Div {
@@ -11,7 +11,7 @@ impl Gallery {
                 .text()
                 .circle()
                 .font_size(15.0)
-                .icon(Icon::from_pack(IconPack::ElementPlus, name).size(16.))
+                .icon(catalog::icon(name).size(16.))
                 .accessibility_label(label)
                 .when(show_tooltip, |el| el.tooltip(label))
         };

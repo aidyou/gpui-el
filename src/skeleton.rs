@@ -12,7 +12,7 @@ use gpui::{
     prelude::*, px, relative, rgb,
 };
 
-use crate::{Locale, Theme, el_icon, tokens};
+use crate::{Locale, Theme, el_component_icon, tokens};
 
 type Template = Rc<dyn Fn(usize) -> AnyElement>;
 
@@ -364,7 +364,7 @@ impl RenderOnce for SkeletonItem {
                 .items_center()
                 .justify_center()
                 .text_color(rgb(theme.secondary_text()))
-                .child(el_icon("picture").size(32.));
+                .child(el_component_icon("picture").size(32.));
         }
         root
     }

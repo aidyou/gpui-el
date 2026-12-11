@@ -27,7 +27,7 @@ use gpui::{
     RenderOnce, SharedString, Task, TextAlign, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{FormHandle, FormValidateTrigger, Icon, InputSize, Locale, Theme, el_icon, el_input};
+use crate::{FormHandle, FormValidateTrigger, Icon, InputSize, Locale, Theme, el_component_icon, el_input};
 
 const MIN_SAFE_INTEGER: f64 = -9_007_199_254_740_991.;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.;
@@ -1053,14 +1053,14 @@ impl RenderOnce for InputNumber {
         let mut controls_vec = Vec::new();
         if controls {
             let decrease_icon = decrease_icon.unwrap_or_else(|| {
-                el_icon(if controls_right {
+                el_component_icon(if controls_right {
                     "arrow-down"
                 } else {
                     "minus"
                 })
             });
             let increase_icon = increase_icon
-                .unwrap_or_else(|| el_icon(if controls_right { "arrow-up" } else { "plus" }));
+                .unwrap_or_else(|| el_component_icon(if controls_right { "arrow-up" } else { "plus" }));
             controls_vec.push(
                 control(
                     -1,

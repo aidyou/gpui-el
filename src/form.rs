@@ -25,7 +25,7 @@ use gpui::{
     SharedString, Window, canvas, div, prelude::*, px, rgb,
 };
 
-use crate::{Locale, Theme, el_button, el_icon};
+use crate::{Locale, Theme, el_button, el_component_icon};
 
 /// String-valued form model.
 pub type FormModel = BTreeMap<SharedString, SharedString>;
@@ -905,7 +905,7 @@ impl RenderOnce for FormItem {
                     .text_size(px(12.))
                     .text_color(danger)
                     .when(status_icon, |el| {
-                        el.child(el_icon("circle-close").size(12.))
+                        el.child(el_component_icon("circle-close").size(12.))
                     })
                     .child(error),
             );
@@ -917,7 +917,7 @@ impl RenderOnce for FormItem {
                     .gap(px(4.))
                     .text_size(px(12.))
                     .text_color(success)
-                    .child(el_icon("circle-check").size(12.)),
+                    .child(el_component_icon("circle-check").size(12.)),
             );
         }
         let mut item = div()
@@ -953,7 +953,7 @@ impl RenderOnce for FormItem {
                         .text_size(px(12.))
                         .text_color(danger)
                         .when(status_icon, |el| {
-                            el.child(el_icon("circle-close").size(12.))
+                            el.child(el_component_icon("circle-close").size(12.))
                         })
                         .child(error),
                 );

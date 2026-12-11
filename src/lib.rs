@@ -43,6 +43,11 @@
 //! `register_icon_font_pack` with `IconPack::CustomFont` for an application
 //! icon font, and `register_icon_font` with `Icon::from_font` for one glyph.
 //!
+//! Built-in component glyphs (dropdown indicators, steppers, tree expanders)
+//! always render from the bundled component pack, so they look the same with
+//! or without the `icons-element-plus` feature and never change with the
+//! application pack preference.
+//!
 //! A Link reports activation through `onclick` and optionally opens an URL
 //! through the platform handler:
 //!
@@ -351,6 +356,7 @@ pub use grid::{Col, ColSpec, Row, RowAlign, RowJustify, el_col, el_row};
 pub use icon::{
     Icon, IconPack, el_icon, register_icon_font, register_icon_font_pack, register_icon_pack,
 };
+pub(crate) use icon::el_component_icon;
 pub use image::{Image, ImageFit, el_image};
 pub use infinite_scroll::{InfiniteScroll, el_infinite_scroll};
 pub use input::{Input, InputRadius, InputSize, InputState, el_input};

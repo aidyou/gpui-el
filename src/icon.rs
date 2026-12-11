@@ -17,6 +17,16 @@ include!(concat!(env!("OUT_DIR"), "/element_plus_icons.rs"));
 #[cfg(not(feature = "icons-element-plus"))]
 static ELEMENT_PLUS: &[(&str, &[u8])] = &[];
 
+include!("icons/phosphor.rs");
+
+fn component_icon(name: &str) -> Option<&'static [u8]> {
+    COMPONENT_ICONS
+        .binary_search_by_key(&name, |(key, _)| *key)
+        .ok()
+        .and_then(|i| COMPONENT_ICONS.get(i))
+        .map(|(_, bytes)| *bytes)
+}
+
 type CustomCatalog = BTreeMap<&'static str, &'static [u8]>;
 static CUSTOM_ICONS: OnceLock<CustomCatalog> = OnceLock::new();
 
@@ -110,6 +120,15 @@ pub fn register_icon_font_pack(
 /// component names (`ArrowDown`) and upstream kebab-case names (`arrow-down`).
 pub fn el_icon(name: impl Into<SharedString>) -> Icon {
     Icon::named(name)
+}
+
+/// Creates a named icon from the bundled component pack only, ignoring the
+/// application-wide pack preference. gpui-el's own components use this for
+/// their built-in glyphs so their look is identical with and without the
+/// `icons-element-plus` feature and regardless of any registered application
+/// pack; applications use [`el_icon`] for pack-driven resolution.
+pub(crate) fn el_component_icon(name: impl Into<SharedString>) -> Icon {
+    Icon::with_source(Source::Component(normalized_name(name.into())))
 }
 
 fn normalized_name(name: SharedString) -> SharedString {
@@ -251,6 +270,11 @@ fn registered_font_bytes(family: &str) -> Option<&'static [u8]> {
 enum Source {
     Glyph(char, Option<SharedString>),
     Named(SharedString, Option<IconPack>),
+    /// A name resolved from the bundled component pack only, ignoring the
+    /// application-wide pack preference. Library components use this variant
+    /// so their built-in glyphs never change with the `icons-element-plus`
+    /// feature or a registered application pack.
+    Component(SharedString),
     Svg(&'static [u8]),
 }
 
@@ -289,9 +313,11 @@ impl Icon {
         Self::with_source(Source::Glyph(glyph, Some(family.into())))
     }
 
-    /// Resolves a kebab-case name using the app preference, then Element Plus.
-    /// Custom font names resolve to their registered glyph; an unknown name
-    /// reserves space without drawing a glyph.
+    /// Resolves a kebab-case name through the application-wide pack
+    /// preference, falling back to the bundled component icons and then to
+    /// Element Plus for names outside the bundle. An unknown name reserves
+    /// space without drawing a glyph. Library components that need a stable
+    /// built-in glyph use [`el_component_icon`] instead.
     pub fn named(name: impl Into<SharedString>) -> Self {
         Self::with_source(Source::Named(normalized_name(name.into()), None))
     }
@@ -361,23 +387,31 @@ impl Icon {
 
 fn resolve_named(name: &str, explicit: Option<IconPack>, cx: &App) -> Option<Source> {
     let pack = explicit.unwrap_or_else(|| IconPack::current(cx));
+    // The bundled Phosphor component icons are the always-available floor:
+    // apps that prefer Element Plus keep its look when the feature is on, and
+    // custom packs fall back to the bundle instead of depending on it.
     let source = match pack {
-        IconPack::ElementPlus => element_plus(name).map(Source::Svg),
+        IconPack::ElementPlus => element_plus(name)
+            .or_else(|| component_icon(name))
+            .map(Source::Svg),
         IconPack::Custom => CUSTOM_ICONS
             .get()
             .and_then(|icons| icons.get(name).copied())
+            .or_else(|| component_icon(name))
             .map(Source::Svg),
         IconPack::CustomFont => CUSTOM_FONT.get().and_then(|pack| {
             pack.glyphs
                 .get(name)
                 .copied()
                 .map(|glyph| Source::Glyph(glyph, Some(pack.family.clone())))
+                .or_else(|| component_icon(name).map(Source::Svg))
         }),
     };
     if source.is_some() {
         return source;
     }
-    // Keep the built-in component icons visible when a custom pack omits them.
+    // Names outside the component catalog still fall back to Element Plus
+    // when the bundled set is available.
     if explicit.is_none() && pack != IconPack::ElementPlus {
         return element_plus(name).map(Source::Svg);
     }
@@ -536,6 +570,7 @@ impl RenderOnce for Icon {
         let color = self.color.unwrap_or(inherited.color);
         let source = match self.source {
             Source::Named(name, pack) => resolve_named(&name, pack, cx),
+            Source::Component(name) => component_icon(&name).map(Source::Svg),
             source => Some(source),
         };
         match source {
@@ -622,7 +657,42 @@ mod tests {
                 ));
             }
             assert!(resolve_named("not-an-icon", None, cx).is_none());
+            // Component icons resolve even without the icons-element-plus feature.
+            assert!(matches!(resolve_named("plus", None, cx), Some(Source::Svg(_))));
+            assert!(matches!(resolve_named("close", None, cx), Some(Source::Svg(_))));
         });
+    }
+
+    #[test]
+    fn component_icons_resolve_without_element_plus() {
+        assert!(!COMPONENT_ICONS.is_empty());
+        let keys: Vec<&str> = COMPONENT_ICONS.iter().map(|(key, _)| *key).collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        assert_eq!(keys, sorted, "COMPONENT_ICONS must stay sorted for binary search");
+        for (key, bytes) in COMPONENT_ICONS {
+            assert!(!bytes.is_empty(), "{key} bundles empty SVG data");
+            assert_eq!(component_icon(key), Some(*bytes), "{key} cannot be resolved");
+            assert!(
+                String::from_utf8_lossy(bytes).contains("<svg"),
+                "{key} is not an SVG"
+            );
+        }
+        assert!(component_icon("not-an-icon").is_none());
+    }
+
+    #[test]
+    fn component_icons_ignore_the_pack_preference() {
+        let icon = el_component_icon("ArrowDown");
+        assert!(matches!(
+            &icon.source,
+            Source::Component(name) if name.as_ref() == "arrow-down"
+        ));
+        // The bundled glyph stays the Phosphor chevron even when the Element
+        // Plus catalog would also answer the name.
+        assert!(component_icon("arrow-down").is_some());
+        #[cfg(feature = "icons-element-plus")]
+        assert_ne!(component_icon("arrow-down"), element_plus("arrow-down"));
     }
 
     #[test]

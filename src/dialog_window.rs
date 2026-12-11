@@ -33,7 +33,7 @@ use gpui::{
 };
 
 use crate::{
-    Error, Locale, Result, Theme, el_button, el_icon, el_titlebar, el_window_frame, tokens,
+    Error, Locale, Result, Theme, el_button, el_component_icon, el_titlebar, el_window_frame, tokens,
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -585,7 +585,7 @@ impl Render for DialogWindowView {
                                     .text()
                                     .circle()
                                     .font_size(14.)
-                                    .icon(el_icon("Close").size(14.))
+                                    .icon(el_component_icon("Close").size(14.))
                                     .accessibility_label(locale.tag_close())
                                     .onclick(move |_, window, cx| {
                                         close_view.update(cx, |view, cx| {

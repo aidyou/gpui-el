@@ -1,8 +1,8 @@
 use gpui::{Context, prelude::*, rgb};
-use gpui_el::{Icon, RateSize, Space, el_button, el_icon, el_rate};
+use gpui_el::{RateSize, Space, el_button, el_icon, el_rate};
 
 use crate::{
-    Gallery,
+    Gallery, catalog,
     copy::Copy,
     demo::{row, stack},
 };
@@ -91,13 +91,8 @@ impl Gallery {
         let icons = row().child(
             rate(5, "rate-icons".into(), self.rate.icons)
                 .void_color(rgb(0xcdd0d6))
-                .icon(
-                    Icon::from_pack(gpui_el::IconPack::ElementPlus, "StarFilled")
-                        .color(rgb(0xf7ba2a)),
-                )
-                .void_icon(
-                    Icon::from_pack(gpui_el::IconPack::ElementPlus, "Star").color(rgb(0x909399)),
-                ),
+                .icon(catalog::icon("StarFilled").color(rgb(0xf7ba2a)))
+                .void_icon(catalog::icon("Star").color(rgb(0x909399))),
         );
         let readonly = row()
             .child(
@@ -174,8 +169,8 @@ el_rate().colors([rgb(0xf56c6c), rgb(0xe6a23c), rgb(0x67c23a)]);"#,
                 "rate-icons",
                 &s.rate_icons,
                 r#"el_rate()
-    .icon(Icon::from_pack(IconPack::ElementPlus, "StarFilled").color(rgb(0xf7ba2a)))
-    .void_icon(Icon::from_pack(IconPack::ElementPlus, "Star").color(rgb(0x909399)));"#,
+    .icon(el_icon("StarFilled").color(rgb(0xf7ba2a)))
+    .void_icon(el_icon("Star").color(rgb(0x909399)));"#,
                 icons.into_any_element(),
             ))
             .child(section(

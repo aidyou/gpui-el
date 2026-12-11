@@ -1,7 +1,7 @@
 use gpui::{Context, div, prelude::*, px, rgb};
-use gpui_el::{Icon, IconPack, LoadingMotion, LoadingSpinner, Space, el_button, el_loading};
+use gpui_el::{Icon, LoadingMotion, LoadingSpinner, Space, el_button, el_loading};
 
-use crate::{Gallery, copy::Copy, demo::stack};
+use crate::{Gallery, catalog, copy::Copy, demo::stack};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -48,9 +48,10 @@ el_loading().id("dots-mask").active(masked)
     .mask_opacity(0.4)
     .child("Graduated dots · accelerating rotation · text to the right");
 
+// With the SVG registered in the custom pack:
 el_loading().id("custom-icon-mask").active(masked)
     .h_text("Loading data")
-    .loading_icon(Icon::from_pack(IconPack::ElementPlus, "RefreshRight").size(28.))
+    .loading_icon(Icon::from_pack(IconPack::Custom, "RefreshRight").size(28.))
     .mask_opacity(0.)
     .child("Custom rotating SVG · transparent mask");
 
@@ -109,9 +110,7 @@ el_loading().id("font-icon-mask").active(masked)
                         .id("custom-icon-mask")
                         .h_text(s.loading_text.as_str())
                         .active(self.loading.masked)
-                        .loading_icon(
-                            Icon::from_pack(IconPack::ElementPlus, "RefreshRight").size(28.),
-                        )
+                        .loading_icon(catalog::icon("RefreshRight").size(28.))
                         .mask_opacity(0.)
                         .child(panel(s.loading_clear.as_str())),
                 )

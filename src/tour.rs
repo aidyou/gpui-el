@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::{
-    Locale, PopupPlacement, Theme, dialog::cycle_focus, el_button, el_icon, popup, tokens,
+    Locale, PopupPlacement, Theme, dialog::cycle_focus, el_button, el_component_icon, popup, tokens,
 };
 
 type Target = Rc<dyn Fn(&Window) -> Option<Bounds<Pixels>>>;
@@ -502,7 +502,7 @@ impl RenderOnce for Tour {
                             cx.stop_propagation();
                         }
                     })
-                    .child(el_icon("close").size(16.)),
+                    .child(el_component_icon("close").size(16.)),
             );
         }
         card = card.child(

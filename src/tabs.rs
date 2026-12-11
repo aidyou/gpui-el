@@ -13,7 +13,7 @@ use gpui::{
     ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Locale, Theme, el_icon};
+use crate::{Locale, Theme, el_component_icon};
 
 /// Desktop tab metrics, aligned with the 32 px default control height used by
 /// buttons and inputs. Web tabs at 40 px read as oversized on desktop.
@@ -107,7 +107,7 @@ fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
     } else {
         element = element.opacity(0.35);
     }
-    element.child(el_icon(icon).size(16.))
+    element.child(el_component_icon(icon).size(16.))
 }
 
 /// A tab name, matching Element Plus string/number pane names.
@@ -1097,7 +1097,7 @@ impl RenderOnce for Tabs {
                             }
                             cx.stop_propagation();
                         })
-                        .child(el_icon("close").size(12.)),
+                        .child(el_component_icon("close").size(12.)),
                 );
             }
             let measure_state = state.clone();
@@ -1155,7 +1155,7 @@ impl RenderOnce for Tabs {
                             }
                         }
                     })
-                    .child(el_icon("plus").size(12.)),
+                    .child(el_component_icon("plus").size(12.)),
             );
         }
         let nav_measure_state = state.clone();

@@ -17,7 +17,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use crate::{Direction, Theme, icon::Icon, theme::Fill, tokens};
+use crate::{Direction, Theme, theme::Fill, tokens};
 
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App)>;
 type DoubleClickHandler = Box<dyn Fn(&mut Window, &mut App)>;
@@ -337,7 +337,7 @@ impl RenderOnce for Checkbox {
                 .bg(icon)
                 .into_any_element()
         } else if self.checked {
-            Icon::from_pack(crate::IconPack::ElementPlus, "Check")
+            crate::el_component_icon("check")
                 .size(box_size - 4.)
                 .color(icon)
                 .into_any_element()

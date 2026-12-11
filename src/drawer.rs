@@ -25,7 +25,7 @@ use gpui::{
     WeakFocusHandle, Window, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Locale, Theme, el_button, el_icon, layers, motion};
+use crate::{Locale, Theme, el_button, el_component_icon, layers, motion};
 
 type DrawerCloseFuture = Pin<Box<dyn Future<Output = bool>>>;
 type AsyncBeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> DrawerCloseFuture>;
@@ -986,7 +986,7 @@ impl RenderOnce for Drawer {
                         .id(ElementId::NamedChild(Arc::new(id.clone()), "close".into()))
                         .text()
                         .small()
-                        .icon(el_icon("close").size(20.))
+                        .icon(el_component_icon("close").size(20.))
                         .accessibility_label(locale.tag_close())
                         .onclick({
                             let close = close.clone();

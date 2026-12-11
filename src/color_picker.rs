@@ -18,7 +18,7 @@ use gpui::{
     div, point, prelude::*, px, rgb,
 };
 
-use crate::{InputSize, Locale, Theme, el_button, el_icon, el_input, layers};
+use crate::{InputSize, Locale, Theme, el_button, el_component_icon, el_input, layers};
 
 /// Output format for committed ColorPicker values.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1084,7 +1084,7 @@ impl RenderOnce for ColorPicker {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(el_icon("arrow-down").size(12.).color(rgb(0xffffff))),
+                            .child(el_component_icon("arrow-down").size(12.).color(rgb(0xffffff))),
                     ),
             );
         } else {
@@ -1095,7 +1095,7 @@ impl RenderOnce for ColorPicker {
                     .items_center()
                     .justify_center()
                     .text_color(rgb(theme.secondary_text()))
-                    .child(el_icon("close").size(12.)),
+                    .child(el_component_icon("close").size(12.)),
             );
         }
         let measure_trigger = state.clone();

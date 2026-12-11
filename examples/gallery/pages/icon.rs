@@ -1,9 +1,7 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{AppContext, ClipboardItem, Context, Entity, SharedString, Window, div, prelude::*, px};
-use gpui_el::{
-    IconPack, Locale, SelectOption, SelectValue, Space, el_pagination, el_select, tokens,
-};
+use gpui_el::{Locale, SelectOption, SelectValue, Space, el_pagination, el_select, tokens};
 
 use crate::{
     Gallery, catalog,
@@ -23,27 +21,25 @@ pub(crate) struct State {
 }
 
 struct Results {
-    pack: IconPack,
     category: SharedString,
     query: String,
     names: Rc<[&'static str]>,
 }
 
 impl State {
-    fn select_results(&mut self, pack: IconPack, query: String) -> Rc<[&'static str]> {
+    fn select_results(&mut self, query: String) -> Rc<[&'static str]> {
         if let Some(results) = &self.results
-            && results.pack == pack
             && results.category == self.category
             && results.query == query
         {
             return Rc::clone(&results.names);
         }
         let names = if self.category.is_empty() {
-            pack.names()
+            catalog::names()
                 .filter(|name| catalog::matches(name, &query))
                 .collect()
         } else {
-            catalog::groups(pack)
+            catalog::groups()
                 .iter()
                 .find(|group| group.en == self.category.as_ref())
                 .into_iter()
@@ -54,7 +50,6 @@ impl State {
         self.page = 1;
         self.copied = None;
         self.results = Some(Results {
-            pack,
             category: self.category.clone(),
             query,
             names: Rc::clone(&names),
@@ -76,7 +71,6 @@ impl Gallery {
         s: &'static Copy,
         cx: &mut Context<Self>,
     ) -> Space {
-        let pack = IconPack::current(cx);
         let locale = Locale::current(cx);
         let input = self
             .icon
@@ -94,14 +88,14 @@ impl Gallery {
             });
         }
         let query = input.read(cx).query();
-        let groups = catalog::groups(pack);
+        let groups = catalog::groups();
         if !groups
             .iter()
             .any(|group| group.en == self.icon.category.as_ref())
         {
             self.icon.category = SharedString::default();
         }
-        let names = self.icon.select_results(pack, query);
+        let names = self.icon.select_results(query);
         let count = names.len();
         let width = f32::from(window.viewport_size().width);
         let metrics = GridMetrics::for_viewport(width);
@@ -159,12 +153,11 @@ impl Gallery {
             });
         let grid = IconGrid::new(
             "icon-results",
-            pack,
             names,
             range,
             metrics,
             move |name, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(catalog::snippet(pack, name)));
+                cx.write_to_clipboard(ClipboardItem::new_string(catalog::snippet(name)));
                 let _ = view.update(cx, |this, cx| {
                     this.icon.copied = Some(name);
                     cx.notify();
@@ -218,13 +211,13 @@ impl Gallery {
                         .child(pager),
                 )
             });
-        let sample_name = pack.names().next().unwrap_or("Plus");
+        let sample_name = catalog::names().next().unwrap_or("Plus");
         stack(tokens::spacing::DEFAULT)
             .child(self.section(
                 cx,
                 "icon-catalog",
                 &s.named_icons,
-                || catalog::snippet(pack, sample_name),
+                || catalog::snippet(sample_name),
                 catalog,
             ))
             .child(self.section(
@@ -232,9 +225,10 @@ impl Gallery {
                 "icon-explicit",
                 &s.specific_icons,
                 || {
-                    r#"el_space()
+                    r#"// Register APP_ICONS first when using a custom SVG pack.
+el_space()
     .child(el_icon("Plus").size(24.))
-    .child(Icon::from_pack(IconPack::ElementPlus, "Plus").size(24.));
+    .child(Icon::from_pack(IconPack::Custom, "Plus").size(24.));
 // Custom SVG: register_icon_pack(APP_ICONS); IconPack::Custom.set(cx); el_icon("app-icon")
 // Icon font: register_icon_font(cx, APP_FONT); register_icon_font_pack("App Icons", APP_GLYPHS);
 //            IconPack::CustomFont.set(cx); el_icon("app-chat")"#
@@ -255,10 +249,15 @@ mod tests {
 
     #[gpui::test]
     fn gallery_element_plus_searches_copies_and_uses_the_keyboard(cx: &mut gpui::TestAppContext) {
+        catalog::register_for_test();
+        assert_eq!(
+            catalog::PACK.names().collect::<Vec<_>>(),
+            catalog::names().collect::<Vec<_>>()
+        );
         let (gallery, view) = cx.add_window_view(|_, cx| {
             cx.set_reduce_motion(true);
             Locale::English.set(cx);
-            IconPack::ElementPlus.set(cx);
+            catalog::PACK.set(cx);
             Gallery {
                 page: crate::Page::Icon,
                 ..Gallery::default()
@@ -266,15 +265,11 @@ mod tests {
         });
         view.simulate_resize(gpui::size(px(1040.), px(1000.)));
         view.update(|window, cx| window.draw(cx).clear(cx));
-        let first_name = IconPack::ElementPlus
-            .names()
-            .next()
-            .expect("Element Plus icons");
+        let first_name = catalog::names().next().expect("embedded gallery icons");
         let first_selector = Box::leak(format!("icon-grid-cell-{first_name}").into_boxed_str());
         assert!(view.debug_bounds(first_selector).is_some());
 
-        let results: Vec<_> = IconPack::ElementPlus
-            .names()
+        let results: Vec<_> = catalog::names()
             .filter(|name| catalog::matches(name, "arrow"))
             .take(2)
             .collect();
@@ -311,7 +306,7 @@ mod tests {
     fn pagination_never_drops_or_pads_results() {
         for width in [400., 768., 992., 1200., 1201.] {
             let size = GridMetrics::for_viewport(width).page_size();
-            let total = IconPack::ElementPlus.names().count();
+            let total = catalog::names().count();
             let all: Vec<_> = (1..=total.div_ceil(size))
                 .flat_map(|page| page_range(total, size, page).1)
                 .collect();
@@ -325,23 +320,19 @@ mod tests {
     #[test]
     fn results_include_all_categories_and_reset_page_on_filter_changes() {
         let mut state = State::default();
-        let pack = IconPack::ElementPlus;
         assert_eq!(
-            state.select_results(pack, String::new()).len(),
-            pack.names().count()
+            state.select_results(String::new()).len(),
+            catalog::names().count()
         );
         state.page = 2;
-        let first = state.select_results(pack, String::new());
+        let first = state.select_results(String::new());
         assert_eq!(state.page, 2);
-        assert!(Rc::ptr_eq(
-            &first,
-            &state.select_results(pack, String::new())
-        ));
+        assert!(Rc::ptr_eq(&first, &state.select_results(String::new())));
         state.category = "Arrow".into();
-        let filtered = state.select_results(pack, "arrowdown".into());
+        let filtered = state.select_results("arrowdown".into());
         assert!(!filtered.is_empty());
         assert!(filtered.iter().all(|name| name.contains("arrow")));
         assert_eq!(state.page, 1);
-        assert!(state.select_results(pack, "nonexistent".into()).is_empty());
+        assert!(state.select_results("nonexistent".into()).is_empty());
     }
 }

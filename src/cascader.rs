@@ -16,7 +16,7 @@ use gpui::{
     anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{InputSize, Locale, Theme, el_icon, el_input, layers};
+use crate::{InputSize, Locale, Theme, el_component_icon, el_input, layers};
 
 /// One node in a Cascader tree.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -884,7 +884,7 @@ impl RenderOnce for Cascader {
                     .items_center()
                     .text_color(rgb(theme.disabled_text()))
                     .child(
-                        el_icon("arrow-down")
+                        el_component_icon("arrow-down")
                             .size(size.font_size())
                             .rotate(if open { std::f32::consts::PI } else { 0. }),
                     ),
@@ -1103,7 +1103,7 @@ impl RenderOnce for Cascader {
                             });
                         if !node.children.is_empty() || (lazy && !node.leaf) {
                             row = row.child(div().flex_1()).child(
-                                el_icon("arrow-right")
+                                el_component_icon("arrow-right")
                                     .size(12.)
                                     .color(rgb(theme.secondary_text())),
                             );
@@ -1113,7 +1113,7 @@ impl RenderOnce for Cascader {
                                     .flex_1()
                                     .flex()
                                     .justify_end()
-                                    .child(el_icon("check").size(12.)),
+                                    .child(el_component_icon("check").size(12.)),
                             );
                         }
                         row = row.on_click({

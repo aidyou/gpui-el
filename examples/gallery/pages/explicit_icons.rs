@@ -1,10 +1,10 @@
 use gpui::prelude::*;
-use gpui_el::{Icon, IconPack, Space, el_icon};
+use gpui_el::{Space, el_icon};
 
-use crate::demo::row;
+use crate::{catalog, demo::row};
 
 pub(super) fn explicit_icons() -> Space {
     row()
         .child(el_icon("Plus").size(24.))
-        .child(Icon::from_pack(IconPack::ElementPlus, "Plus").size(24.))
+        .child(catalog::icon("Plus").size(24.))
 }

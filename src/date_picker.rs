@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use crate::{
-    Icon, InputSize, Locale, Theme, TimeFormat, el_button, el_icon, el_input, el_time_picker,
+    Icon, InputSize, Locale, Theme, TimeFormat, el_button, el_component_icon, el_input, el_time_picker,
     layers,
 };
 
@@ -1739,7 +1739,7 @@ fn render_range_control(
                 .justify_center()
                 .role(gpui::Role::Button)
                 .aria_label(locale.input_clear())
-                .child(el_icon("circle-close").size(size.font_size()))
+                .child(el_component_icon("circle-close").size(size.font_size()))
                 .text_color(rgb(theme.disabled_text()))
                 .hover(|style| style.text_color(rgb(theme.secondary_text())))
                 .when(!show_clear, |el| el.opacity(0.))
@@ -1758,7 +1758,7 @@ fn render_range_control(
                 .items_center()
                 .text_color(rgb(theme.disabled_text()))
                 .child(
-                    el_icon("arrow-down")
+                    el_component_icon("arrow-down")
                         .size(size.font_size())
                         .rotate(if open { std::f32::consts::PI } else { 0. }),
                 ),
@@ -1918,7 +1918,7 @@ impl RenderOnce for DatePicker {
             .unwrap_or_else(|| state.read(cx).display_value(locale));
         let theme = Theme::current(cx);
         let placeholder = placeholder.unwrap_or_else(|| state.read(cx).placeholder(locale));
-        let prefix = prefix_icon.unwrap_or_else(|| el_icon("calendar"));
+        let prefix = prefix_icon.unwrap_or_else(|| el_component_icon("calendar"));
         let mut input = el_input()
             .id(ElementId::NamedChild(Arc::new(id.clone()), "input".into()))
             .value(display)
@@ -1935,7 +1935,7 @@ impl RenderOnce for DatePicker {
                     .items_center()
                     .text_color(rgb(theme.disabled_text()))
                     .child(
-                        el_icon("arrow-down")
+                        el_component_icon("arrow-down")
                             .size(size.font_size())
                             .rotate(if open { std::f32::consts::PI } else { 0. }),
                     ),
@@ -2714,7 +2714,7 @@ fn nav_button(
         .rounded(px(4.))
         .text_color(rgb(theme.regular_text()))
         .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
-        .child(el_icon(icon).size(14.))
+        .child(el_component_icon(icon).size(14.))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             on_click(window, cx);

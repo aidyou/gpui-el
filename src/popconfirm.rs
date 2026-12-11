@@ -19,7 +19,7 @@ use gpui::{
 
 use crate::{
     Button, ButtonType, Locale, PopupPlacement, Theme, Tooltip, TooltipEffect, TooltipTrigger,
-    el_button, el_icon,
+    el_button, el_component_icon,
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -273,7 +273,7 @@ impl RenderOnce for Popconfirm {
         if !self.hide_icon {
             let warning = theme.colors().warning;
             main = main.child(
-                el_icon("question-filled")
+                el_component_icon("question-filled")
                     .size(20.)
                     .color(self.icon_color.map_or(warning, |color| rgb(color).into())),
             );

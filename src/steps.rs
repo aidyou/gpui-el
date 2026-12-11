@@ -11,7 +11,7 @@ use gpui::{
     App, ElementId, Hsla, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{Icon, Theme, el_icon};
+use crate::{Icon, Theme, el_component_icon};
 
 /// Step completion state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -333,9 +333,9 @@ impl RenderOnce for Steps {
                             .child(if let Some(icon) = item.icon.clone() {
                                 icon.size(18.).into_any_element()
                             } else if status == StepStatus::Success {
-                                el_icon("check").size(14.).into_any_element()
+                                el_component_icon("check").size(14.).into_any_element()
                             } else if status == StepStatus::Error {
-                                el_icon("close").size(14.).into_any_element()
+                                el_component_icon("close").size(14.).into_any_element()
                             } else {
                                 div().into_any_element()
                             }),
@@ -362,7 +362,7 @@ impl RenderOnce for Steps {
                                 div().flex().items_center().justify_center().child(
                                     div()
                                         .text_color(rgb(theme.disabled_text()))
-                                        .child(el_icon("arrow-right").size(14.)),
+                                        .child(el_component_icon("arrow-right").size(14.)),
                                 ),
                             ),
                     );
@@ -445,9 +445,9 @@ impl RenderOnce for Steps {
                 .child(if let Some(icon) = item.icon.clone() {
                     icon.size(24.).into_any_element()
                 } else if status == StepStatus::Success {
-                    el_icon("check").size(14.).into_any_element()
+                    el_component_icon("check").size(14.).into_any_element()
                 } else if status == StepStatus::Error {
-                    el_icon("close").size(14.).into_any_element()
+                    el_component_icon("close").size(14.).into_any_element()
                 } else {
                     div()
                         .text_size(px(14.))

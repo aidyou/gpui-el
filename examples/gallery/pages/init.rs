@@ -6,12 +6,12 @@ use crate::{Gallery, copy::Copy, demo::stack};
 impl Gallery {
     pub(crate) fn initialization(&self, s: &'static Copy, cx: &Context<Self>) -> Space {
         let standard =
-            r#"el_init!(cx, locale: Locale::SimplifiedChinese, icons: IconPack::ElementPlus)?;"#;
-        let custom = r#"el_init!(cx, locale: Locale::English, icons: IconPack::ElementPlus,
-    fonts: [include_bytes!("assets/icons.ttf")])?;
-// Generated SVG bundle:
+            r#"el_init!(cx, locale: Locale::SimplifiedChinese, icons: IconPack::ElementPlus)?;
+// The complete Element Plus library pack is optional (feature: icons-element-plus)."#;
+        let custom = r#"// Register the generated SVG bundle before selecting it:
 register_icon_pack(APP_ICONS)?;
-IconPack::Custom.set(cx);
+el_init!(cx, locale: Locale::English, icons: IconPack::Custom,
+    fonts: [include_bytes!("assets/icons.ttf")])?;
 
 // Named icon font from the same bytes:
 register_icon_font_pack("App Icons", APP_GLYPHS)?;

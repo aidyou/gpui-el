@@ -7,7 +7,7 @@ use gpui::{
     div, prelude::*, px, rgb, size,
 };
 use gpui_el::{
-    Direction, IconPack, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState,
+    Direction, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState,
     Theme, el_container, el_icon, el_init, el_input, el_menu, el_menu_item, el_scrollbar,
     el_splitter, el_splitter_panel, el_sub_menu, el_tag, el_text, el_window_frame, tokens,
 };
@@ -201,10 +201,9 @@ mod nav_icon {
     pub const FORM: &str = "edit-pen";
 }
 
-/// The catalog chrome stays on one pack even when the icon page switches the
-/// application preference, so the group icons never mix stroke and fill styles.
-fn nav_glyph(name: &str) -> gpui_el::Icon {
-    gpui_el::Icon::from_pack(IconPack::ElementPlus, name)
+/// Pin the navigation to the gallery's embedded icon pack.
+fn nav_glyph(name: &'static str) -> gpui_el::Icon {
+    catalog::icon(name)
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -1374,7 +1373,8 @@ fn main() {
     gpui_platform::application()
         .with_assets(GalleryAssets)
         .run(|cx: &mut App| {
-            if let Err(error) = el_init!(cx, locale: Locale::English, icons: IconPack::ElementPlus)
+            if let Err(error) = catalog::register()
+                .and_then(|()| el_init!(cx, locale: Locale::English, icons: catalog::PACK))
             {
                 eprintln!("Could not initialize the gallery: {error}");
                 cx.quit();

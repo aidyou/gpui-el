@@ -9,7 +9,7 @@ use std::{collections::BTreeSet, rc::Rc, str::FromStr, sync::Arc};
 
 use gpui::{AnyElement, App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px, rgb};
 
-use crate::{Locale, SelectOption, SelectValue, Theme, el_icon, el_input, el_select, tokens};
+use crate::{Locale, SelectOption, SelectValue, Theme, el_component_icon, el_input, el_select, tokens};
 
 type ChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type SizeChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -368,7 +368,7 @@ impl RenderOnce for Pagination {
                         .focus_visible(move |style| style.border_color(primary).border_2())
                 })
                 .when(!enabled, |el| el.cursor(gpui::CursorStyle::Arrow))
-                .child(el_icon(if forward { "arrow-right" } else { "arrow-left" }).size(12.));
+                .child(el_component_icon(if forward { "arrow-right" } else { "arrow-left" }).size(12.));
             if enabled {
                 let handler = onchange.clone();
                 el = el.on_click(move |_, window, cx| {

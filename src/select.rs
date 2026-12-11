@@ -34,7 +34,7 @@ use gpui::{
     Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{InputRadius, InputSize, Locale, Theme, el_icon, el_input, layers};
+use crate::{InputRadius, InputSize, Locale, Theme, el_component_icon, el_input, layers};
 
 /// One Select option.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1232,7 +1232,7 @@ impl RenderOnce for Select {
                                 .tab_stop(true)
                                 .aria_label(locale.select_remove())
                                 .role(gpui::Role::Button)
-                                .child(el_icon("close").size(10.))
+                                .child(el_component_icon("close").size(10.))
                                 .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
                                     state.update(cx, |state, cx| {
@@ -1284,7 +1284,7 @@ impl RenderOnce for Select {
                     .items_center()
                     .role(gpui::Role::Button)
                     .aria_label(locale.select_clear())
-                    .child(el_icon("circle-close").size(size.font_size()))
+                    .child(el_component_icon("circle-close").size(size.font_size()))
                     .text_color(icon_color)
                     .hover(|style| style.text_color(rgb(theme.secondary_text())))
                     .on_click({
@@ -1300,7 +1300,7 @@ impl RenderOnce for Select {
         }
         if loading {
             suffix_items.push(
-                el_icon("loading")
+                el_component_icon("loading")
                     .size(size.font_size())
                     .spin(crate::LoadingMotion::Uniform)
                     .into_any_element(),
@@ -1312,7 +1312,7 @@ impl RenderOnce for Select {
                 .flex()
                 .items_center()
                 .child(
-                    el_icon("arrow-down")
+                    el_component_icon("arrow-down")
                         .size(size.font_size())
                         .rotate(if open { std::f32::consts::PI } else { 0. }),
                 )
@@ -1499,7 +1499,7 @@ impl RenderOnce for Select {
                         .text_size(px(14.))
                         .text_color(rgb(theme.secondary_text()))
                         .child(
-                            el_icon("loading")
+                            el_component_icon("loading")
                                 .size(14.)
                                 .spin(crate::LoadingMotion::Uniform),
                         )
@@ -1621,96 +1621,107 @@ impl RenderOnce for Select {
                     // A full multiple select disables unselected rows, the
                     // same way upstream folds `limitReached` into `isDisabled`.
                     let option_unavailable = !props.can_select(option);
-                    let active = state.read(cx).active == Some(active_index);
+                    let ink = if option_unavailable {
+                        rgb(theme.disabled_text()).into()
+                    } else if selected {
+                        selected_text
+                    } else {
+                        rgb(theme.regular_text()).into()
+                    };
+                    let option = option.clone();
+                    let option_render = option_render.clone();
+                    let state = state.clone();
+                    let updates = hover_rows.clone();
                     let option_id = ElementId::NamedChild(
                         Arc::new(id.clone()),
                         format!("option-{}", option_index).into(),
                     );
-                    let mut row = div()
-                        .id(option_id)
-                        .debug_selector(move || format!("select-option-{option_index}"))
-                        .relative()
-                        .role(gpui::Role::ListBoxOption)
-                        .flex_none()
-                        .h(px(row_height))
-                        .flex()
-                        .items_center()
-                        .px(px(8.))
-                        .pr(px(32.))
-                        .text_size(px(14.))
-                        .whitespace_nowrap()
-                        .truncate()
-                        .text_color(if option_unavailable {
-                            rgb(theme.disabled_text()).into()
-                        } else if selected {
-                            selected_text
-                        } else {
-                            rgb(theme.regular_text()).into()
-                        })
-                        .when(selected, |el| el.font_weight(gpui::FontWeight::MEDIUM))
-                        .when(active && !option_unavailable, |el| {
-                            el.bg(option_hover_bg).text_color(option_hover_text)
-                        })
-                        .aria_selected(selected)
-                        .aria_label(option.label.clone())
-                        .child(match option_render.as_ref() {
-                            Some(render) => render(option),
-                            None => option.label.clone().into_any_element(),
+                    let row =
+                        hover_rows.row(active_index, option_id.clone(), window, cx, move |cx| {
+                            let active = state.read(cx).active == Some(active_index);
+                            let mut row = div()
+                                .id(option_id.clone())
+                                .debug_selector(move || format!("select-option-{option_index}"))
+                                .relative()
+                                .role(gpui::Role::ListBoxOption)
+                                .flex_none()
+                                .h(px(row_height))
+                                .flex()
+                                .items_center()
+                                .px(px(8.))
+                                .pr(px(32.))
+                                .text_size(px(14.))
+                                .whitespace_nowrap()
+                                .truncate()
+                                .text_color(ink)
+                                .when(selected, |el| el.font_weight(gpui::FontWeight::MEDIUM))
+                                .when(active && !option_unavailable, |el| {
+                                    el.bg(option_hover_bg).text_color(option_hover_text)
+                                })
+                                .aria_selected(selected)
+                                .aria_label(option.label.clone())
+                                .child(match option_render.as_ref() {
+                                    Some(render) => render(&option),
+                                    None => option.label.clone().into_any_element(),
+                                });
+                            if show_checkmark.unwrap_or(multiple) && selected {
+                                row = row.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(20.))
+                                        .debug_selector(move || {
+                                            format!("select-checkmark-{option_index}")
+                                        })
+                                        .child(el_component_icon("check").size(12.)),
+                                );
+                            }
+                            if !option_unavailable {
+                                row = row
+                                    .on_mouse_move({
+                                        let state = state.clone();
+                                        let updates = updates.clone();
+                                        move |_, _, cx| {
+                                            if state.read(cx).active != Some(active_index) {
+                                                let previous = state.update(cx, |state, _| {
+                                                    state.active.replace(active_index)
+                                                });
+                                                updates.moved(previous, active_index, cx);
+                                            }
+                                        }
+                                    })
+                                    .on_click({
+                                        let state = state.clone();
+                                        let option = option.clone();
+                                        move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            state.update(cx, |state, cx| {
+                                                state.select_option(option.clone(), window, cx)
+                                            });
+                                            window.refresh();
+                                        }
+                                    });
+                            }
+                            #[cfg(test)]
+                            {
+                                let measure = state.clone();
+                                let value_key = option.value.clone();
+                                row = row.child(
+                                    gpui::canvas(
+                                        move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                                            measure.update(cx, |state, _| {
+                                                state
+                                                    .option_bounds
+                                                    .insert(value_key.clone(), bounds);
+                                            });
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                );
+                            }
+                            row.into_any_element()
                         });
-                    if show_checkmark.unwrap_or(multiple) && selected {
-                        row = row.child(
-                            div()
-                                .absolute()
-                                .right(px(20.))
-                                .debug_selector(move || format!("select-checkmark-{option_index}"))
-                                .child(el_icon("check").size(12.)),
-                        );
-                    }
-                    if !option_unavailable {
-                        row = row
-                            .hover(move |style| {
-                                style.bg(option_hover_bg).text_color(option_hover_text)
-                            })
-                            .on_hover({
-                                let state = state.clone();
-                                move |hovered, window, cx| {
-                                    if *hovered {
-                                        state.update(cx, |state, _| {
-                                            state.active = Some(active_index)
-                                        });
-                                        window.refresh();
-                                    }
-                                }
-                            })
-                            .on_click({
-                                let state = state.clone();
-                                let option = option.clone();
-                                move |_, window, cx| {
-                                    cx.stop_propagation();
-                                    state.update(cx, |state, cx| {
-                                        state.select_option(option.clone(), window, cx)
-                                    });
-                                    window.refresh();
-                                }
-                            });
-                    }
-                    #[cfg(test)]
-                    {
-                        let measure = state.clone();
-                        let value_key = option.value.clone();
-                        row = row.child(
-                            gpui::canvas(
-                                move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                                    measure.update(cx, |state, _| {
-                                        state.option_bounds.insert(value_key.clone(), bounds);
-                                    });
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .inset_0(),
-                        );
-                    }
                     content = content.child(row);
                 }
                 if let Some(option) = create {

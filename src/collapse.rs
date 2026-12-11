@@ -12,7 +12,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::{Icon, Locale, Theme, TransitionEffect, el_icon, el_transition, tokens};
+use crate::{Icon, Locale, Theme, TransitionEffect, el_component_icon, el_transition, tokens};
 
 type BeforeCollapse = Rc<dyn Fn(&SharedString) -> bool>;
 type ChangeHandler = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
@@ -243,9 +243,9 @@ impl RenderOnce for Collapse {
             }
             let arrow = item.icon.clone().unwrap_or_else(|| {
                 if active {
-                    el_icon("arrow-down")
+                    el_component_icon("arrow-down")
                 } else {
-                    el_icon("arrow-right")
+                    el_component_icon("arrow-right")
                 }
             });
             let arrow = div()
@@ -398,7 +398,7 @@ mod tests {
     fn item_dimensions_are_independent() {
         let item = el_collapse_item("panel")
             .title("Panel")
-            .icon(el_icon("setting"))
+            .icon(el_component_icon("setting"))
             .disabled(true)
             .content(div().child("Content"));
         assert_eq!(item.name.as_ref(), "panel");

@@ -33,7 +33,7 @@ use gpui::{
     KeyDownEvent, RenderOnce, SharedString, Window, div, prelude::*, px,
 };
 
-use crate::{Icon, Locale, SemanticColors, Theme, el_icon, sync_tab_stop, tokens};
+use crate::{Locale, SemanticColors, Theme, el_component_icon, sync_tab_stop, tokens};
 
 #[cfg(test)]
 use gpui::Div;
@@ -540,7 +540,7 @@ fn render_row(
                 colors.text_secondary
             })
             .when(!disabled, |el| el.cursor(CursorStyle::PointingHand))
-            .child(el_icon("caret-right").size(12.).rotate(if expanded {
+            .child(el_component_icon("caret-right").size(12.).rotate(if expanded {
                 std::f32::consts::FRAC_PI_2
             } else {
                 0.
@@ -639,7 +639,7 @@ fn render_row(
                 })
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(reorder_icon.map_or_else(
-                    || Icon::named("rank").size(14.).into_any_element(),
+                    || el_component_icon("rank").size(14.).into_any_element(),
                     |icon| icon(),
                 ));
             if !disabled {

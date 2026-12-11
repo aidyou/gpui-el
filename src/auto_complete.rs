@@ -15,7 +15,7 @@ use gpui::{
     anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{InputSize, Locale, Theme, el_icon, el_input, layers};
+use crate::{InputSize, Locale, Theme, el_component_icon, el_input, layers};
 
 /// One autocomplete suggestion.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -673,7 +673,7 @@ impl RenderOnce for AutoComplete {
                 .items_center()
                 .text_color(rgb(theme.disabled_text()))
                 .child(
-                    el_icon("arrow-down")
+                    el_component_icon("arrow-down")
                         .size(size.font_size())
                         .rotate(if open { std::f32::consts::PI } else { 0. }),
                 )
@@ -853,7 +853,7 @@ impl RenderOnce for AutoComplete {
                         .text_size(px(20.))
                         .text_color(rgb(theme.secondary_text()))
                         .child(
-                            el_icon("loading")
+                            el_component_icon("loading")
                                 .size(20.)
                                 .spin(crate::LoadingMotion::Uniform),
                         )

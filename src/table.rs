@@ -53,7 +53,7 @@ use gpui::{
     px, rgb, rgba,
 };
 
-use crate::{Icon, Locale, Theme, tokens};
+use crate::{Locale, Theme, tokens};
 
 /// Cell padding and font size, from `$table-padding` and `$table-font-size`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1746,7 +1746,7 @@ fn sort_control<T: 'static>(
             .when(order.is_some_and(|order| order != direction), |el| {
                 el.opacity(0.)
             })
-            .child(Icon::named(name).size(10.))
+            .child(crate::el_component_icon(name).size(10.))
     };
     let state = header.state.clone();
     let controlled = header.controlled;
@@ -1874,7 +1874,7 @@ fn selection_box(
         })
         .when(checked && !indeterminate, |el| {
             el.child(
-                Icon::from_pack(crate::IconPack::ElementPlus, "Check")
+                crate::el_component_icon("check")
                     .size(10.)
                     .color(mark),
             )
@@ -2120,7 +2120,7 @@ fn column_control(
             })
             .when(!resize, |el| {
                 el.cursor(gpui::CursorStyle::OpenHand)
-                    .child(crate::el_icon("rank").size(12.))
+                    .child(crate::el_component_icon("rank").size(12.))
             })
             .hover(move |style| style.bg(focus.opacity(0.15)))
             .focus_visible(move |style| style.bg(focus.opacity(0.25)))
@@ -3303,7 +3303,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                                         inset: false,
                                     }])
                                 })
-                                .child(Icon::named("caret-right").size(12.).rotate(if expanded {
+                                .child(crate::el_component_icon("caret-right").size(12.).rotate(if expanded {
                                     std::f32::consts::FRAC_PI_2
                                 } else {
                                     0.
@@ -3377,7 +3377,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                                             inset: false,
                                         }])
                                     })
-                                    .child(Icon::named("caret-right").size(12.).rotate(
+                                    .child(crate::el_component_icon("caret-right").size(12.).rotate(
                                         if expanded {
                                             std::f32::consts::FRAC_PI_2
                                         } else {
@@ -4996,7 +4996,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .hover(move |style| style.bg(hover).text_color(brand))
                     .focus_visible(move |style| style.border_1().border_color(brand))
                     .child(
-                        Icon::named(if exporting {
+                        crate::el_component_icon(if exporting {
                             "close"
                         } else if export {
                             "download"

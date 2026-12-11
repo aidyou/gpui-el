@@ -12,7 +12,7 @@ use gpui::{
     Pixels, Point, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{Theme, el_icon, tokens};
+use crate::{Theme, el_component_icon, tokens};
 
 /// Width of the divider hit area; the visible line is 1 px inside it.
 const BAR: f32 = 16.;
@@ -511,7 +511,7 @@ fn divider(info: Divider) -> impl IntoElement {
                     el.bottom(px(-ARROW_GAP - 12.)).left_0().right_0()
                 }
             })
-            .child(el_icon(icon).size(12.))
+            .child(el_component_icon(icon).size(12.))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let mut sizes = state.read(cx).sizes.clone().unwrap_or_default();
                 let mut collapsed = state.read(cx).collapsed.clone();

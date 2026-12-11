@@ -32,7 +32,7 @@ use gpui::{
     RenderOnce, SharedString, Window, canvas, div, point, prelude::*, px, rgb, size,
 };
 
-use crate::{Locale, Theme, el_icon, layers, motion, tokens};
+use crate::{Locale, Theme, el_component_icon, layers, motion, tokens};
 
 type DialogCloseFuture = std::pin::Pin<Box<dyn Future<Output = bool>>>;
 type AsyncBeforeClose = Rc<dyn Fn(&mut Window, &mut App) -> DialogCloseFuture>;
@@ -1190,7 +1190,7 @@ impl RenderOnce for Dialog {
                                 inset: true,
                             }])
                         })
-                        .child(el_icon("close").size(f32::from(close_size.min(px(if sheet {
+                        .child(el_component_icon("close").size(f32::from(close_size.min(px(if sheet {
                             14.
                         } else {
                             16.

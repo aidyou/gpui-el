@@ -18,7 +18,7 @@ use gpui::{
     RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{CascaderOption, Icon, Locale, Theme, el_checkbox, el_input, tokens};
+use crate::{CascaderOption, Locale, Theme, el_checkbox, el_input, tokens};
 
 /// Public tree node alias. Build it with [`CascaderOption::new`].
 pub type TreeNode = CascaderOption;
@@ -1207,7 +1207,7 @@ impl RenderOnce for Tree {
                         .role(gpui::Role::Button)
                         .aria_label(row.node.label().clone())
                         .aria_expanded(is_open)
-                        .child(Icon::named("caret-right").size(12.).rotate(if is_open {
+                        .child(crate::el_component_icon("caret-right").size(12.).rotate(if is_open {
                             std::f32::consts::FRAC_PI_2
                         } else {
                             0.

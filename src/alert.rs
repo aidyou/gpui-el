@@ -11,7 +11,7 @@ use gpui::{
     rgb,
 };
 
-use crate::{FeedbackEffect, FeedbackType, Locale, Theme, el_button, el_icon};
+use crate::{FeedbackEffect, FeedbackType, Locale, Theme, el_button, el_component_icon};
 
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -191,7 +191,7 @@ impl RenderOnce for Alert {
             root = root.child(
                 div()
                     .mr(if has_description { px(12.) } else { px(8.) })
-                    .child(el_icon(self.kind.icon()).size(if has_description { 28. } else { 16. })),
+                    .child(el_component_icon(self.kind.icon()).size(if has_description { 28. } else { 16. })),
             );
         }
         root = root.child(content);
@@ -219,7 +219,7 @@ impl RenderOnce for Alert {
                     window.refresh();
                 });
             if self.close_text.is_none() {
-                close = close.icon(el_icon("close").size(16.));
+                close = close.icon(el_component_icon("close").size(16.));
             }
             root = root.child(
                 div()

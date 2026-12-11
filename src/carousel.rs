@@ -15,7 +15,7 @@ use gpui::{
     relative,
 };
 
-use crate::{Locale, Theme, el_button, el_icon, motion, tokens};
+use crate::{Locale, Theme, el_button, el_component_icon, motion, tokens};
 
 type ChangeHandler = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 
@@ -482,7 +482,7 @@ impl RenderOnce for Carousel {
             let prev_button = el_button()
                 .id("carousel-previous")
                 .circle()
-                .icon(el_icon("arrow-left"))
+                .icon(el_component_icon("arrow-left"))
                 .accessibility_label(locale.carousel_previous())
                 .disabled(previous == active && !self.loop_)
                 .onclick({
@@ -504,7 +504,7 @@ impl RenderOnce for Carousel {
             let next_button = el_button()
                 .id("carousel-next")
                 .circle()
-                .icon(el_icon("arrow-right"))
+                .icon(el_component_icon("arrow-right"))
                 .accessibility_label(locale.carousel_next())
                 .disabled(next == active && !self.loop_)
                 .onclick({

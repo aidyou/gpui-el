@@ -13,7 +13,7 @@ use gpui::{
 
 use crate::{
     DialogWindowState, DialogWindowView, Locale, Result, Theme, el_button, el_dialog,
-    el_dialog_window, el_icon,
+    el_dialog_window, el_component_icon,
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -317,7 +317,7 @@ impl RenderOnce for MessageBox {
             .gap(px(10.))
             .min_w_0()
             .when(!self.align_center, |row| {
-                row.child(el_icon(self.kind.icon()).size(20.).color(accent))
+                row.child(el_component_icon(self.kind.icon()).size(20.).color(accent))
             })
             .child(
                 div()

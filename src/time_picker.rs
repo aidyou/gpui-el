@@ -15,7 +15,7 @@ use gpui::{
     SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Icon, InputSize, Locale, Theme, el_button, el_icon, el_input, layers};
+use crate::{Icon, InputSize, Locale, Theme, el_button, el_component_icon, el_input, layers};
 
 /// Time display and binding format.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1120,7 +1120,7 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                         window.refresh();
                         cx.stop_propagation();
                     })
-                    .child(el_icon(if increase { "arrow-up" } else { "arrow-down" }).size(12.));
+                    .child(el_component_icon(if increase { "arrow-up" } else { "arrow-down" }).size(12.));
                 if !increase {
                     segment =
                         segment.child(div().text_size(px(13.)).child(format!("{selected:02}")));
@@ -1409,7 +1409,7 @@ fn render_range_control(
                 .justify_center()
                 .role(gpui::Role::Button)
                 .aria_label(locale.input_clear())
-                .child(el_icon("circle-close").size(size.font_size()))
+                .child(el_component_icon("circle-close").size(size.font_size()))
                 .text_color(rgb(theme.disabled_text()))
                 .hover(|style| style.text_color(rgb(theme.secondary_text())))
                 .when(!show_clear, |el| el.opacity(0.))
@@ -1428,7 +1428,7 @@ fn render_range_control(
                 .items_center()
                 .text_color(rgb(theme.disabled_text()))
                 .child(
-                    el_icon("arrow-down")
+                    el_component_icon("arrow-down")
                         .size(size.font_size())
                         .rotate(if open { std::f32::consts::PI } else { 0. }),
                 ),
@@ -1590,7 +1590,7 @@ impl RenderOnce for TimePicker {
                 locale.time_picker_placeholder().into()
             }
         });
-        let prefix = prefix_icon.unwrap_or_else(|| el_icon("clock"));
+        let prefix = prefix_icon.unwrap_or_else(|| el_component_icon("clock"));
         let mut input = el_input()
             .id(ElementId::NamedChild(Arc::new(id.clone()), "input".into()))
             .value(display)
@@ -1607,7 +1607,7 @@ impl RenderOnce for TimePicker {
                     .items_center()
                     .text_color(rgb(theme.disabled_text()))
                     .child(
-                        el_icon("arrow-down")
+                        el_component_icon("arrow-down")
                             .size(size.font_size())
                             .rotate(if open { std::f32::consts::PI } else { 0. }),
                     ),

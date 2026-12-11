@@ -383,17 +383,17 @@ impl RenderOnce for Rate {
                 1 => mid.clone(),
                 _ => high.clone(),
             },
-            None => Icon::from_pack(crate::IconPack::ElementPlus, "StarFilled"),
+            None => crate::el_component_icon("star-filled"),
         }
         .fallback(metrics.icon, active_color);
         let void_icon = match &self.void_icon {
             Some(icon) => icon.clone(),
-            None => Icon::from_pack(crate::IconPack::ElementPlus, "Star"),
+            None => crate::el_component_icon("star"),
         }
         .fallback(metrics.icon, void);
         let disabled_void_icon = match &self.disabled_void_icon {
             Some(icon) => icon.clone(),
-            None => Icon::from_pack(crate::IconPack::ElementPlus, "StarFilled"),
+            None => crate::el_component_icon("star-filled"),
         }
         .fallback(metrics.icon, disabled_void);
 
@@ -661,13 +661,13 @@ mod tests {
 
     #[test]
     fn icon_setters_fill_all_levels() {
-        let rate = el_rate().icon(Icon::from_pack(crate::IconPack::ElementPlus, "StarFilled"));
+        let rate = el_rate().icon(Icon::named("star-filled"));
         let icons = rate.icons.unwrap();
         assert_eq!(icons.len(), 3);
         let rate = el_rate().icons([
-            Icon::from_pack(crate::IconPack::ElementPlus, "StarFilled"),
-            Icon::from_pack(crate::IconPack::ElementPlus, "StarFilled"),
-            Icon::from_pack(crate::IconPack::ElementPlus, "StarFilled"),
+            Icon::named("star-filled"),
+            Icon::named("star-filled"),
+            Icon::named("star-filled"),
         ]);
         assert!(rate.icons.is_some());
         assert!(el_rate().void_icon(Icon::named("star")).void_icon.is_some());

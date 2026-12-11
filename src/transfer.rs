@@ -15,7 +15,7 @@ use gpui::{
     rgb,
 };
 
-use crate::{Locale, Theme, el_button, el_checkbox, el_icon, el_input};
+use crate::{Locale, Theme, el_button, el_checkbox, el_component_icon, el_input};
 
 /// One Transfer data item.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -625,7 +625,7 @@ impl RenderOnce for Transfer {
                                     .clone()
                                     .unwrap_or_else(|| locale.transfer_filter_placeholder().into()),
                             )
-                            .prefix(el_icon("search").size(12.))
+                            .prefix(el_component_icon("search").size(12.))
                             .oninput({
                                 let state = state.clone();
                                 move |query, _, cx| {
@@ -829,7 +829,7 @@ impl RenderOnce for Transfer {
                         ))
                         .disabled(!can_right)
                         .label(state.read(cx).props.button_texts[0].clone())
-                        .icon(el_icon("arrow-right"))
+                        .icon(el_component_icon("arrow-right"))
                         .onclick({
                             let state = state.clone();
                             move |_, window, cx| {
@@ -844,7 +844,7 @@ impl RenderOnce for Transfer {
                         ))
                         .disabled(!can_left)
                         .label(state.read(cx).props.button_texts[1].clone())
-                        .icon(el_icon("arrow-left"))
+                        .icon(el_component_icon("arrow-left"))
                         .onclick({
                             let state = state.clone();
                             move |_, window, cx| {

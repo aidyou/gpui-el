@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::{
-    Icon, Locale, Theme, TransitionEffect, el_icon, el_transition,
+    Icon, Locale, Theme, TransitionEffect, el_component_icon, el_transition,
     motion::{self, MotionSpeed},
     theme::popup_priority,
     tokens,
@@ -1044,7 +1044,7 @@ impl RenderOnce for Menu {
                     options
                         .ellipsis_icon
                         .clone()
-                        .unwrap_or_else(|| el_icon("More")),
+                        .unwrap_or_else(|| el_component_icon("More")),
                 ),
                 slot: None,
                 disabled: false,
@@ -1935,7 +1935,7 @@ impl Frame {
                 .as_ref()
                 .map(|(closed, opened)| if open { opened.clone() } else { closed.clone() })
                 .unwrap_or_else(|| {
-                    el_icon(if floating { "ArrowRight" } else { "ArrowDown" }).rotate(angle)
+                    el_component_icon(if floating { "ArrowRight" } else { "ArrowDown" }).rotate(angle)
                 });
             if !top {
                 row = row.child(div().flex_1());

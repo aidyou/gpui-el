@@ -1,7 +1,31 @@
 // Element Plus documentation categories (MIT, Element Plus contributors).
 // Unlisted names are placed in Other, as in the upstream catalog.
-use gpui_el::IconPack;
+use gpui_el::{Icon, IconPack};
 use std::{collections::HashMap, sync::OnceLock};
+
+// The SVGs stay in their original location with their MIT license. Only the
+// gallery and an explicitly opted-in library build embed the generated table.
+include!(concat!(env!("OUT_DIR"), "/element_plus_icons.rs"));
+
+pub(super) const PACK: IconPack = IconPack::Custom;
+
+pub(super) fn register() -> gpui_el::Result<()> {
+    gpui_el::register_icon_pack(ELEMENT_PLUS)
+}
+
+#[cfg(test)]
+pub(super) fn register_for_test() {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| register().expect("register the gallery's embedded icon pack"));
+}
+
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
+    ELEMENT_PLUS.iter().map(|(name, _)| *name)
+}
+
+pub(super) fn icon(name: &'static str) -> Icon {
+    Icon::from_pack(PACK, name)
+}
 
 const GROUPS: &[(&str, &str, &str)] = &[
     (
@@ -52,14 +76,10 @@ pub(super) struct Group {
     pub names: Vec<&'static str>,
 }
 
-pub(super) fn groups(pack: IconPack) -> &'static [Group] {
-    if pack != IconPack::ElementPlus {
-        return &[];
-    }
+pub(super) fn groups() -> &'static [Group] {
     static ELEMENT: OnceLock<Vec<Group>> = OnceLock::new();
     ELEMENT.get_or_init(|| {
-        let mut remaining: HashMap<_, _> = pack
-            .names()
+        let mut remaining: HashMap<_, _> = names()
             .map(|name| (name.replace('-', ""), name))
             .collect();
         let mut out: Vec<_> = GROUPS
@@ -84,8 +104,10 @@ pub(super) fn groups(pack: IconPack) -> &'static [Group] {
     })
 }
 
-pub(super) fn snippet(pack: IconPack, name: &str) -> String {
-    format!("gpui_el::Icon::from_pack(gpui_el::IconPack::{pack:?}, {name:?}).size(20.)")
+pub(super) fn snippet(name: &str) -> String {
+    format!(
+        "// After register_icon_pack(APP_ICONS)\ngpui_el::Icon::from_pack(gpui_el::IconPack::Custom, {name:?}).size(20.)"
+    )
 }
 
 pub(super) fn matches(name: &str, query: &str) -> bool {
@@ -94,12 +116,12 @@ pub(super) fn matches(name: &str, query: &str) -> bool {
 
 #[test]
 fn catalog_contains_every_name_exactly_once() {
-    let pack = IconPack::ElementPlus;
-    let mut actual: Vec<_> = groups(pack)
+    let mut actual: Vec<_> = groups()
         .iter()
         .flat_map(|g| g.names.iter().copied())
         .collect();
     actual.sort_unstable();
-    assert_eq!(actual, pack.names().collect::<Vec<_>>());
+    assert!(!actual.is_empty());
+    assert_eq!(actual, names().collect::<Vec<_>>());
     assert!(matches("arrow-down-bold", "arrowdown"));
 }

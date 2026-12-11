@@ -16,7 +16,7 @@ use gpui::{
     anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::{CascaderOption, InputSize, Locale, Theme, el_icon, el_input, layers};
+use crate::{CascaderOption, InputSize, Locale, Theme, el_component_icon, el_input, layers};
 
 /// Controlled TreeSelect value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -681,7 +681,7 @@ impl RenderOnce for TreeSelect {
                     .items_center()
                     .text_color(rgb(theme.disabled_text()))
                     .child(
-                        el_icon("arrow-down")
+                        el_component_icon("arrow-down")
                             .size(size.font_size())
                             .rotate(if open { std::f32::consts::PI } else { 0. }),
                     ),
@@ -872,7 +872,7 @@ impl RenderOnce for TreeSelect {
                             .items_center()
                             .justify_center()
                             .child(
-                                el_icon(if expanded {
+                                el_component_icon(if expanded {
                                     "arrow-down"
                                 } else {
                                     "arrow-right"
@@ -910,7 +910,7 @@ impl RenderOnce for TreeSelect {
                             .flex_1()
                             .flex()
                             .justify_end()
-                            .child(el_icon("check").size(12.)),
+                            .child(el_component_icon("check").size(12.)),
                     );
                 }
                 node = node.on_click({

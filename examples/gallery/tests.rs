@@ -13,12 +13,17 @@ fn catalog_icons_exist_in_the_chrome_pack() {
         nav_icon::DATA,
         nav_icon::NAVIGATION,
         nav_icon::FEEDBACK,
+        nav_icon::FORM,
+        "hide",
+        "view",
+        "sunny",
+        "moon",
+        "close",
+        "video-pause",
     ] {
         assert!(
-            IconPack::ElementPlus
-                .names()
-                .any(|candidate| candidate == name),
-            "{name} is missing from the Element Plus pack"
+            catalog::names().any(|candidate| candidate == name),
+            "{name} is missing from the embedded gallery pack"
         );
     }
 }

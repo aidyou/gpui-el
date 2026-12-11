@@ -47,7 +47,7 @@ use gpui::{
     Subscription, TextLayout, UnderlineStyle, Window, div, point, prelude::*, px, rgb,
 };
 
-use crate::{Theme, el_icon, motion, tokens};
+use crate::{Theme, el_component_icon, motion, tokens};
 
 /// Outer height, font size, and padding, from `$input-height`,
 /// `$input-font-size`, and `$input-padding-horizontal`.
@@ -2134,7 +2134,7 @@ impl RenderOnce for Input {
                     .justify_center()
                     .role(gpui::Role::Button)
                     .aria_label(locale.input_clear())
-                    .child(el_icon("circle-close").size(size.font_size()))
+                    .child(el_component_icon("circle-close").size(size.font_size()))
                     .text_color(icon_color)
                     .hover(|style| style.text_color(rgb(theme.secondary_text())))
                     .when(focused, |el| el.text_color(rgb(theme.secondary_text())))
@@ -2197,7 +2197,7 @@ impl RenderOnce for Input {
                     } else {
                         locale.input_show_password()
                     })
-                    .child(el_icon(if visible { "view" } else { "hide" }).size(size.font_size()))
+                    .child(el_component_icon(if visible { "view" } else { "hide" }).size(size.font_size()))
                     .text_color(icon_color)
                     .hover(|style| style.text_color(rgb(theme.secondary_text())))
                     .when(value.is_empty() && !focused, |el| el.opacity(0.))

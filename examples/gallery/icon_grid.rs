@@ -1,7 +1,9 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{App, ElementId, FocusHandle, IntoElement, RenderOnce, Window, div, prelude::*, px};
-use gpui_el::{Icon, IconPack, Theme};
+use gpui_el::Theme;
+
+use crate::catalog;
 
 #[derive(Clone, Copy)]
 pub(crate) struct GridMetrics {
@@ -39,7 +41,6 @@ type Activate = dyn Fn(&'static str, &mut Window, &mut App);
 #[derive(IntoElement)]
 pub(crate) struct IconGrid {
     id: &'static str,
-    pack: IconPack,
     names: Rc<[&'static str]>,
     range: Range<usize>,
     metrics: GridMetrics,
@@ -49,7 +50,6 @@ pub(crate) struct IconGrid {
 impl IconGrid {
     pub(crate) fn new(
         id: &'static str,
-        pack: IconPack,
         names: Rc<[&'static str]>,
         range: Range<usize>,
         metrics: GridMetrics,
@@ -57,7 +57,6 @@ impl IconGrid {
     ) -> Self {
         Self {
             id,
-            pack,
             names,
             range,
             metrics,
@@ -171,7 +170,7 @@ impl RenderOnce for IconGrid {
                                                 .border_color(colors.focus)
                                                 .text_color(colors.text_primary)
                                         })
-                                        .child(Icon::from_pack(self.pack, name).size(20.))
+                                        .child(catalog::icon(name).size(20.))
                                         .child(
                                             div()
                                                 .w_full()
@@ -209,7 +208,6 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div().w(px(510.)).child(IconGrid::new(
                     "probe",
-                    IconPack::ElementPlus,
                     Rc::from(NAMES),
                     0..4,
                     GridMetrics::for_viewport(768.),

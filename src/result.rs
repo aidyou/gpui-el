@@ -10,7 +10,7 @@ use gpui::{
     rgb,
 };
 
-use crate::{FeedbackType, Locale, Theme, el_icon, tokens};
+use crate::{FeedbackType, Locale, Theme, el_component_icon, tokens};
 
 /// Result semantic type, shared with Alert, Message, and Notification.
 pub type ResultType = FeedbackType;
@@ -173,7 +173,7 @@ impl RenderOnce for ResultView {
             root = root.child(
                 div()
                     .text_color(icon_color)
-                    .child(el_icon(self.icon_name()).size(64.)),
+                    .child(el_component_icon(self.icon_name()).size(64.)),
             );
         }
         if let Some(title) = self.title_content {
