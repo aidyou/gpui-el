@@ -93,6 +93,7 @@ not apply the removal again in `onremove`.
 | `no_data_text`, `no_match_text` | `SharedString` | Override empty and no-match messages. |
 | `option_render` | `Fn(&SelectOption) -> AnyElement` | Replace each option's label content; use `option.value()` and `option.label()`. |
 | `size`, `large`, `small` | `InputSize::Default` | 40/32/24 px field heights. |
+| `popup_radius` | `f32` · `12.0` | Native dropdown panel radius in logical pixels, independent of the trigger and theme menu radii. Negative values are treated as zero. |
 | `disabled`, `clearable` | `bool` · `false` | Block interaction or show the clear control. |
 
 ## Events

@@ -686,6 +686,7 @@ pub struct Select {
     multiple_limit: usize,
     size: InputSize,
     radius: Option<InputRadius>,
+    popup_radius: f32,
     disabled: bool,
     clearable: bool,
     filterable: bool,
@@ -737,6 +738,7 @@ impl Default for Select {
             multiple_limit: 0,
             size: InputSize::Default,
             radius: None,
+            popup_radius: 12.,
             disabled: false,
             clearable: false,
             filterable: false,
@@ -855,6 +857,13 @@ impl Select {
     /// theme's control radius or the library's 4px fallback.
     pub fn radius(mut self, radius: InputRadius) -> Self {
         self.radius = Some(radius);
+        self
+    }
+
+    /// Sets the dropdown panel corner radius in logical pixels (default: 12).
+    /// Negative values are treated as zero.
+    pub fn popup_radius(mut self, radius: f32) -> Self {
+        self.popup_radius = radius.max(0.);
         self
     }
 
@@ -1050,6 +1059,7 @@ impl RenderOnce for Select {
             multiple_limit,
             size,
             radius,
+            popup_radius,
             disabled,
             clearable,
             filterable,
@@ -1159,6 +1169,7 @@ impl RenderOnce for Select {
         // selected accent would otherwise disappear against the fill.
         let option_hover_bg = theme.colors().brand;
         let option_hover_text: Hsla = rgb(0xffffff).into();
+        let option_hover_radius = px(if size == InputSize::Small { 4. } else { 8. });
         let editing = filterable && (focused || open);
         let selected_values: Vec<SharedString> = match &value {
             SelectValue::Multiple(values) => values.clone(),
@@ -1636,6 +1647,7 @@ impl RenderOnce for Select {
                         Arc::new(id.clone()),
                         format!("option-{}", option_index).into(),
                     );
+                    let option_hover_radius = option_hover_radius;
                     let row =
                         hover_rows.row(active_index, option_id.clone(), window, cx, move |cx| {
                             let active = state.read(cx).active == Some(active_index);
@@ -1646,6 +1658,7 @@ impl RenderOnce for Select {
                                 .role(gpui::Role::ListBoxOption)
                                 .flex_none()
                                 .h(px(row_height))
+                                .mx(px(4.))
                                 .flex()
                                 .items_center()
                                 .px(px(8.))
@@ -1656,7 +1669,9 @@ impl RenderOnce for Select {
                                 .text_color(ink)
                                 .when(selected, |el| el.font_weight(gpui::FontWeight::MEDIUM))
                                 .when(active && !option_unavailable, |el| {
-                                    el.bg(option_hover_bg).text_color(option_hover_text)
+                                    el.rounded(option_hover_radius)
+                                        .bg(option_hover_bg)
+                                        .text_color(option_hover_text)
                                 })
                                 .aria_selected(selected)
                                 .aria_label(option.label.clone())
@@ -1742,6 +1757,7 @@ impl RenderOnce for Select {
                     let id = id.clone();
                     let state = state.clone();
                     let updates = hover_rows.clone();
+                    let option_hover_radius = option_hover_radius;
                     let key = ElementId::NamedChild(Arc::new(id.clone()), "create-option".into());
                     let row = hover_rows.row(active_index, key, window, cx, move |cx| {
                         let active = state.read(cx).active == Some(active_index);
@@ -1752,13 +1768,16 @@ impl RenderOnce for Select {
                             ))
                             .debug_selector(|| "select-create-option".into())
                             .h(px(34.))
+                            .mx(px(4.))
                             .flex()
                             .items_center()
                             .px(px(8.))
                             .text_size(px(14.))
                             .text_color(row_text)
                             .when(active && !unavailable, |el| {
-                                el.bg(option_hover_bg).text_color(option_hover_text)
+                                el.rounded(option_hover_radius)
+                                    .bg(option_hover_bg)
+                                    .text_color(option_hover_text)
                             })
                             .child(label.clone());
                         if !unavailable {
@@ -1809,7 +1828,7 @@ impl RenderOnce for Select {
                 .min_w(popup_min_width)
                 .max_w(popup_max_width)
                 .max_h(max_h)
-                .rounded(px(theme.corner_radii.menu().unwrap_or(4.)))
+                .rounded(px(popup_radius))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
