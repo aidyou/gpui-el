@@ -101,7 +101,11 @@ impl InputRadius {
     /// Lets composite controls inherit the host radius while preserving their
     /// existing fallback when the host has not configured that size.
     pub(crate) fn themed_or(theme: &Theme, size: InputSize, fallback: Self) -> Self {
-        if theme.corner_radii.for_control(size == InputSize::Small).is_some() {
+        if theme
+            .corner_radii
+            .for_control(size == InputSize::Small)
+            .is_some()
+        {
             Self::Default
         } else {
             fallback
@@ -1278,7 +1282,9 @@ fn replace_range_in_group(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let edit = state.update(cx, |state, cx| edit_range(state, range, text, kind, record, cx));
+    let edit = state.update(cx, |state, cx| {
+        edit_range(state, range, text, kind, record, cx)
+    });
     if let Some(edit) = edit {
         edit.report(window, cx);
     }
@@ -1590,11 +1596,23 @@ impl gpui::InputHandler for InputHandlerImpl {
         // Linux and Wayland commit with `None`; replace the marked preedit
         // range rather than inserting after it.
         let range = ime_replacement_range(&self.state, range_utf16, cx);
+        let had_marked = self.state.read(cx).marked.is_some();
+        let replacement_range = if had_marked {
+            self.state.read(cx).marked.clone().unwrap()
+        } else {
+            range.clone()
+        };
+        let value = self.state.read(cx).props.borrow().value.clone();
+        let before = value.get(..replacement_range.start).unwrap_or_default();
+        let after = value.get(replacement_range.end..).unwrap_or_default();
+        let inserted_end = replacement_range.start.saturating_add(text.len());
+        let committed_len = before.len() + text.len() + after.len();
+        let caret = inserted_end.min(committed_len);
         let had_composition_snapshot = self.state.read(cx).composition_history;
         finish_composition(&self.state, Some(text), window, cx);
         replace_range_in_group(
             &self.state,
-            range,
+            replacement_range,
             text,
             EditKind::Other,
             !had_composition_snapshot,
@@ -1603,6 +1621,15 @@ impl gpui::InputHandler for InputHandlerImpl {
         );
         self.state
             .update(cx, |state, _| state.composition_history = false);
+        let focus = self.state.read(cx).focus.clone();
+        self.state.update(cx, |state, cx| {
+            state.caret = caret;
+            state.anchor = caret;
+            state.marked = None;
+            cx.notify();
+        });
+        window.notify_text_input_changed(&focus);
+        window.notify_text_selection_changed(&focus);
     }
 
     fn replace_and_mark_text_in_range(
@@ -1614,40 +1641,49 @@ impl gpui::InputHandler for InputHandlerImpl {
         cx: &mut App,
     ) {
         let value = self.state.read(cx).props.borrow().value.clone();
-        let was_marked = self.state.read(cx).marked.is_some();
+        let had_marked = self.state.read(cx).marked.is_some();
         let range = ime_replacement_range(&self.state, range_utf16, cx);
+        let range = if had_marked {
+            self.state.read(cx).marked.clone().unwrap()
+        } else {
+            range
+        };
         let props = self.state.read(cx).props.borrow().clone();
+        let preedit_start = range.start.min(value.len());
+        let preedit_end = range.end.min(value.len());
         let mut new_value = String::with_capacity(value.len() + new_text.len());
-        new_value.push_str(&value[..range.start.min(value.len())]);
+        new_value.push_str(&value[..preedit_start]);
         new_value.push_str(new_text);
-        new_value.push_str(&value[range.end.min(value.len())..]);
+        new_value.push_str(&value[preedit_end..]);
         let Some(new_value) = clamped_edit(&props, &new_value) else {
             return;
         };
-        if !was_marked {
+        if !had_marked {
             // One undo group for the whole composition, restored to the value
             // and selection from before the preedit appeared.
             record_edit(&self.state, EditKind::Other, cx);
             self.state
                 .update(cx, |state, _| state.composition_history = true);
         }
-        let marked_end = range.start + new_text.len();
-        let selected = new_selected_range.map(|range| {
-            utf16_to_utf8(&new_value, range.start)..utf16_to_utf8(&new_value, range.end)
+        let marked_end = (preedit_start + new_text.len()).min(new_value.len());
+        let selected = new_selected_range.map(|selected| {
+            let start = utf16_to_utf8(
+                new_text,
+                selected.start.min(new_text.encode_utf16().count()),
+            );
+            let end = utf16_to_utf8(new_text, selected.end.min(new_text.encode_utf16().count()));
+            preedit_start + start..preedit_start + end
         });
         let focus = self.state.read(cx).focus.clone();
         self.state.update(cx, |state, cx| {
-            state.marked = Some(range.start..marked_end);
+            state.marked = (marked_end > preedit_start).then_some(preedit_start..marked_end);
             state.invalidate_suggestions();
-            match selected {
-                Some(selected) => {
-                    state.caret = selected.end;
-                    state.anchor = selected.start;
-                }
-                None => {
-                    state.caret = marked_end;
-                    state.anchor = marked_end;
-                }
+            if let Some(selected) = selected {
+                state.caret = selected.end.min(marked_end).max(preedit_start);
+                state.anchor = selected.start.min(marked_end).max(preedit_start);
+            } else {
+                state.caret = marked_end;
+                state.anchor = marked_end;
             }
             cx.notify();
         });
@@ -1660,7 +1696,7 @@ impl gpui::InputHandler for InputHandlerImpl {
         // `replace_text_in_range` call.
         let handlers = self.state.read(cx).handlers.borrow().clone();
         if let Some(handlers) = handlers {
-            if !was_marked && let Some(oncompositionstart) = &handlers.oncompositionstart {
+            if !had_marked && let Some(oncompositionstart) = &handlers.oncompositionstart {
                 oncompositionstart(window, cx);
             }
             if let Some(oncompositionupdate) = &handlers.oncompositionupdate {
@@ -1686,6 +1722,31 @@ impl gpui::InputHandler for InputHandlerImpl {
             window.notify_text_input_changed(&focus);
         }
         window.notify_text_selection_changed(&focus);
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let value = self.state.read(cx).props.borrow().value.clone();
+        let start = utf16_to_utf8(&value, range_utf16.start);
+        let end = utf16_to_utf8(&value, range_utf16.end);
+        let focus = self.state.read(cx).focus.clone();
+        self.state.update(cx, |state, cx| {
+            state.anchor = start;
+            state.caret = end;
+            state.invalidate_suggestions();
+            cx.notify();
+        });
+        window.notify_text_selection_changed(&focus);
+    }
+
+    fn prefers_ime_for_printable_keys(&mut self, _window: &mut Window, cx: &mut App) -> bool {
+        let state = self.state.read(cx);
+        let props = state.props.borrow();
+        !props.disabled && !props.readonly
     }
 
     fn bounds_for_range(
@@ -1846,14 +1907,22 @@ fn caret_blink(
                 loop {
                     executor.timer(CARET_BLINK_INTERVAL).await;
                     let running = cx.update(|cx| {
-                        let Some(entity) = weak.upgrade() else { return false; };
+                        let Some(entity) = weak.upgrade() else {
+                            return false;
+                        };
                         let state = entity.read(cx);
-                        if state.caret_blink_key.get() != Some(key) { return false; }
-                        state.caret_blink_visible.set(!state.caret_blink_visible.get());
+                        if state.caret_blink_key.get() != Some(key) {
+                            return false;
+                        }
+                        state
+                            .caret_blink_visible
+                            .set(!state.caret_blink_visible.get());
                         cx.notify(owner);
                         true
                     });
-                    if !running { break; }
+                    if !running {
+                        break;
+                    }
                 }
             })
         });
@@ -2040,8 +2109,13 @@ impl RenderOnce for Input {
         let icon_color = rgb(theme.disabled_text());
         let line_height = size.font_size() * 1.5;
         let rows = autosize.map_or(rows, |(min, max)| {
-            let lines = if showing_placeholder { 1 } else {
-                value.split('\n').count().max(state.read(cx).textarea_visual_rows.get())
+            let lines = if showing_placeholder {
+                1
+            } else {
+                value
+                    .split('\n')
+                    .count()
+                    .max(state.read(cx).textarea_visual_rows.get())
             };
             let max = if max == 0 { lines } else { max.max(min) };
             lines.clamp(min, max)
@@ -2197,7 +2271,10 @@ impl RenderOnce for Input {
                     } else {
                         locale.input_show_password()
                     })
-                    .child(el_component_icon(if visible { "view" } else { "hide" }).size(size.font_size()))
+                    .child(
+                        el_component_icon(if visible { "view" } else { "hide" })
+                            .size(size.font_size()),
+                    )
                     .text_color(icon_color)
                     .hover(|style| style.text_color(rgb(theme.secondary_text())))
                     .when(value.is_empty() && !focused, |el| el.opacity(0.))
@@ -2434,11 +2511,39 @@ impl RenderOnce for Input {
                     let word = word_modifier(&modifiers);
                     let handled = match key {
                         "backspace" if editable => {
-                            delete(&state, caret, selection, false, word, window, cx);
+                            if primary && (cfg!(target_os = "macos") || !textarea) {
+                                let start = if textarea {
+                                    let layout = state.read(cx).layout.borrow().clone();
+                                    layout
+                                        .position_for_index(caret)
+                                        .and_then(|origin| {
+                                            visual_line_extrema(&layout, &value, origin.y)
+                                        })
+                                        .map_or(0, |(start, _)| start)
+                                } else {
+                                    0
+                                };
+                                let range = if selection.is_empty() {
+                                    start..caret
+                                } else {
+                                    selection
+                                };
+                                replace_range(&state, range, "", window, cx);
+                            } else {
+                                delete(&state, caret, selection, false, word, window, cx);
+                            }
                             true
                         }
                         "delete" if editable => {
-                            delete(&state, caret, selection, true, word, window, cx);
+                            delete(
+                                &state,
+                                caret,
+                                selection,
+                                true,
+                                word || primary && !textarea,
+                                window,
+                                cx,
+                            );
                             true
                         }
                         "left" => {
@@ -2861,10 +2966,24 @@ impl RenderOnce for Input {
                         move |_, _, window, cx| {
                             let input = state.read(cx);
                             if let Some((min, max)) = autosize {
-                                let clamp_rows = |rows: usize| if max == 0 { rows.max(min) } else { rows.clamp(min, max.max(min)) };
-                                let rows = if showing_placeholder { 1 } else {
-                                    input.layout.borrow().line_layouts().iter()
-                                        .map(|line| 1 + line.wrap_boundaries().len()).sum::<usize>().max(1)
+                                let clamp_rows = |rows: usize| {
+                                    if max == 0 {
+                                        rows.max(min)
+                                    } else {
+                                        rows.clamp(min, max.max(min))
+                                    }
+                                };
+                                let rows = if showing_placeholder {
+                                    1
+                                } else {
+                                    input
+                                        .layout
+                                        .borrow()
+                                        .line_layouts()
+                                        .iter()
+                                        .map(|line| 1 + line.wrap_boundaries().len())
+                                        .sum::<usize>()
+                                        .max(1)
                                 };
                                 let previous = input.textarea_visual_rows.replace(rows);
                                 if clamp_rows(previous) != clamp_rows(rows) {
@@ -2879,12 +2998,14 @@ impl RenderOnce for Input {
                 )
             })
             .when(textarea, |el| {
-                el.child(crate::el_scrollbar()
-                    .id((id.clone(), "textarea-scrollbar"))
-                    .axis(gpui::Axis::Vertical)
-                    .always(scrollbar_always)
-                    .with_colors(scrollbar_color, scrollbar_track_color)
-                    .overlay(state.read(cx).scroll.clone()))
+                el.child(
+                    crate::el_scrollbar()
+                        .id((id.clone(), "textarea-scrollbar"))
+                        .axis(gpui::Axis::Vertical)
+                        .always(scrollbar_always)
+                        .with_colors(scrollbar_color, scrollbar_track_color)
+                        .overlay(state.read(cx).scroll.clone()),
+                )
             });
         root.style().refine(&style);
 
@@ -3252,19 +3373,20 @@ mod tests {
         struct Harness(gpui::Entity<InputState>);
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-                div().w(px(120.)).child(
-                    el_input().state(&self.0).readonly(true).value("Model A"),
-                )
+                div()
+                    .w(px(120.))
+                    .child(el_input().state(&self.0).readonly(true).value("Model A"))
             }
         }
-        let (harness, view) = cx.add_window_view(|window, cx| {
-            Harness(cx.new(|cx| InputState::new(window, cx)))
-        });
+        let (harness, view) =
+            cx.add_window_view(|window, cx| Harness(cx.new(|cx| InputState::new(window, cx))));
         view.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = harness.read_with(view, |harness, cx| {
-            *harness.0.read(cx).text_bounds.borrow()
-        });
-        assert!(bounds.is_some_and(|bounds| bounds.size.height > px(0.)), "{bounds:?}");
+        let bounds =
+            harness.read_with(view, |harness, cx| *harness.0.read(cx).text_bounds.borrow());
+        assert!(
+            bounds.is_some_and(|bounds| bounds.size.height > px(0.)),
+            "{bounds:?}"
+        );
     }
 
     #[gpui::test]
@@ -3279,25 +3401,34 @@ mod tests {
                 div()
             }
         }
-        let (harness, view) = cx.add_window_view(|window, cx| {
-            Harness(cx.new(|cx| InputState::new(window, cx)))
-        });
+        let (harness, view) =
+            cx.add_window_view(|window, cx| Harness(cx.new(|cx| InputState::new(window, cx))));
         let input = harness.read_with(view, |harness, _| harness.0.clone());
         view.update(|_, cx| assert!(caret_blink(&input, true, harness.entity_id(), cx)));
         view.run_until_parked();
         for expected in [false, true] {
-            view.executor().advance_clock(std::time::Duration::from_millis(500));
+            view.executor()
+                .advance_clock(std::time::Duration::from_millis(500));
             view.run_until_parked();
-            assert_eq!(input.read_with(view, |state, _| state.caret_blink_visible.get()), expected);
+            assert_eq!(
+                input.read_with(view, |state, _| state.caret_blink_visible.get()),
+                expected
+            );
         }
         view.update(|_, cx| assert!(caret_blink(&input, false, harness.entity_id(), cx)));
-        view.executor().advance_clock(std::time::Duration::from_secs(1));
+        view.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
         view.run_until_parked();
-        assert!(input.read_with(view, |state, _| state.caret_blink_visible.get() && state.caret_blink_task.borrow().is_none()));
+        assert!(
+            input.read_with(view, |state, _| state.caret_blink_visible.get()
+                && state.caret_blink_task.borrow().is_none())
+        );
     }
 
     #[gpui::test]
-    fn textarea_autosize_counts_wrapped_rows_and_respects_the_footer(cx: &mut gpui::TestAppContext) {
+    fn textarea_autosize_counts_wrapped_rows_and_respects_the_footer(
+        cx: &mut gpui::TestAppContext,
+    ) {
         struct Harness {
             input: gpui::Entity<InputState>,
             expanded: bool,
@@ -3307,21 +3438,58 @@ mod tests {
             fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
                 let slot_height = self.slot_height.clone();
                 let owner = cx.entity_id();
-                div().w(px(160.)).flex().flex_col()
+                div()
+                    .w(px(160.))
+                    .flex()
+                    .flex_col()
                     .when(self.expanded, |el| el.h(px(200.)))
-                    .child(div().relative().flex().flex_col().flex_auto().min_h_0()
-                        .when(self.expanded, |el| el.flex_1().h(px(0.)).child(
-                            gpui::canvas(|_, _, _| {}, move |bounds, _, _, cx| {
-                                if slot_height.replace(bounds.size.height) != bounds.size.height {
-                                    cx.notify(owner);
-                                }
-                            }).absolute().size_full(),
-                        ))
-                        .child(el_input().state(&self.input).textarea(true).borderless(true)
-                            .autosize_rows(1, 4).flex_auto().min_h_0()
-                            .when(self.expanded, |input| input.absolute().top_0().left_0().w_full().h(self.slot_height.get()))),
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_auto()
+                            .min_h_0()
+                            .when(self.expanded, |el| {
+                                el.flex_1().h(px(0.)).child(
+                                    gpui::canvas(
+                                        |_, _, _| {},
+                                        move |bounds, _, _, cx| {
+                                            if slot_height.replace(bounds.size.height)
+                                                != bounds.size.height
+                                            {
+                                                cx.notify(owner);
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .size_full(),
+                                )
+                            })
+                            .child(
+                                el_input()
+                                    .state(&self.input)
+                                    .textarea(true)
+                                    .borderless(true)
+                                    .autosize_rows(1, 4)
+                                    .flex_auto()
+                                    .min_h_0()
+                                    .when(self.expanded, |input| {
+                                        input
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .w_full()
+                                            .h(self.slot_height.get())
+                                    }),
+                            ),
                     )
-                    .child(div().debug_selector(|| "test-footer".into()).flex_none().h(px(32.)))
+                    .child(
+                        div()
+                            .debug_selector(|| "test-footer".into())
+                            .flex_none()
+                            .h(px(32.)),
+                    )
             }
         }
         let (harness, view) = cx.add_window_view(|window, cx| Harness {
@@ -3332,10 +3500,14 @@ mod tests {
         let state = harness.read_with(view, |harness, _| harness.input.clone());
         let scroll = state.read_with(view, |input, _| input.scroll.clone());
         let draw = |view: &mut gpui::VisualTestContext| {
-            for _ in 0..3 { view.update(|window, cx| window.draw(cx).clear(cx)); }
+            for _ in 0..3 {
+                view.update(|window, cx| window.draw(cx).clear(cx));
+            }
         };
         let set = |view: &mut gpui::VisualTestContext, value: String| {
-            view.update(|window, cx| state.update(cx, |input, cx| input.set_value(value, window, cx)));
+            view.update(|window, cx| {
+                state.update(cx, |input, cx| input.set_value(value, window, cx))
+            });
             draw(view);
         };
         set(view, "short".into());
@@ -3349,11 +3521,27 @@ mod tests {
         assert!(capped.size.height >= wrapped);
         assert!(scroll.max_offset().y > px(0.));
         assert!(capped.bottom() <= view.debug_bounds("test-footer").unwrap().top());
-        view.update(|_, cx| harness.update(cx, |harness, cx| { harness.expanded = true; cx.notify(); }));
+        view.update(|_, cx| {
+            harness.update(cx, |harness, cx| {
+                harness.expanded = true;
+                cx.notify();
+            })
+        });
         draw(view);
-        assert!(scroll.bounds().size.height > capped.size.height, "expanded {:?}, collapsed {:?}, footer {:?}", scroll.bounds(), capped, view.debug_bounds("test-footer"));
+        assert!(
+            scroll.bounds().size.height > capped.size.height,
+            "expanded {:?}, collapsed {:?}, footer {:?}",
+            scroll.bounds(),
+            capped,
+            view.debug_bounds("test-footer")
+        );
         assert!(scroll.bounds().bottom() <= view.debug_bounds("test-footer").unwrap().top());
-        view.update(|_, cx| harness.update(cx, |harness, cx| { harness.expanded = false; cx.notify(); }));
+        view.update(|_, cx| {
+            harness.update(cx, |harness, cx| {
+                harness.expanded = false;
+                cx.notify();
+            })
+        });
         set(view, "short\n".into());
         assert!(scroll.bounds().size.height > one_row);
         assert!(scroll.bounds().size.height < capped.size.height);
@@ -3602,14 +3790,30 @@ mod tests {
             control: Some(7.),
             ..Default::default()
         });
-        for (size, expected) in [(InputSize::Small, 3.), (InputSize::Default, 7.), (InputSize::Large, 7.)] {
+        for (size, expected) in [
+            (InputSize::Small, 3.),
+            (InputSize::Default, 7.),
+            (InputSize::Large, 7.),
+        ] {
             let radius = InputRadius::themed_or(&theme, size, InputRadius::Small);
             assert_eq!(radius.themed_pixels(&theme, size, size.height()), expected);
         }
-        assert_eq!(InputRadius::Off.themed_pixels(&theme, InputSize::Default, 32.), 0.);
-        assert_eq!(InputRadius::Small.themed_pixels(&theme, InputSize::Default, 32.), 4.);
-        assert_eq!(InputRadius::Round.themed_pixels(&theme, InputSize::Default, 32.), 16.);
-        assert_eq!(InputRadius::themed_or(&Theme::light(), InputSize::Large, InputRadius::Small), InputRadius::Small);
+        assert_eq!(
+            InputRadius::Off.themed_pixels(&theme, InputSize::Default, 32.),
+            0.
+        );
+        assert_eq!(
+            InputRadius::Small.themed_pixels(&theme, InputSize::Default, 32.),
+            4.
+        );
+        assert_eq!(
+            InputRadius::Round.themed_pixels(&theme, InputSize::Default, 32.),
+            16.
+        );
+        assert_eq!(
+            InputRadius::themed_or(&Theme::light(), InputSize::Large, InputRadius::Small),
+            InputRadius::Small
+        );
     }
 
     #[test]
@@ -3723,6 +3927,154 @@ mod tests {
         );
         type_text(view, "X");
         assert_eq!(value.borrow().as_str(), "aXbc");
+    }
+
+    #[gpui::test]
+    fn input_handler_prefers_ime_only_when_editable(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<InputState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|window, cx| Harness {
+            state: cx.new(|cx| InputState::new(window, cx)),
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            let mut handler = InputHandlerImpl {
+                state: state.clone(),
+            };
+            use gpui::InputHandler as _;
+            assert!(handler.prefers_ime_for_printable_keys(window, cx));
+            state.update(cx, |state, _| {
+                state.props.borrow_mut().readonly = true;
+            });
+            assert!(!handler.prefers_ime_for_printable_keys(window, cx));
+            state.update(cx, |state, _| {
+                state.props.borrow_mut().readonly = false;
+                state.props.borrow_mut().disabled = true;
+            });
+            assert!(!handler.prefers_ime_for_printable_keys(window, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn input_handler_applies_platform_selection_changes(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<InputState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|window, cx| {
+            let state = cx.new(|cx| InputState::new(window, cx));
+            state.update(cx, |state, _| {
+                *state.props.borrow_mut() = InputProps {
+                    value: "a你b".into(),
+                    maxlength: None,
+                    readonly: false,
+                    disabled: false,
+                };
+                state.caret = 1;
+                state.anchor = 1;
+            });
+            Harness { state }
+        });
+        use gpui::InputHandler as _;
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            let mut handler = InputHandlerImpl {
+                state: state.clone(),
+            };
+            handler.set_selected_text_range(1..2, window, cx);
+            assert_eq!(state.read(cx).selection(), 1..4);
+            assert_eq!(state.read(cx).caret, 4);
+            assert_eq!(state.read(cx).anchor, 1);
+        });
+    }
+
+    #[gpui::test]
+    fn ime_selection_is_relative_to_preedit_and_caret_stays_after_existing_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Harness(gpui::Entity<InputState>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|window, cx| {
+            let state = cx.new(|cx| InputState::new(window, cx));
+            state.update(cx, |state, _| {
+                *state.props.borrow_mut() = InputProps {
+                    value: "你好结尾x".into(),
+                    maxlength: None,
+                    readonly: false,
+                    disabled: false,
+                };
+                state.caret = "你好".len();
+                state.anchor = state.caret;
+            });
+            Harness(state)
+        });
+        use gpui::InputHandler as _;
+        view.update(|window, cx| {
+            let state = harness.read(cx).0.clone();
+            let mut handler = InputHandlerImpl {
+                state: state.clone(),
+            };
+            let insertion = "你好".len();
+            handler.replace_and_mark_text_in_range(
+                Some(utf8_to_utf16("你好结尾x", insertion)..utf8_to_utf16("你好结尾x", insertion)),
+                "你好",
+                Some(2..2),
+                window,
+                cx,
+            );
+            assert_eq!(
+                state.read(cx).props.borrow().value.as_ref(),
+                "你好你好结尾x"
+            );
+            assert_eq!(
+                state.read(cx).marked,
+                Some(insertion..insertion + "你好".len())
+            );
+            assert_eq!(
+                state.read(cx).selection(),
+                insertion + "你好".len()..insertion + "你好".len()
+            );
+            assert_eq!(state.read(cx).caret, insertion + "你好".len());
+
+            handler.replace_and_mark_text_in_range(None, "你好世界", Some(4..4), window, cx);
+            assert_eq!(
+                state.read(cx).props.borrow().value.as_ref(),
+                "你好你好世界结尾x"
+            );
+            assert_eq!(
+                state.read(cx).marked,
+                Some(insertion..insertion + "你好世界".len())
+            );
+            assert_eq!(
+                state.read(cx).selection(),
+                insertion + "你好世界".len()..insertion + "你好世界".len()
+            );
+            let caret = insertion + "你好世界".len();
+            assert_eq!(state.read(cx).caret, caret);
+            assert_eq!(state.read(cx).marked, Some(insertion..caret));
+
+            handler.replace_text_in_range(None, "你好世界", window, cx);
+            assert_eq!(
+                state.read(cx).props.borrow().value.as_ref(),
+                "你好你好世界结尾x"
+            );
+            assert_eq!(state.read(cx).marked, None);
+            assert_eq!(state.read(cx).caret, caret);
+        });
     }
 
     #[gpui::test]
@@ -3874,7 +4226,7 @@ mod tests {
             MouseButton::Left,
             Modifiers::default(),
         );
-        press_key(view, "ctrl-a");
+        press_primary_key(view, "a");
         press_key(view, "end");
         press_key(view, "up");
         type_text(view, "X");
@@ -3939,6 +4291,46 @@ mod tests {
         view.simulate_event(gpui::KeyUpEvent { keystroke });
     }
 
+    fn press_primary_key(view: &mut gpui::VisualTestContext, key: &str) {
+        let key = if cfg!(target_os = "macos") {
+            format!("cmd-{key}")
+        } else {
+            format!("ctrl-{key}")
+        };
+        press_key(view, &key);
+    }
+
+    #[gpui::test]
+    fn primary_backspace_deletes_to_the_start_of_the_field(cx: &mut gpui::TestAppContext) {
+        use std::cell::RefCell as StdCell;
+        struct Harness(Rc<StdCell<String>>);
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let value = self.0.clone();
+                let current = value.borrow().clone();
+                div().w(px(300.)).child(
+                    el_input()
+                        .id("primary-backspace")
+                        .value(current)
+                        .oninput(move |reported, _, _| *value.borrow_mut() = reported.to_string()),
+                )
+            }
+        }
+        let value = Rc::new(StdCell::new(String::from("hello world")));
+        let (_, view) = cx.add_window_view({
+            let value = value.clone();
+            move |_, _| Harness(value)
+        });
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_mouse_down(
+            gpui::point(px(180.), px(16.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        press_primary_key(view, "backspace");
+        assert!(value.borrow().is_empty());
+    }
+
     #[gpui::test]
     fn edit_menu_cuts_selected_text_and_restores_focus(cx: &mut gpui::TestAppContext) {
         struct Harness(Rc<RefCell<String>>);
@@ -3995,7 +4387,9 @@ mod tests {
         struct Harness;
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-                div().w(px(300.)).child(el_input().id("edit-menu-dismiss-test"))
+                div()
+                    .w(px(300.))
+                    .child(el_input().id("edit-menu-dismiss-test"))
             }
         }
         let (_, view) = cx.add_window_view(|_, _| Harness);
@@ -4145,7 +4539,14 @@ mod tests {
             });
         });
         view.run_until_parked();
-        assert_eq!(reported.borrow().iter().map(|value| value.as_ref()).collect::<Vec<_>>(), ["/技能 🎵", "/技能! 🎵"]);
+        assert_eq!(
+            reported
+                .borrow()
+                .iter()
+                .map(|value| value.as_ref())
+                .collect::<Vec<_>>(),
+            ["/技能 🎵", "/技能! 🎵"]
+        );
         view.update(|window, cx| {
             let input = harness.read(cx).input.clone();
             assert!(apply_history(&input, true, window, cx));
@@ -4196,7 +4597,7 @@ mod tests {
         assert_eq!(value.borrow().as_str(), "ab");
 
         // One undo removes the whole typing run, one redo brings it back.
-        press_key(view, "ctrl-z");
+        press_primary_key(view, "z");
         assert_eq!(value.borrow().as_str(), "");
         press_key(
             view,
@@ -4210,12 +4611,12 @@ mod tests {
 
         // Replacing a selection and undoing restores the selection as well as
         // the text.
-        press_key(view, "ctrl-a");
+        press_primary_key(view, "a");
         type_text(view, "x");
         assert_eq!(value.borrow().as_str(), "x");
-        press_key(view, "ctrl-z");
+        press_primary_key(view, "z");
         assert_eq!(value.borrow().as_str(), "ab");
-        press_key(view, "ctrl-z");
+        press_primary_key(view, "z");
         assert_eq!(value.borrow().as_str(), "");
         press_key(
             view,
@@ -4258,7 +4659,7 @@ mod tests {
         view.update(|_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string("a\r\nb\nc".into()));
         });
-        press_key(view, "ctrl-v");
+        press_primary_key(view, "v");
         assert_eq!(
             value.borrow().as_str(),
             "abc",
@@ -4360,11 +4761,16 @@ mod tests {
         assert_eq!(value.borrow().as_str(), "hi");
 
         // Select all with Ctrl+A, then typing replaces the selection.
-        let ctrl_a = view.update(|_, cx| {
-            gpui::Keystroke::parse_with_os("ctrl-a", cx.platform_info().os).unwrap()
+        let primary_a = view.update(|_, cx| {
+            let key = if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            };
+            gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap()
         });
         view.simulate_event(gpui::KeyDownEvent {
-            keystroke: ctrl_a,
+            keystroke: primary_a,
             is_held: false,
             prefer_character_input: false,
         });

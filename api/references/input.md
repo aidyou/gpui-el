@@ -90,6 +90,10 @@ selection, IME, and undo state inside that entity.
   scrolling and caret state live in that key, so repeated fields at one call
   site need distinct IDs.
 - Editing keys follow the platform (Command on macOS, Control elsewhere).
+  Command/Ctrl+Left and +Right move to the field's start/end; Option/Ctrl+Left
+  and +Right move by word (Option on macOS, Ctrl elsewhere). Command+Backspace
+  clears to the field start on macOS; Ctrl+Backspace deletes the preceding word
+  elsewhere.
 - Single-line fields scroll horizontally so the caret stays visible after an
   edit, paste, or IME commit. Textareas follow the caret on edits, paste,
   navigation, and focus; wheel and scrollbar scrolling stay where the user put
