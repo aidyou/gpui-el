@@ -1607,6 +1607,43 @@ fn gallery_tooltip_family_opens_and_closes(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn gallery_long_tooltip_wraps_within_its_measure(cx: &mut gpui::TestAppContext) {
+    let (_, view) = cx.add_window_view(|_, cx| {
+        Locale::English.set(cx);
+        cx.set_reduce_motion(true);
+        let gallery = Gallery {
+            page: Page::Tooltip,
+            ..Gallery::default()
+        };
+        gallery.apply_theme(cx);
+        gallery
+    });
+    view.simulate_resize(size(px(1040.), px(900.)));
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let area = view
+        .debug_bounds("tooltip-long-area")
+        .expect("long tooltip area");
+    view.simulate_mouse_move(area.center(), None, Default::default());
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(100));
+    view.run_until_parked();
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    let popup = view
+        .debug_bounds("tooltip-popup")
+        .expect("long tooltip popup");
+    assert!(
+        popup.size.width <= px(320.),
+        "long tooltip should keep the reading measure, got {}",
+        popup.size.width
+    );
+    assert!(
+        popup.size.height > px(40.),
+        "long tooltip copy should wrap onto several lines, got {}",
+        popup.size.height
+    );
+}
+
+#[gpui::test]
 fn gallery_select_can_create_a_new_option(cx: &mut gpui::TestAppContext) {
     let (gallery, view) = cx.add_window_view(|_, cx| {
         Locale::English.set(cx);

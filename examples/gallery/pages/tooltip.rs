@@ -40,6 +40,24 @@ impl Gallery {
             ))
             .child(self.section(
                 cx,
+                "tooltip-long",
+                &s.tooltip_long,
+                || "el_tooltip().content(\"Long tooltip copy wraps at the 320 px reading measure...\").child(el_button().label(\"Hover me\"));".into(),
+                div()
+                    .debug_selector(|| "tooltip-long-area".into())
+                    .child(
+                        el_tooltip()
+                            .id("tooltip-long-demo")
+                            .content(s.tooltip_long_content.as_str())
+                            .child(
+                                el_button()
+                                    .id("tooltip-long-trigger")
+                                    .label(s.tooltip_hover.as_str()),
+                            ),
+                    ),
+            ))
+            .child(self.section(
+                cx,
                 "tooltip-placements",
                 &s.tooltip_placements,
                 || "el_tooltip().placement(PopupPlacement::TopStart).content(\"Aligned start\");".into(),

@@ -654,6 +654,8 @@ copy_fields!(
     notification_bottom,
     notification_working,
     tooltip_basic,
+    tooltip_long,
+    tooltip_long_content,
     tooltip_placements,
     tooltip_effects,
     tooltip_triggers,

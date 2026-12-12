@@ -929,6 +929,7 @@ impl RenderOnce for Tooltip {
                 .role(gpui::Role::Tooltip)
                 .relative()
                 .flex()
+                .flex_col()
                 .min_w_0()
                 .px(px(self.padding_x))
                 .py(px(self.padding_y))
@@ -991,20 +992,7 @@ impl RenderOnce for Tooltip {
                         window.refresh();
                     }
                 });
-            // A fixed width must constrain the content box as well: a flexible
-            // child otherwise keeps its max-content width and paints outside
-            // the popup.
-            if self.width.is_some() {
-                popup = popup.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .child(self.content)
-                        .into_any_element(),
-                );
-            } else {
-                popup = popup.child(self.content);
-            }
+            popup = popup.child(self.content);
             if self.show_arrow && !unmeasured {
                 popup = popup.child(arrow(placement, measured_size, background, resolved.anchor));
             }
@@ -1218,6 +1206,90 @@ mod tests {
             view.run_until_parked();
         }
         assert!(view.debug_bounds("tooltip-popup").is_none());
+    }
+
+    #[gpui::test]
+    fn long_tooltip_content_wraps_inside_the_popup(cx: &mut gpui::TestAppContext) {
+        const LONG: &str = "This is a fairly long tooltip sentence that should wrap onto several lines when it exceeds the available reading measure of the tooltip panel. It keeps going so wrapping is guaranteed.";
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_tooltip()
+                        .id("tooltip-wrapped")
+                        .visible(true)
+                        .content(div().debug_selector(|| "tooltip-body".into()).child(LONG))
+                        .child(div().id("tooltip-wrap-trigger").w(px(120.)).h(px(40.))),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        for _ in 0..3 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        let popup = view.debug_bounds("tooltip-popup").expect("popup");
+        let body = view.debug_bounds("tooltip-body").expect("body");
+        assert!(
+            popup.size.width <= px(320.),
+            "popup should keep the 320 px reading measure, got {}",
+            popup.size.width
+        );
+        assert!(
+            body.size.height >= px(60.),
+            "long text should occupy several wrapped lines, got {}",
+            body.size.height
+        );
+        assert!(
+            body.right() <= popup.right(),
+            "body right {} exceeds popup right {}",
+            body.right(),
+            popup.right()
+        );
+        assert!(
+            body.bottom() <= popup.bottom(),
+            "body bottom {} exceeds popup bottom {}",
+            body.bottom(),
+            popup.bottom()
+        );
+    }
+
+    #[gpui::test]
+    fn short_tooltip_stays_shrink_to_fit(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_tooltip()
+                        .id("tooltip-short")
+                        .visible(true)
+                        .content(
+                            div()
+                                .debug_selector(|| "tooltip-short-body".into())
+                                .child("Native tooltip"),
+                        )
+                        .child(div().id("tooltip-short-trigger").w(px(120.)).h(px(40.))),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        for _ in 0..3 {
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            view.run_until_parked();
+        }
+        let popup = view.debug_bounds("tooltip-popup").expect("popup");
+        let body = view.debug_bounds("tooltip-short-body").expect("body");
+        assert!(
+            popup.size.width < px(200.),
+            "short tooltips should not take the full reading measure, got {}",
+            popup.size.width
+        );
+        assert!(
+            body.right() <= popup.right(),
+            "short body overflows the popup"
+        );
     }
 
     #[gpui::test]

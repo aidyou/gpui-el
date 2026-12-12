@@ -728,6 +728,8 @@ notification_progress: Show progress
 notification_bottom: Bottom-left
 notification_working: Work is in progress
 tooltip_basic: Basic tooltip
+tooltip_long: Long content
+tooltip_long_content: Tooltips wrap long copy at the 320 px reading measure instead of letting it spill past the background. This example deliberately exceeds that limit so the panel grows to fit every wrapped line while keeping its padding and border around the text.
 tooltip_placements: Twelve placements
 tooltip_effects: Dark and light themes
 tooltip_triggers: Click, focus, and context menu

@@ -728,6 +728,8 @@ notification_progress: 显示进度
 notification_bottom: 左下角
 notification_working: 正在处理
 tooltip_basic: 基本文字提示
+tooltip_long: 长文本
+tooltip_long_content: 当文字提示的内容较长时，会在 320 像素的阅读宽度内自动换行，而不会溢出背景。这个示例刻意超过了该宽度，用来展示面板会随换行后的行数增高，同时保持文字四周的内边距与边框。
 tooltip_placements: 十二向定位
 tooltip_effects: 深色与浅色主题
 tooltip_triggers: 点击、聚焦与右键菜单
