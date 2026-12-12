@@ -5025,7 +5025,12 @@ mod tests {
         view.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
         view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         frame(view);
-        press(view, "ctrl-c");
+        let copy_shortcut = if view.update(|_, cx| cx.platform_info().is_mac()) {
+            "cmd-c"
+        } else {
+            "ctrl-c"
+        };
+        press(view, copy_shortcut);
         frame(view);
         let selected = clipboard(view).expect("selected text");
         assert!(

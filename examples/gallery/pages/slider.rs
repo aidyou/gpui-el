@@ -321,17 +321,19 @@ mod tests {
             gpui::MouseButton::Left,
             gpui::Modifiers::default(),
         );
+        // The 300 px row reserves half a 30 px handle area at each runway
+        // end, so 210 px from the row start is 72 % of the 270 px runway.
         view.simulate_event(gpui::MouseMoveEvent {
             position: gpui::point(px(210.), px(16.)),
             pressed_button: Some(gpui::MouseButton::Left),
             ..Default::default()
         });
-        assert_eq!(*value.borrow(), 70.);
+        assert_eq!(*value.borrow(), 72.);
         view.simulate_mouse_up(
             gpui::point(px(210.), px(16.)),
             gpui::MouseButton::Left,
             gpui::Modifiers::default(),
         );
-        assert_eq!(*value.borrow(), 70.);
+        assert_eq!(*value.borrow(), 72.);
     }
 }

@@ -711,12 +711,17 @@ fn gallery_chart_page_draws_native_plots(cx: &mut gpui::TestAppContext) {
         gallery.apply_theme(cx);
         gallery
     });
-    view.simulate_resize(size(px(1040.), px(1800.)));
+    // The page now holds five chart sections; the shorter pie demo needs a
+    // taller window for its plot to stay inside the hit-testable viewport.
+    view.simulate_resize(size(px(1040.), px(2400.)));
     view.update(|window, cx| window.draw(cx).clear(cx));
     for selector in ["native-line-chart", "native-bar-chart", "native-pie-chart"] {
         let bounds = view.debug_bounds(selector).expect(selector);
-        assert!(bounds.size.width > px(0.));
-        assert!(bounds.size.height >= px(220.));
+        assert!(bounds.size.width > px(0.), "{selector}: {bounds:?}");
+        // The last pie demo deliberately asks for 180 px to show a shorter
+        // chart, so this checks that each kind has real height rather than
+        // the 220 px default.
+        assert!(bounds.size.height >= px(180.), "{selector}: {bounds:?}");
     }
     let axis = view
         .debug_bounds("native-chart-secondary-axis")
@@ -1253,10 +1258,15 @@ fn gallery_color_picker_text_input_commits(cx: &mut gpui::TestAppContext) {
     );
     view.update(|window, cx| window.draw(cx).clear(cx));
     assert!(view.debug_bounds("color-picker-panel").is_some());
-    let ctrl_a = view
-        .update(|_, cx| gpui::Keystroke::parse_with_os("ctrl-a", cx.platform_info().os).unwrap());
+    let select_all = if view.update(|_, cx| cx.platform_info().is_mac()) {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
+    let select_all = view
+        .update(|_, cx| gpui::Keystroke::parse_with_os(select_all, cx.platform_info().os).unwrap());
     view.simulate_event(gpui::KeyDownEvent {
-        keystroke: ctrl_a,
+        keystroke: select_all,
         is_held: false,
         prefer_character_input: false,
     });
@@ -1655,14 +1665,25 @@ fn gallery_select_can_create_a_new_option(cx: &mut gpui::TestAppContext) {
         gallery.apply_theme(cx);
         gallery
     });
-    view.simulate_resize(size(px(1040.), px(900.)));
+    // The creatable-select demo sits below 900 LP once the page gained its
+    // later sections, so give the window enough room to include it.
+    view.simulate_resize(size(px(1040.), px(1400.)));
     view.update(|window, cx| window.draw(cx).clear(cx));
     let target = view
         .debug_bounds("select-create")
         .expect("gallery creatable select bounds");
     view.simulate_click(target.center(), gpui::Modifiers::default());
+    view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        view.debug_bounds("select-popup").is_some(),
+        "select popup opens on click; target={target:?}"
+    );
     view.simulate_input("new");
     view.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        view.debug_bounds("select-create-option").is_some(),
+        "typing offers a create row"
+    );
     let create = view
         .debug_bounds("select-create-option")
         .expect("create option row");
