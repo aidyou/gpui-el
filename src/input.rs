@@ -1596,12 +1596,12 @@ impl gpui::InputHandler for InputHandlerImpl {
         // Linux and Wayland commit with `None`; replace the marked preedit
         // range rather than inserting after it.
         let range = ime_replacement_range(&self.state, range_utf16, cx);
-        let had_marked = self.state.read(cx).marked.is_some();
-        let replacement_range = if had_marked {
-            self.state.read(cx).marked.clone().unwrap()
-        } else {
-            range.clone()
-        };
+        let replacement_range = self
+            .state
+            .read(cx)
+            .marked
+            .clone()
+            .unwrap_or_else(|| range.clone());
         let value = self.state.read(cx).props.borrow().value.clone();
         let before = value.get(..replacement_range.start).unwrap_or_default();
         let after = value.get(replacement_range.end..).unwrap_or_default();
@@ -1643,11 +1643,7 @@ impl gpui::InputHandler for InputHandlerImpl {
         let value = self.state.read(cx).props.borrow().value.clone();
         let had_marked = self.state.read(cx).marked.is_some();
         let range = ime_replacement_range(&self.state, range_utf16, cx);
-        let range = if had_marked {
-            self.state.read(cx).marked.clone().unwrap()
-        } else {
-            range
-        };
+        let range = self.state.read(cx).marked.clone().unwrap_or(range);
         let props = self.state.read(cx).props.borrow().clone();
         let preedit_start = range.start.min(value.len());
         let preedit_end = range.end.min(value.len());

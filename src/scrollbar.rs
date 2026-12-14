@@ -1688,7 +1688,7 @@ mod tests {
             let height = height.clone();
             move |cx| cx.new(|_| Rows { height })
         });
-        let (_, view) = cx.add_window_view({
+        let (harness, view) = cx.add_window_view({
             let handle = handle.clone();
             let rows = rows.clone();
             move |_, _| Harness { handle, rows }
@@ -1700,7 +1700,13 @@ mod tests {
         assert_eq!(handle.max_offset().y, px(0.));
         height.set(600.);
         let rows_for_update = rows.clone();
-        view.update(move |_, cx| rows_for_update.update(cx, |_, cx| cx.notify()));
+        // The viewport must relayout before it can publish the new content
+        // bounds; a child entity notification alone does not re-render its
+        // owner in the current GPUI layout model.
+        view.update(move |_, cx| {
+            rows_for_update.update(cx, |_, cx| cx.notify());
+            cx.notify(harness.entity_id());
+        });
         for _ in 0..2 {
             view.update(|window, cx| window.draw(cx).clear(cx));
             view.run_until_parked();

@@ -1647,7 +1647,6 @@ impl RenderOnce for Select {
                         Arc::new(id.clone()),
                         format!("option-{}", option_index).into(),
                     );
-                    let option_hover_radius = option_hover_radius;
                     let row =
                         hover_rows.row(active_index, option_id.clone(), window, cx, move |cx| {
                             let active = state.read(cx).active == Some(active_index);
@@ -1757,7 +1756,6 @@ impl RenderOnce for Select {
                     let id = id.clone();
                     let state = state.clone();
                     let updates = hover_rows.clone();
-                    let option_hover_radius = option_hover_radius;
                     let key = ElementId::NamedChild(Arc::new(id.clone()), "create-option".into());
                     let row = hover_rows.row(active_index, key, window, cx, move |cx| {
                         let active = state.read(cx).active == Some(active_index);

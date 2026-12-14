@@ -1441,7 +1441,7 @@ fn main() {
             );
             cx.spawn(async move |cx| {
                 let result = open.await;
-                let _ = cx.update(|cx| match result {
+                cx.update(|cx| match result {
                     Ok(_) => cx.activate(true),
                     Err(error) => {
                         eprintln!("Could not open the gallery window: {error}");
