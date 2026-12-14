@@ -107,32 +107,40 @@ impl Gallery {
             .id("settings-models")
             .title(s.settings_models.as_str())
             .outside_scrollbar(true)
-            .virtual_rows(entries.iter().map(|&(name, _)| name.into()).collect(), move |index, _| {
-                let &(name, enabled) = entries.get(index)?;
-                let owner = row_owner.clone();
-                Some(SettingsItem::new(name, name)
-                    .description(s.settings_models_desc.as_str())
-                    .leading(el_avatar().size(AvatarSize::Small).text(name))
-                    .action(
-                        el_switch()
-                            .id(format!("settings-model-{name}"))
-                            .accessibility_label(format!("{}: {name}", s.settings_model_toggle))
-                            .checked(enabled)
-                            .onchange(move |value, _, cx| {
-                                owner.update(cx, |this, cx| {
-                                    if let Some((_, enabled)) = this
-                                        .settings_list
-                                        .models
-                                        .iter_mut()
-                                        .find(|(key, _)| *key == name)
-                                    {
-                                        *enabled = value;
-                                        cx.notify();
-                                    }
-                                });
-                            }),
-                    ))
-            })
+            .virtual_rows(
+                entries.iter().map(|&(name, _)| name.into()).collect(),
+                move |index, _| {
+                    let &(name, enabled) = entries.get(index)?;
+                    let owner = row_owner.clone();
+                    Some(
+                        SettingsItem::new(name, name)
+                            .description(s.settings_models_desc.as_str())
+                            .leading(el_avatar().size(AvatarSize::Small).text(name))
+                            .action(
+                                el_switch()
+                                    .id(format!("settings-model-{name}"))
+                                    .accessibility_label(format!(
+                                        "{}: {name}",
+                                        s.settings_model_toggle
+                                    ))
+                                    .checked(enabled)
+                                    .onchange(move |value, _, cx| {
+                                        owner.update(cx, |this, cx| {
+                                            if let Some((_, enabled)) = this
+                                                .settings_list
+                                                .models
+                                                .iter_mut()
+                                                .find(|(key, _)| *key == name)
+                                            {
+                                                *enabled = value;
+                                                cx.notify();
+                                            }
+                                        });
+                                    }),
+                            ),
+                    )
+                },
+            )
             .onreorder(move |source, target, _, cx| {
                 owner.update(cx, |this, cx| {
                     let models = &mut this.settings_list.models;

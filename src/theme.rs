@@ -46,7 +46,11 @@ impl CornerRadii {
     }
 
     pub(crate) fn for_control(self, small: bool) -> Option<f32> {
-        Self::valid(if small { self.small_control } else { self.control })
+        Self::valid(if small {
+            self.small_control
+        } else {
+            self.control
+        })
     }
 
     pub(crate) fn panel(self) -> Option<f32> {

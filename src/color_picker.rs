@@ -1084,7 +1084,11 @@ impl RenderOnce for ColorPicker {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(el_component_icon("arrow-down").size(12.).color(rgb(0xffffff))),
+                            .child(
+                                el_component_icon("arrow-down")
+                                    .size(12.)
+                                    .color(rgb(0xffffff)),
+                            ),
                     ),
             );
         } else {
@@ -1137,8 +1141,12 @@ impl RenderOnce for ColorPicker {
             let sv_height = state.read(cx).sv_height();
             let focus_color = theme.colors().focus;
             let pure = Color::from_hsv(hue, 1., 1., 1.).hsla();
-            let scroll = window.use_keyed_state((id.clone(), "panel-scroll"), cx,
-                |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+            let scroll = window
+                .use_keyed_state((id.clone(), "panel-scroll"), cx, |_, _| {
+                    gpui::ScrollHandle::new()
+                })
+                .read(cx)
+                .clone();
             let viewport_panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "color-picker-panel".into())
@@ -1768,7 +1776,11 @@ mod tests {
                 )
             }
         }
-        for (always, height, visible) in [(false, 220., false), (true, 220., true), (true, 600., false)] {
+        for (always, height, visible) in [
+            (false, 220., false),
+            (true, 220., true),
+            (true, 600., false),
+        ] {
             let (_, view) = cx.add_window_view(|_, cx| {
                 cx.set_reduce_motion(true);
                 Harness(always)
@@ -1781,7 +1793,11 @@ mod tests {
             }
             assert!(view.debug_bounds("color-picker-panel").is_some());
             assert!(view.debug_bounds("scrollbar-thumb-h").is_none());
-            assert_eq!(view.debug_bounds("scrollbar-thumb-v").is_some(), visible, "always={always}, height={height}");
+            assert_eq!(
+                view.debug_bounds("scrollbar-thumb-v").is_some(),
+                visible,
+                "always={always}, height={height}"
+            );
         }
     }
 

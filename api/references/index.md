@@ -1,5 +1,7 @@
 # gpui-el API index
 
+`gpui-el` is in early development: not every component is fully tested or accepted on every platform, and public APIs may change. Check the version in `Cargo.lock` and verify the affected flow in the target environment.
+
 Start with [the skill](../SKILL.md) or open a component directly. Examples are Rust fragments for a GPUI view or host, not standalone applications. Families group companion builders (for example `el_checkbox_group` is on the Checkbox page).
 
 When reading this directory in the full repository, use each page's relative Source and Gallery links. A standalone Skill installation contains the Markdown only, not the Rust source or gallery; for exact signatures use [gpui-el on docs.rs](https://docs.rs/gpui-el), selecting the version in your `Cargo.lock`, or open the source of your locked dependency (including any Git or path override).

@@ -1935,7 +1935,8 @@ impl Frame {
                 .as_ref()
                 .map(|(closed, opened)| if open { opened.clone() } else { closed.clone() })
                 .unwrap_or_else(|| {
-                    el_component_icon(if floating { "ArrowRight" } else { "ArrowDown" }).rotate(angle)
+                    el_component_icon(if floating { "ArrowRight" } else { "ArrowDown" })
+                        .rotate(angle)
                 });
             if !top {
                 row = row.child(div().flex_1());
@@ -2109,7 +2110,11 @@ impl Frame {
             .py(px(metrics.popup_padding))
             .min_w(px(metrics.popup_min_width))
             .max_h(self.max_popup_height)
-            .rounded(px(self.theme.corner_radii.menu().unwrap_or(metrics.popup_radius)))
+            .rounded(px(self
+                .theme
+                .corner_radii
+                .menu()
+                .unwrap_or(metrics.popup_radius)))
             .shadow(self.theme.overlay_shadow())
             .bg(rgb(self.theme.overlay_background()));
         let styled = if let Some(style) = branch
@@ -2122,7 +2127,13 @@ impl Frame {
             base
         };
         let scrollbar_id = (ElementId::from(popup_id.clone()), "scrollbar");
-        let scroll = self.state.read(cx).scrolls.get(&key).cloned().unwrap_or_default();
+        let scroll = self
+            .state
+            .read(cx)
+            .scrolls
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
         let popup_bounds = gpui::canvas(
             {
                 let owner = self.state.clone();

@@ -333,13 +333,19 @@ impl RenderOnce for InfiniteScroll {
         let delay = self.delay;
         let distance = self.distance;
         let handle = state.read(cx).handle.clone();
-        crate::el_scrollbar().id((self.id, "chrome")).axis(gpui::Axis::Vertical).always(self.scrollbar_always)
+        crate::el_scrollbar()
+            .id((self.id, "chrome"))
+            .axis(gpui::Axis::Vertical)
+            .always(self.scrollbar_always)
             .onscroll(move |event, window, cx| {
                 let offset = -event.scroll_top;
                 let previous = state.read(cx).last_offset;
                 state.update(cx, |state, _| state.last_offset = offset);
                 let max = f32::from(state.read(cx).handle.max_offset().y);
-                if !disabled && !finished && !loading && offset < previous
+                if !disabled
+                    && !finished
+                    && !loading
+                    && offset < previous
                     && near_bottom(offset, max, distance)
                 {
                     request_load(&state, onload.as_ref(), delay, window, cx);

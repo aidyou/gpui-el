@@ -1120,7 +1120,10 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                         window.refresh();
                         cx.stop_propagation();
                     })
-                    .child(el_component_icon(if increase { "arrow-up" } else { "arrow-down" }).size(12.));
+                    .child(
+                        el_component_icon(if increase { "arrow-up" } else { "arrow-down" })
+                            .size(12.),
+                    );
                 if !increase {
                     segment =
                         segment.child(div().text_size(px(13.)).child(format!("{selected:02}")));
@@ -1227,9 +1230,17 @@ fn render_time_columns(columns: TimeColumns<'_>, cx: &App) -> Div {
                 .child(value.to_string());
             list = list.child(cell);
         }
-        column_lists = column_lists.child(crate::el_scrollbar()
-            .id((columns.id.clone(), format!("time-scrollbar-{}-{name}", columns.side)))
-            .axis(gpui::Axis::Vertical).always(columns.scrollbar_always).decorate(list, scroll).flex_1());
+        column_lists = column_lists.child(
+            crate::el_scrollbar()
+                .id((
+                    columns.id.clone(),
+                    format!("time-scrollbar-{}-{name}", columns.side),
+                ))
+                .axis(gpui::Axis::Vertical)
+                .always(columns.scrollbar_always)
+                .decorate(list, scroll)
+                .flex_1(),
+        );
     }
     column_lists
 }
@@ -1439,7 +1450,10 @@ fn render_range_control(
         .items_center()
         .w_full()
         .h(px(size.height()))
-        .rounded(px(theme.corner_radii.for_control(size == InputSize::Small).unwrap_or(4.)))
+        .rounded(px(theme
+            .corner_radii
+            .for_control(size == InputSize::Small)
+            .unwrap_or(4.)))
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -1596,7 +1610,11 @@ impl RenderOnce for TimePicker {
             .value(display)
             .placeholder(placeholder)
             .size(size)
-            .radius(crate::InputRadius::themed_or(&theme, size, crate::InputRadius::Small))
+            .radius(crate::InputRadius::themed_or(
+                &theme,
+                size,
+                crate::InputRadius::Small,
+            ))
             .disabled(disabled)
             .readonly(readonly || !editable)
             .clearable(clearable)

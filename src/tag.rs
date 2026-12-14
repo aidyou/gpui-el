@@ -631,7 +631,10 @@ impl RenderOnce for CheckTag {
             // `padding: 7px 15px` in Theme Chalk `check-tag.scss`.
             .py(px(7.))
             .px(px(15.))
-            .rounded(px(theme.corner_radii.for_control(false).unwrap_or(tokens::radius::BASE)))
+            .rounded(px(theme
+                .corner_radii
+                .for_control(false)
+                .unwrap_or(tokens::radius::BASE)))
             .text_size(px(tokens::font_size::BASE))
             .line_height(px(tokens::font_size::BASE))
             .font_weight(FontWeight::BOLD)

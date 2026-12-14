@@ -1,26 +1,28 @@
-# Element Plus 组件排除清单
+# Element Plus component exclusions
 
-**上游导航有页面，不等于 `gpui-el` 要实现一个组件。** 仅用于展示设计规范、罗列组件或讲解 Web 接入的页面，不新增独立 `el_*` API，不占展厅组件页，也不计入组件覆盖率。页面里的设计规范仍是已纳入组件的对照依据。
+[简体中文](COMPONENT_EXCLUSIONS.zh.md) | English
 
-## 不作为组件移植
+**An upstream navigation page does not mean `gpui-el` must implement a component.** Pages that only present design guidance, list components, or explain web integration do not add standalone `el_*` APIs, do not occupy a gallery component page, and are not counted toward component coverage. Their design guidance is still a comparison basis for the components that are included.
 
-| Element Plus 条目 | 上游路径（相对于源码根目录） | 在 `gpui-el` 中如何处理 |
+## Not ported as components
+
+| Element Plus entry | Upstream path (relative to the source root) | How `gpui-el` handles it |
 | --- | --- | --- |
-| Border 边框 | `docs/en-US/component/border.md` | 不做 `el_border`；边框、圆角、阴影作为设计令牌或 GPUI 样式，由实际组件使用。 |
-| Color 色彩 | `docs/en-US/component/color.md` | 不做 `el_color`；品牌色、语义色和中性色由主题令牌提供。色板仅是设计参考。 |
-| Typography 排版 | `docs/en-US/component/typography.md` | 不做 `el_typography`；字体、字号、字重和行高由主题与组件样式提供。 |
-| Overview 组件总览 | `docs/en-US/component/overview.md` | 只是文档索引，不是组件；本库用自己的展厅导航组织组件。 |
-| Built-in Transition 内置过渡 | `docs/en-US/guide/transitions.md` | 不照搬 Vue/CSS 的通用过渡包装器；淡入淡出、缩放和折叠等仍按具体组件的行为要求原生实现。 |
+| Border | `docs/en-US/component/border.md` | No `el_border`; borders, radii and shadows are design tokens or GPUI styles consumed by actual components. |
+| Color | `docs/en-US/component/color.md` | No `el_color`; brand, semantic and neutral colors come from theme tokens. The palette is only a design reference. |
+| Typography | `docs/en-US/component/typography.md` | No `el_typography`; fonts, sizes, weights and line heights come from the theme and component styles. |
+| Overview | `docs/en-US/component/overview.md` | Documentation index, not a component; this library organizes components through its own gallery navigation. |
+| Built-in Transition | `docs/en-US/guide/transitions.md` | Do not copy the generic Vue/CSS transition wrapper; fade, zoom and collapse remain native implementations driven by each component's required behavior. |
 
-主题定制、暗色模式、国际化等上游指南也不按页面立组件；相应能力由本库的主题和应用配置承担。Vue 的 CSS 命名空间、SSR 和 DOM Teleport 不直接移植；这不排除 GPUI 浮层、焦点管理等桌面能力。
+Theme customization, dark mode, internationalization and similar upstream guides also do not create components by page; the corresponding capabilities are handled by this library's theme and application configuration. Vue's CSS namespace, SSR and DOM Teleport are not ported directly; this does not exclude desktop capabilities such as GPUI popups and focus management.
 
-## 已实现但决定移除
+## Implemented but removed
 
-- **Descriptions（描述列表）· 已移除（2026-12-02）**：不再对齐上游，公开 API、展厅页面/导航/搜索/文案与 API 表已删除；不存在 `el_descriptions` / `DescriptionsItem` 导出。只读键值布局用现有 `Card` + `Row/Col` + `Text` 组合（展厅 Card 页保留「只读详细信息」迁移范例），需要排序、比较或复制多条记录时用 `Table`。这是破坏性变更：外部宿主如引用旧导出，需按上述组合迁移；本次未在已授权仓库中找到使用点，但不能据此断言所有外部宿主未使用。历史审计记录保留，不再作为新组件立项。
+- **Descriptions · removed (2026-12-02)**: no longer aligned with upstream. The public API, gallery page/navigation/search/copy, and API tables were removed; there is no `el_descriptions` / `DescriptionsItem` export. For read-only key/value layouts, compose `Card` + `Row`/`Col` + `Text` (the gallery Card page keeps a "read-only details" migration example). Use `Table` when multiple records need sorting, comparison or copying. This is a breaking change: external hosts that reference the old export must migrate to the composition above. No usage was found in the host code we inspected, but that does not prove no external host uses it. The historical audit record remains, but this is no longer treated as a new component proposal.
 
-## 不要误排
+## Do not exclude by mistake
 
-- `ColorPicker`／`ColorPickerPanel` 是颜色输入控件，不是 `Color` 色板；`Divider` 是独立的内容分隔组件，不是 `Border` 样式页；`Text` 有省略等组件行为，不是 `Typography` 规范页。
-- `Layout`（Row／Col）、`Container`、`Space`、`Icon` 等已有独立用途；即使无需交互，也不属于这份排除清单。`Config Provider` 是实际的配置入口，不是指南页；原生等价配置是否需要新增 API，应单独评估。
+- `ColorPicker` / `ColorPickerPanel` are color input controls, not the `Color` palette; `Divider` is a standalone content separator, not the `Border` style page; `Text` has component behavior such as truncation, and is not the `Typography` guidance page.
+- `Layout` (Row/Col), `Container`, `Space`, `Icon` and similar entries already have independent uses; even when they need no interaction, they are not part of this exclusion list. `Config Provider` is a real configuration entry, not a guide page; whether native equivalent configuration needs a new API should be evaluated separately.
 
-筛选新条目时，先看上游是否定义了独立的布局、内容、交互或配置契约。不要只因外观简单、没有事件，或 GPUI 已有底层原语，就把真实组件列为排除项。
+When screening a new entry, first check whether upstream defines an independent layout, content, interaction or configuration contract. Do not exclude a real component merely because its appearance is simple, it has no events, or GPUI already provides lower-level primitives.

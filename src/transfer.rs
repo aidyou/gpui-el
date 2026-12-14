@@ -764,8 +764,13 @@ impl RenderOnce for Transfer {
                         .h(px((items.len() - last) as f32 * row_height)),
                 );
             }
-            root = root.child(crate::el_scrollbar().id((id.clone(), side))
-                .axis(gpui::Axis::Vertical).always(scrollbar_always).decorate(list, scroll));
+            root = root.child(
+                crate::el_scrollbar()
+                    .id((id.clone(), side))
+                    .axis(gpui::Axis::Vertical)
+                    .always(scrollbar_always)
+                    .decorate(list, scroll),
+            );
             let footer = if right {
                 right_footer.take()
             } else {

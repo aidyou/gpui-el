@@ -222,7 +222,10 @@ impl RenderOnce for Card {
             .aria_label(self.accessible_name(locale))
             .flex()
             .flex_col()
-            .rounded(px(self.radius.or_else(|| theme.corner_radii.panel()).unwrap_or(tokens::radius::BASE)))
+            .rounded(px(self
+                .radius
+                .or_else(|| theme.corner_radii.panel())
+                .unwrap_or(tokens::radius::BASE)))
             .border_1()
             .border_color(border)
             .bg(self.background.unwrap_or(colors.surface))
@@ -268,12 +271,20 @@ impl RenderOnce for Card {
             body = body.child(content);
         }
         root = if let Some(height) = self.body_max_height {
-            root.child(crate::el_scrollbar().id((self.id.clone(), "body"))
-                .viewport_debug("card-body").axis(gpui::Axis::Vertical)
-                .always(self.scrollbar_always).max_height(height).child(body))
+            root.child(
+                crate::el_scrollbar()
+                    .id((self.id.clone(), "body"))
+                    .viewport_debug("card-body")
+                    .axis(gpui::Axis::Vertical)
+                    .always(self.scrollbar_always)
+                    .max_height(height)
+                    .child(body),
+            )
         } else {
-            root.child(body.id((self.id.clone(), "body"))
-                .debug_selector(|| "card-body".into()))
+            root.child(
+                body.id((self.id.clone(), "body"))
+                    .debug_selector(|| "card-body".into()),
+            )
         };
 
         if let Some(footer) = self.footer {

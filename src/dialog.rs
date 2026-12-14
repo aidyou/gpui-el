@@ -968,7 +968,10 @@ impl RenderOnce for Dialog {
             } else if sheet {
                 px(0.)
             } else {
-                px(self.radius.or_else(|| theme.corner_radii.panel()).unwrap_or(tokens::radius::BASE))
+                px(self
+                    .radius
+                    .or_else(|| theme.corner_radii.panel())
+                    .unwrap_or(tokens::radius::BASE))
             })
             .when(self.fullscreen, |el| el.overflow_hidden())
             .when(sheet, |el| {
@@ -1104,9 +1107,10 @@ impl RenderOnce for Dialog {
                 .items_center()
                 .min_h(row_height)
                 .when(sheet, |el| {
-                    el.px(horizontal_inset).when(self.title_divider.unwrap_or(true), |el| {
-                        el.border_b_1().border_color(rgb(theme.border(false)))
-                    })
+                    el.px(horizontal_inset)
+                        .when(self.title_divider.unwrap_or(true), |el| {
+                            el.border_b_1().border_color(rgb(theme.border(false)))
+                        })
                 })
                 .when(!sheet, |el| {
                     el.mx(-padding)
@@ -1114,7 +1118,9 @@ impl RenderOnce for Dialog {
                         .when(self.title_divider.unwrap_or(false), |el| {
                             el.border_b_1().border_color(rgb(theme.border(false)))
                         })
-                        .when(!self.title_divider.unwrap_or(false), |el| el.mb(px(8.).min(padding)))
+                        .when(!self.title_divider.unwrap_or(false), |el| {
+                            el.mb(px(8.).min(padding))
+                        })
                 })
                 .when(draggable && self.open, |el| {
                     let state = state.clone();
@@ -1190,11 +1196,10 @@ impl RenderOnce for Dialog {
                                 inset: true,
                             }])
                         })
-                        .child(el_component_icon("close").size(f32::from(close_size.min(px(if sheet {
-                            14.
-                        } else {
-                            16.
-                        })))))
+                        .child(
+                            el_component_icon("close")
+                                .size(f32::from(close_size.min(px(if sheet { 14. } else { 16. })))),
+                        )
                         .on_click({
                             let close = close.clone();
                             move |event, window, cx| {
@@ -1229,29 +1234,31 @@ impl RenderOnce for Dialog {
         );
         if let Some(footer) = self.footer {
             panel = panel.child(
-                div().flex_none().child(crate::el_scrollbar()
-                    .id(child_id("footer"))
-                    .always(self.scrollbar_always)
-                    .max_height(f32::from((max_height * 0.45).max(px(32.)).min(max_height)))
-                    .keyboard(false)
-                    .child(
-                        div()
-                            .debug_selector(|| "dialog-footer".into())
-                            .flex()
-                            .items_center()
-                            .when(sheet, |el| {
-                                el.px(px(tokens::sheet::PADDING_X))
-                                    .py(px(tokens::sheet::FOOTER_PADDING_Y))
-                                    .border_t_1()
-                                    .border_color(rgb(theme.border_lighter()))
-                            })
-                            .when(!sheet, |el| el.pt(padding))
-                            .w_full()
-                            .items_center()
-                            .justify_end()
-                            .when(self.center, |el| el.justify_center())
-                            .child(footer),
-                    )),
+                div().flex_none().child(
+                    crate::el_scrollbar()
+                        .id(child_id("footer"))
+                        .always(self.scrollbar_always)
+                        .max_height(f32::from((max_height * 0.45).max(px(32.)).min(max_height)))
+                        .keyboard(false)
+                        .child(
+                            div()
+                                .debug_selector(|| "dialog-footer".into())
+                                .flex()
+                                .items_center()
+                                .when(sheet, |el| {
+                                    el.px(px(tokens::sheet::PADDING_X))
+                                        .py(px(tokens::sheet::FOOTER_PADDING_Y))
+                                        .border_t_1()
+                                        .border_color(rgb(theme.border_lighter()))
+                                })
+                                .when(!sheet, |el| el.pt(padding))
+                                .w_full()
+                                .items_center()
+                                .justify_end()
+                                .when(self.center, |el| el.justify_center())
+                                .child(footer),
+                        ),
+                ),
             );
         }
         // This marker is only installed for a modal. Keyboard traversal wraps

@@ -312,7 +312,10 @@ impl RenderOnce for Popconfirm {
             })
             .child(
                 crate::el_scrollbar()
-                    .id(ElementId::NamedChild(Arc::new(self.id.clone()), "question".into()))
+                    .id(ElementId::NamedChild(
+                        Arc::new(self.id.clone()),
+                        "question".into(),
+                    ))
                     .viewport_debug("popconfirm-question")
                     .max_height(f32::from(question_height))
                     .axis(gpui::Axis::Vertical)

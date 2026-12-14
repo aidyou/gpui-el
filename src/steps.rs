@@ -273,8 +273,14 @@ impl RenderOnce for Steps {
             && f32::from(window.viewport_size().width)
                 < self.items.len() as f32 * self.space.unwrap_or(116.);
         let vertical = !self.simple && (self.direction == StepsDirection::Vertical || narrow);
-        let scroll = self.simple.then(|| window.use_keyed_state((self.id.clone(), "scroll"), cx,
-            |_, _| gpui::ScrollHandle::new()).read(cx).clone());
+        let scroll = self.simple.then(|| {
+            window
+                .use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| {
+                    gpui::ScrollHandle::new()
+                })
+                .read(cx)
+                .clone()
+        });
         let mut root = div()
             .id(self.id.clone())
             .debug_selector(|| "steps".into())
@@ -288,8 +294,11 @@ impl RenderOnce for Steps {
                     .bg(rgb(theme.fill(crate::theme::Fill::Light)))
             })
             .when(vertical, |el| el.flex_col())
-            .when_some(scroll.as_ref(), |el, scroll| el.overflow_x_scroll()
-                .track_scroll(scroll).on_scroll(|_, _, cx| cx.stop_propagation()));
+            .when_some(scroll.as_ref(), |el, scroll| {
+                el.overflow_x_scroll()
+                    .track_scroll(scroll)
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
+            });
         for (index, item) in self.items.iter().cloned().enumerate() {
             let Some(&status) = statuses.get(index) else {
                 continue;
@@ -484,9 +493,12 @@ impl RenderOnce for Steps {
             root = root.child(step);
         }
         if let Some(scroll) = scroll {
-            crate::el_scrollbar().id((self.id, "chrome"))
-                .axis(gpui::Axis::Horizontal).always(self.scrollbar_always)
-                .decorate(root, scroll).into_any_element()
+            crate::el_scrollbar()
+                .id((self.id, "chrome"))
+                .axis(gpui::Axis::Horizontal)
+                .always(self.scrollbar_always)
+                .decorate(root, scroll)
+                .into_any_element()
         } else {
             root.into_any_element()
         }

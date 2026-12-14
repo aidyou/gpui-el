@@ -220,7 +220,7 @@ impl Button {
         self.variant(ButtonVariant::Text)
     }
     /// Paints only text and hover feedback while keeping the normal button
-    /// insets. ChatSpeed's native chrome uses this for icon-only row actions.
+    /// insets. Use this for icon-only row actions in custom window chrome.
     pub fn ghost(self) -> Self {
         self.variant(ButtonVariant::Ghost)
     }

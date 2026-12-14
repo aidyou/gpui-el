@@ -191,7 +191,13 @@ impl RenderOnce for Alert {
             root = root.child(
                 div()
                     .mr(if has_description { px(12.) } else { px(8.) })
-                    .child(el_component_icon(self.kind.icon()).size(if has_description { 28. } else { 16. })),
+                    .child(
+                        el_component_icon(self.kind.icon()).size(if has_description {
+                            28.
+                        } else {
+                            16.
+                        }),
+                    ),
             );
         }
         root = root.child(content);

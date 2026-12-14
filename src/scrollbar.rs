@@ -17,8 +17,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Axis, CursorStyle, ElementId, Entity, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, Size, Window, div, prelude::*, px,
+    AnyElement, App, Axis, CursorStyle, ElementId, Entity, IntoElement, MouseButton, ParentElement,
+    Pixels, Point, RenderOnce, ScrollHandle, Size, Window, div, prelude::*, px,
 };
 
 #[cfg(test)]
@@ -474,7 +474,11 @@ impl Scrollbar {
         self
     }
 
-    pub(crate) fn with_colors(mut self, thumb: Option<gpui::Hsla>, track: Option<gpui::Hsla>) -> Self {
+    pub(crate) fn with_colors(
+        mut self,
+        thumb: Option<gpui::Hsla>,
+        track: Option<gpui::Hsla>,
+    ) -> Self {
         self.inactive_color = thumb;
         self.active_color = thumb;
         self.track_color = track;
@@ -519,12 +523,13 @@ impl Scrollbar {
 
     /// Attaches shared scrollbar chrome to a viewport whose layout or wheel
     /// handling must stay with the host (for example, a virtual list).
-    pub(crate) fn decorate(
-        self,
-        viewport: impl IntoElement,
-        handle: ScrollHandle,
-    ) -> gpui::Div {
-        div().relative().min_w_0().min_h_0().child(viewport).child(self.overlay(handle))
+    pub(crate) fn decorate(self, viewport: impl IntoElement, handle: ScrollHandle) -> gpui::Div {
+        div()
+            .relative()
+            .min_w_0()
+            .min_h_0()
+            .child(viewport)
+            .child(self.overlay(handle))
     }
 
     /// Reports viewport scrolling in logical pixels. In overlay mode, only
@@ -594,11 +599,7 @@ struct ScrollbarChrome {
 }
 
 impl gpui::Render for ScrollbarChrome {
-    fn render(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let id = self.id.clone();
         let state = self.state.clone();
         let handle = self.handle.clone();
@@ -655,14 +656,24 @@ impl gpui::Render for ScrollbarChrome {
             let click_chrome = chrome.clone();
             let drag_chrome = chrome.clone();
             let key = if vertical { "vertical" } else { "horizontal" };
-            let track_color = self.track_color.unwrap_or_else(|| thumb_base.opacity(if engaged { 0.13 } else { 0.07 }));
+            let track_color = self
+                .track_color
+                .unwrap_or_else(|| thumb_base.opacity(if engaged { 0.13 } else { 0.07 }));
             div()
                 .id((id.clone(), key))
-                .debug_selector(move || if vertical { "scrollbar-region-v".into() } else { "scrollbar-region-h".into() })
+                .debug_selector(move || {
+                    if vertical {
+                        "scrollbar-region-v".into()
+                    } else {
+                        "scrollbar-region-h".into()
+                    }
+                })
                 .cursor(CursorStyle::Arrow)
                 .absolute()
                 .when(vertical, |el| el.top_0().bottom_0().right_0().w(TRACK_SIZE))
-                .when(!vertical, |el| el.left_0().right_0().bottom_0().h(TRACK_SIZE))
+                .when(!vertical, |el| {
+                    el.left_0().right_0().bottom_0().h(TRACK_SIZE)
+                })
                 .on_hover(move |hovered, window, cx| {
                     hover_state.update(cx, |state, _| {
                         if vertical {
@@ -707,8 +718,8 @@ impl gpui::Render for ScrollbarChrome {
                                     } else {
                                         (local.x, max.x)
                                     };
-                                    if let Some(target) = geometry
-                                        .click_position(pointer.as_f32(), limit.as_f32())
+                                    if let Some(target) =
+                                        geometry.click_position(pointer.as_f32(), limit.as_f32())
                                     {
                                         let mut offset = bounded_offset(&track_handle);
                                         if vertical {
@@ -811,22 +822,12 @@ impl gpui::Render for ScrollbarChrome {
                                                     "scrollbar-thumb-h".into()
                                                 }
                                             })
-                                            .bg(if engaged {
-                                                thumb_hover
-                                            } else {
-                                                thumb_idle
-                                            })
+                                            .bg(if engaged { thumb_hover } else { thumb_idle })
                                             .when(vertical, |el| {
-                                                el.top_0()
-                                                    .bottom_0()
-                                                    .right(px(INSET))
-                                                    .w(px(BAR))
+                                                el.top_0().bottom_0().right(px(INSET)).w(px(BAR))
                                             })
                                             .when(!vertical, |el| {
-                                                el.left_0()
-                                                    .right_0()
-                                                    .bottom(px(INSET))
-                                                    .h(px(BAR))
+                                                el.left_0().right_0().bottom(px(INSET)).h(px(BAR))
                                             }),
                                     ),
                             ),
@@ -982,11 +983,7 @@ impl ThumbDrag {
     }
 }
 
-fn finish_drag(
-    state: &Entity<ScrollbarState>,
-    owner: gpui::EntityId,
-    cx: &mut App,
-) {
+fn finish_drag(state: &Entity<ScrollbarState>, owner: gpui::EntityId, cx: &mut App) {
     if let Some(drag) = state.read(cx).drag {
         let activity = state.update(cx, |state, _| {
             state.drag = None;
@@ -1025,8 +1022,7 @@ impl RenderOnce for Scrollbar {
             active_color,
             track_color,
         } = self;
-        let id = id
-            .unwrap_or_else(|| ElementId::CodeLocation(*std::panic::Location::caller()));
+        let id = id.unwrap_or_else(|| ElementId::CodeLocation(*std::panic::Location::caller()));
         let state = window.use_keyed_state(id.clone(), cx, |_, _| ScrollbarState::default());
         let focus = window
             .use_keyed_state((id.clone(), "keyboard-focus"), cx, |_, cx| {
@@ -1056,7 +1052,9 @@ impl RenderOnce for Scrollbar {
         let mut root = div()
             .id(id.clone())
             .when(overlay, |el| {
-                el.absolute().inset_0().h(px(height.unwrap_or(f32::from(viewport.height))))
+                el.absolute()
+                    .inset_0()
+                    .h(px(height.unwrap_or(f32::from(viewport.height))))
             })
             .when(!overlay, |el| {
                 // Without a maximum height, the wrapped viewport fills its parent.
@@ -1075,7 +1073,9 @@ impl RenderOnce for Scrollbar {
             root = root.child(
                 div()
                     .id((id.clone(), "view"))
-                    .when_some(viewport_debug, |el, name| el.debug_selector(move || name.into()))
+                    .when_some(viewport_debug, |el, name| {
+                        el.debug_selector(move || name.into())
+                    })
                     .w_full()
                     .when(flex, |el| el.flex_auto())
                     .when_some(height, |el, height| el.h(px(height)))
@@ -1150,8 +1150,8 @@ impl RenderOnce for Scrollbar {
             let chrome_state = state.clone();
             let chrome_handle = handle.clone();
             let chrome_sink = sink.clone();
-            let chrome = window.use_keyed_state((id.clone(), "chrome"), cx, |_, _| {
-                ScrollbarChrome {
+            let chrome =
+                window.use_keyed_state((id.clone(), "chrome"), cx, |_, _| ScrollbarChrome {
                     id: chrome_id.clone(),
                     state: chrome_state.clone(),
                     handle: chrome_handle.clone(),
@@ -1164,8 +1164,7 @@ impl RenderOnce for Scrollbar {
                     inactive_color,
                     active_color,
                     track_color,
-                }
-            });
+                });
             chrome.update(cx, |chrome, _| {
                 chrome.id = id.clone();
                 chrome.state = state.clone();
@@ -1595,7 +1594,11 @@ mod tests {
         impl gpui::Render for Rows {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
                 self.renders.set(self.renders.get() + 1);
-                div().w_full().h(px(600.)).bg(rgb(0xffffff)).bg(rgb(0xffffff))
+                div()
+                    .w_full()
+                    .h(px(600.))
+                    .bg(rgb(0xffffff))
+                    .bg(rgb(0xffffff))
             }
         }
         struct Harness {
@@ -1604,16 +1607,13 @@ mod tests {
         }
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-                div()
-                    .size_full()
-                    .bg(rgb(0xffffff))
-                    .child(
-                        el_scrollbar()
-                            .id("child-content")
-                            .height(200.)
-                            .handle(self.handle.clone())
-                            .child(self.rows.clone()),
-                    )
+                div().size_full().bg(rgb(0xffffff)).child(
+                    el_scrollbar()
+                        .id("child-content")
+                        .height(200.)
+                        .handle(self.handle.clone())
+                        .child(self.rows.clone()),
+                )
             }
         }
         let handle = ScrollHandle::new();
@@ -1649,8 +1649,14 @@ mod tests {
             view.run_until_parked();
             counts.push(renders.get());
         }
-        assert!(handle.offset().y < px(0.), "the wheel must move the viewport");
-        assert_eq!(counts[1], counts[5], "child content stays in the promoted scroll layer");
+        assert!(
+            handle.offset().y < px(0.),
+            "the wheel must move the viewport"
+        );
+        assert_eq!(
+            counts[1], counts[5],
+            "child content stays in the promoted scroll layer"
+        );
     }
 
     #[gpui::test]

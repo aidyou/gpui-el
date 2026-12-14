@@ -79,9 +79,8 @@ pub(super) struct Group {
 pub(super) fn groups() -> &'static [Group] {
     static ELEMENT: OnceLock<Vec<Group>> = OnceLock::new();
     ELEMENT.get_or_init(|| {
-        let mut remaining: HashMap<_, _> = names()
-            .map(|name| (name.replace('-', ""), name))
-            .collect();
+        let mut remaining: HashMap<_, _> =
+            names().map(|name| (name.replace('-', ""), name)).collect();
         let mut out: Vec<_> = GROUPS
             .iter()
             .map(|&(en, zh, names)| Group {

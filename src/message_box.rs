@@ -12,8 +12,8 @@ use gpui::{
 };
 
 use crate::{
-    DialogWindowState, DialogWindowView, Locale, Result, Theme, el_button, el_dialog,
-    el_dialog_window, el_component_icon,
+    DialogWindowState, DialogWindowView, Locale, Result, Theme, el_button, el_component_icon,
+    el_dialog, el_dialog_window,
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -345,7 +345,10 @@ impl RenderOnce for MessageBox {
             .cancel_text
             .unwrap_or_else(|| locale.popconfirm_cancel().into());
         let footer = self.dedicated_footer.unwrap_or_else(move || {
-            let mut row = div().flex().justify_end().gap(px(8.))
+            let mut row = div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
                 .debug_selector(|| "message-box-actions".into());
             // Desktop action order: secondary/cancel on the left, the
             // default action on the right. The default action receives
@@ -383,7 +386,9 @@ impl RenderOnce for MessageBox {
             .into_any_element()
         });
         let close = self.onclose;
-        let title = self.title.unwrap_or_else(|| locale.popconfirm_confirm().into());
+        let title = self
+            .title
+            .unwrap_or_else(|| locale.popconfirm_confirm().into());
         // Floating Dialog supplies the 8px title gap and 16px footer gap.
         let dialog = el_dialog()
             .id(self.id.clone())
@@ -459,13 +464,21 @@ mod tests {
 
     #[gpui::test]
     fn centered_box_aligns_message_and_reserves_exact_gaps(cx: &mut gpui::TestAppContext) {
-        cx.set_global(Theme { reduced_motion: true, ..Theme::light() });
+        cx.set_global(Theme {
+            reduced_motion: true,
+            ..Theme::light()
+        });
         struct Harness;
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-                div().size_full().child(el_message_box().id("centered-box")
-                    .open(true).reserved_right(160.)
-                    .title("Delete file").message("This cannot be undone."))
+                div().size_full().child(
+                    el_message_box()
+                        .id("centered-box")
+                        .open(true)
+                        .reserved_right(160.)
+                        .title("Delete file")
+                        .message("This cannot be undone."),
+                )
             }
         }
         let (_, view) = cx.add_window_view(|_, _| Harness);
@@ -476,7 +489,10 @@ mod tests {
         let message = view.debug_bounds("message-box-message").unwrap();
         let footer = view.debug_bounds("dialog-footer").unwrap();
         assert_eq!(panel.center(), gpui::point(px(320.), px(240.)));
-        assert_eq!(message.left(), view.debug_bounds("message-box-title").unwrap().left());
+        assert_eq!(
+            message.left(),
+            view.debug_bounds("message-box-title").unwrap().left()
+        );
         assert_eq!(message.top() - title.bottom(), px(8.));
         let actions = view.debug_bounds("message-box-actions").unwrap();
         assert_eq!(actions.top() - message.bottom(), px(16.));

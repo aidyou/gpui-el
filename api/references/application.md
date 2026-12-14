@@ -52,8 +52,11 @@ el_init!(
 - `init` does **not** install a theme. Set one explicitly with
   `Theme::light()`, `Theme::dark()`, or a customized value; otherwise
   `Theme::current` derives a light/dark theme from the window appearance.
-- The host application must use the same `gpui` package and version as the
-  library, because `App`, `Window`, and window handles are shared types.
+- The host application must use the same `gpui-fast` package as the library
+  (exported as `gpui`); Cargo must resolve one compatible `>=0.1.22, <0.2`
+  version for both, because `App`, `Window`, and window handles are shared
+  types. Upstream `gpui` and `gpui-fast` are API-compatible but are distinct
+  Cargo packages, so they cannot be mixed in one build.
 
 ## `Locale`
 

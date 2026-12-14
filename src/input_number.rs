@@ -27,7 +27,9 @@ use gpui::{
     RenderOnce, SharedString, Task, TextAlign, Window, div, prelude::*, px, rgb,
 };
 
-use crate::{FormHandle, FormValidateTrigger, Icon, InputSize, Locale, Theme, el_component_icon, el_input};
+use crate::{
+    FormHandle, FormValidateTrigger, Icon, InputSize, Locale, Theme, el_component_icon, el_input,
+};
 
 const MIN_SAFE_INTEGER: f64 = -9_007_199_254_740_991.;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.;
@@ -857,7 +859,11 @@ impl RenderOnce for InputNumber {
             .value(display)
             .placeholder(placeholder)
             .size(size)
-            .radius(crate::InputRadius::themed_or(&theme, size, crate::InputRadius::Small))
+            .radius(crate::InputRadius::themed_or(
+                &theme,
+                size,
+                crate::InputRadius::Small,
+            ))
             .disabled(disabled)
             .readonly(readonly)
             .horizontal_padding(padding_left, padding_right)
@@ -946,7 +952,9 @@ impl RenderOnce for InputNumber {
             InputSize::Large => 14.,
         };
         // The stepper sits one logical pixel inside the field border.
-        let stepper_radius = px(theme.corner_radii.for_control(size == InputSize::Small)
+        let stepper_radius = px(theme
+            .corner_radii
+            .for_control(size == InputSize::Small)
             .map_or(4., |radius| (radius - 1.).max(0.)));
         let control = |direction: i32,
                        focus: FocusHandle,
@@ -1059,8 +1067,9 @@ impl RenderOnce for InputNumber {
                     "minus"
                 })
             });
-            let increase_icon = increase_icon
-                .unwrap_or_else(|| el_component_icon(if controls_right { "arrow-up" } else { "plus" }));
+            let increase_icon = increase_icon.unwrap_or_else(|| {
+                el_component_icon(if controls_right { "arrow-up" } else { "plus" })
+            });
             controls_vec.push(
                 control(
                     -1,

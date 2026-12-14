@@ -21,8 +21,8 @@
 use std::{pin::Pin, rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, Hsla, IntoElement, MouseButton, RenderOnce, SharedString,
-    WeakFocusHandle, Window, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, App, ElementId, FocusHandle, Hsla, IntoElement, MouseButton, RenderOnce,
+    SharedString, WeakFocusHandle, Window, deferred, div, point, prelude::*, px, rgb,
 };
 
 use crate::{Locale, Theme, el_button, el_component_icon, layers, motion};
@@ -794,9 +794,17 @@ impl RenderOnce for Drawer {
             .map(|ticket| layer_registry.read(cx).is_topmost(ticket))
             .unwrap_or(true);
 
-        let outer_radius = if inspector { 0. } else { theme.window_radius.max(0.) };
+        let outer_radius = if inspector {
+            0.
+        } else {
+            theme.window_radius.max(0.)
+        };
         let panel_radius = panel_radius.or_else(|| {
-            if inspector { None } else { theme.corner_radii.panel() }
+            if inspector {
+                None
+            } else {
+                theme.corner_radii.panel()
+            }
         });
         let mut panel = div()
             .id(child_id("panel"))
@@ -813,20 +821,22 @@ impl RenderOnce for Drawer {
                 DrawerDirection::Bottom => el.rounded_tl(px(radius)).rounded_tr(px(radius)),
             })
             .when(outer_radius > 0., |el| match direction {
-                DrawerDirection::Left => el
-                    .rounded_tl(px(outer_radius))
-                    .rounded_bl(px(outer_radius)),
-                DrawerDirection::Right => el
-                    .rounded_tr(px(outer_radius))
-                    .rounded_br(px(outer_radius)),
-                DrawerDirection::Top => el
-                    .rounded_tl(px(outer_radius))
-                    .rounded_tr(px(outer_radius)),
-                DrawerDirection::Bottom => el
-                    .rounded_bl(px(outer_radius))
-                    .rounded_br(px(outer_radius)),
+                DrawerDirection::Left => {
+                    el.rounded_tl(px(outer_radius)).rounded_bl(px(outer_radius))
+                }
+                DrawerDirection::Right => {
+                    el.rounded_tr(px(outer_radius)).rounded_br(px(outer_radius))
+                }
+                DrawerDirection::Top => {
+                    el.rounded_tl(px(outer_radius)).rounded_tr(px(outer_radius))
+                }
+                DrawerDirection::Bottom => {
+                    el.rounded_bl(px(outer_radius)).rounded_br(px(outer_radius))
+                }
             })
-            .when(panel_radius.is_some() || outer_radius > 0., |el| el.overflow_hidden())
+            .when(panel_radius.is_some() || outer_radius > 0., |el| {
+                el.overflow_hidden()
+            })
             .when(!inspector && panel_shadow, |el| {
                 el.shadow(theme.overlay_shadow()).left(dx).top(dy)
             })
@@ -836,7 +846,9 @@ impl RenderOnce for Drawer {
                 DrawerDirection::Top => el.border_b_1(),
                 DrawerDirection::Bottom => el.border_t_1(),
             })
-            .when(!inspector && !panel_shadow, |el| el.border_color(rgb(theme.border(false))))
+            .when(!inspector && !panel_shadow, |el| {
+                el.border_color(rgb(theme.border(false)))
+            })
             .text_color(rgb(theme.primary_text()))
             .track_focus(&focus)
             .tab_index(isize::MIN)
@@ -1789,11 +1801,7 @@ mod tests {
             open: bool,
         }
         impl gpui::Render for Harness {
-            fn render(
-                &mut self,
-                _: &mut Window,
-                _: &mut gpui::Context<Self>,
-            ) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
                 div().size_full().child(
                     el_drawer()
                         .id("motion-drawer")

@@ -18,8 +18,8 @@ use gpui::{
 };
 
 use crate::{
-    DialogWindowState, Locale, Theme, el_button, el_dialog, el_dialog_window, el_component_icon, el_input,
-    theme::Fill,
+    DialogWindowState, Locale, Theme, el_button, el_component_icon, el_dialog, el_dialog_window,
+    el_input, theme::Fill,
 };
 
 const PICKER_HEIGHT: f32 = 640.;
@@ -621,11 +621,11 @@ impl Render for FilePickerDialog {
                     .cursor_pointer()
                     .when(active, |el| el.bg(selected_bg))
                     .hover(move |style| style.bg(hover))
-                    .child(
-                        el_component_icon("Folder")
-                            .size(14.)
-                            .color(if active { accent } else { muted }),
-                    )
+                    .child(el_component_icon("Folder").size(14.).color(if active {
+                        accent
+                    } else {
+                        muted
+                    }))
                     .child(
                         div()
                             .min_w_0()
@@ -1160,11 +1160,13 @@ impl RenderOnce for FilePicker {
             .label(label)
             .disabled(self.disabled)
             .loading(self.loading)
-            .icon(el_component_icon(if self.mode == FilePickerMode::Directories {
-                "Folder"
-            } else {
-                "Document"
-            }))
+            .icon(el_component_icon(
+                if self.mode == FilePickerMode::Directories {
+                    "Folder"
+                } else {
+                    "Document"
+                },
+            ))
             .onclick(move |_, window, cx| {
                 let task = native.then(|| {
                     open_native_picker(spec.clone(), native_title.clone(), width, window, cx)

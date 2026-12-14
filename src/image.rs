@@ -728,91 +728,101 @@ impl RenderOnce for Image {
                     .close_on_click_modal(self.hide_on_click_modal)
                     .close_on_press_escape(self.close_on_press_escape)
                     .accessibility_label(locale.image_preview())
-                    .child(crate::el_scrollbar().id((self.id.clone(), "preview-chrome"))
-                        .always(self.scrollbar_always).decorate(
-                        div()
-                            .id((self.id.clone(), "preview-scroll"))
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .overflow_scroll()
-                            .track_scroll(&viewer_scroll)
-                            .cursor(gpui::CursorStyle::OpenHand)
-                            .track_focus(&viewer_focus)
-                            .tab_stop(false)
-                            .on_key_down(move |event, window, cx| content_keys(event, window, cx))
-                            .on_mouse_down(gpui::MouseButton::Left, {
-                                let state = state.clone();
-                                let viewer_scroll = viewer_scroll.clone();
-                                let viewer_focus = viewer_focus.clone();
-                                move |event, window, cx| {
-                                    viewer_focus.focus(window, cx);
-                                    state.update(cx, |state, _| {
-                                        state.pan_start =
-                                            Some((event.position, viewer_scroll.offset()));
-                                    });
-                                    cx.stop_propagation();
-                                }
-                            })
-                            .on_mouse_move({
-                                let state = state.clone();
-                                let viewer_scroll = viewer_scroll.clone();
-                                move |event, window, cx| {
-                                    if event.pressed_button != Some(gpui::MouseButton::Left) {
-                                        return;
-                                    }
-                                    let Some((start, offset)) = state.read(cx).pan_start else {
-                                        return;
-                                    };
-                                    let delta = event.position - start;
-                                    viewer_scroll.set_offset(gpui::point(
-                                        offset.x + delta.x,
-                                        offset.y + delta.y,
-                                    ));
-                                    window.refresh();
-                                    cx.stop_propagation();
-                                }
-                            })
-                            .on_mouse_up(gpui::MouseButton::Left, {
-                                let state = state.clone();
-                                move |_, _, cx| {
-                                    state.update(cx, |state, _| state.pan_start = None);
-                                    cx.stop_propagation();
-                                }
-                            })
-                            .child(
+                    .child(
+                        crate::el_scrollbar()
+                            .id((self.id.clone(), "preview-chrome"))
+                            .always(self.scrollbar_always)
+                            .decorate(
                                 div()
-                                    .id((self.id.clone(), "preview-stage"))
-                                    .debug_selector(|| "image-preview-stage".into())
-                                    .w(base_width * scale)
-                                    .h(base_height * scale)
-                                    .child(
-                                        gpui::canvas(|_, _, _| {}, {
-                                            let state = state.clone();
-                                            move |bounds, _, _, cx| {
-                                                if state.read(cx).stage_bounds != Some(bounds) {
-                                                    state.update(cx, |state, _| {
-                                                        state.stage_bounds = Some(bounds);
-                                                    });
-                                                }
+                                    .id((self.id.clone(), "preview-scroll"))
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .overflow_scroll()
+                                    .track_scroll(&viewer_scroll)
+                                    .cursor(gpui::CursorStyle::OpenHand)
+                                    .track_focus(&viewer_focus)
+                                    .tab_stop(false)
+                                    .on_key_down(move |event, window, cx| {
+                                        content_keys(event, window, cx)
+                                    })
+                                    .on_mouse_down(gpui::MouseButton::Left, {
+                                        let state = state.clone();
+                                        let viewer_scroll = viewer_scroll.clone();
+                                        let viewer_focus = viewer_focus.clone();
+                                        move |event, window, cx| {
+                                            viewer_focus.focus(window, cx);
+                                            state.update(cx, |state, _| {
+                                                state.pan_start =
+                                                    Some((event.position, viewer_scroll.offset()));
+                                            });
+                                            cx.stop_propagation();
+                                        }
+                                    })
+                                    .on_mouse_move({
+                                        let state = state.clone();
+                                        let viewer_scroll = viewer_scroll.clone();
+                                        move |event, window, cx| {
+                                            if event.pressed_button != Some(gpui::MouseButton::Left)
+                                            {
+                                                return;
                                             }
-                                        })
-                                        .absolute()
-                                        .inset_0(),
-                                    )
+                                            let Some((start, offset)) = state.read(cx).pan_start
+                                            else {
+                                                return;
+                                            };
+                                            let delta = event.position - start;
+                                            viewer_scroll.set_offset(gpui::point(
+                                                offset.x + delta.x,
+                                                offset.y + delta.y,
+                                            ));
+                                            window.refresh();
+                                            cx.stop_propagation();
+                                        }
+                                    })
+                                    .on_mouse_up(gpui::MouseButton::Left, {
+                                        let state = state.clone();
+                                        move |_, _, cx| {
+                                            state.update(cx, |state, _| state.pan_start = None);
+                                            cx.stop_propagation();
+                                        }
+                                    })
                                     .child(
-                                        img(preview_source)
-                                            .id("image-preview-source")
-                                            .size_full()
-                                            .object_fit(ObjectFit::Contain)
-                                            .with_fallback(move || {
-                                                locale.image_error().into_any_element()
-                                            }),
+                                        div()
+                                            .id((self.id.clone(), "preview-stage"))
+                                            .debug_selector(|| "image-preview-stage".into())
+                                            .w(base_width * scale)
+                                            .h(base_height * scale)
+                                            .child(
+                                                gpui::canvas(|_, _, _| {}, {
+                                                    let state = state.clone();
+                                                    move |bounds, _, _, cx| {
+                                                        if state.read(cx).stage_bounds
+                                                            != Some(bounds)
+                                                        {
+                                                            state.update(cx, |state, _| {
+                                                                state.stage_bounds = Some(bounds);
+                                                            });
+                                                        }
+                                                    }
+                                                })
+                                                .absolute()
+                                                .inset_0(),
+                                            )
+                                            .child(
+                                                img(preview_source)
+                                                    .id("image-preview-source")
+                                                    .size_full()
+                                                    .object_fit(ObjectFit::Contain)
+                                                    .with_fallback(move || {
+                                                        locale.image_error().into_any_element()
+                                                    }),
+                                            ),
                                     ),
+                                viewer_scroll.clone(),
                             ),
-                        viewer_scroll.clone(),
-                    ))
+                    )
                     .footer(
                         div()
                             .flex()

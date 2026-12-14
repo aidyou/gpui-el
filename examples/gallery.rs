@@ -7,9 +7,9 @@ use gpui::{
     div, prelude::*, px, rgb, size,
 };
 use gpui_el::{
-    Direction, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState,
-    Theme, el_container, el_icon, el_init, el_input, el_menu, el_menu_item, el_scrollbar,
-    el_splitter, el_splitter_panel, el_sub_menu, el_tag, el_text, el_window_frame, tokens,
+    Direction, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState, Theme,
+    el_container, el_icon, el_init, el_input, el_menu, el_menu_item, el_scrollbar, el_splitter,
+    el_splitter_panel, el_sub_menu, el_tag, el_text, el_window_frame, tokens,
 };
 
 #[path = "gallery/api.rs"]
@@ -44,7 +44,7 @@ mod command_palette {
     actions!(command_palette, [Open]);
 }
 
-/// Dark window chrome sampled from the ChatSpeed main window.
+/// Dark window chrome used by the gallery.
 pub(crate) mod dark_shell {
     pub const BACKGROUND: u32 = 0x202122;
     pub const SIDEBAR: u32 = 0x242426;

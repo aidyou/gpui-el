@@ -19,7 +19,7 @@ pub enum LoadingSpinner {
     Circle,
     /// The official Element Plus `Loading` SVG (eight spokes).
     Spokes,
-    /// A ring of fourteen progressively larger dots, as in ChatSpeed.
+    /// A ring of fourteen progressively larger dots.
     Dots,
 }
 
@@ -30,7 +30,7 @@ pub enum LoadingMotion {
     Uniform,
     /// Speed increases linearly from rest and rests briefly each revolution.
     LinearAcceleration,
-    /// ChatSpeed-style acceleration: CSS `ease-in`, one second per turn.
+    /// Accelerating rotation: CSS `ease-in`, one second per turn.
     EaseIn,
     /// CSS `spin 1s ease-in-out infinite`: one second per turn, slowing to a
     /// brief rest at the loop point. The desktop default.
@@ -391,8 +391,8 @@ fn element_plus_spinner(size: f32, motion: LoadingMotion, speed: MotionSpeed) ->
         .into_any_element()
 }
 
-// Centers and diameters in the 1024-unit view box of ChatSpeed's vue-loading.svg.
-// Draw circles directly rather than depending on the host application's font.
+// Centers and diameters in a 1024-unit view box. Draw circles directly rather
+// than depending on the host application's font.
 const DOTS: [(f32, f32, f32); 14] = [
     (833., 744., 11.),
     (717., 877., 22.),

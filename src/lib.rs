@@ -1,5 +1,11 @@
 //! Native GPUI components following Element Plus defaults.
 //!
+//! `gpui-el` is in early development. The components are used in internal
+//! projects, but not every component has been fully exercised or tested, and
+//! platform acceptance is incomplete. Public APIs and defaults may still
+//! change; pin the version and verify critical flows in the target environment
+//! before production use.
+//!
 //! ```
 //! use gpui_el::el_button;
 //!
@@ -16,10 +22,14 @@
 //! the application's decision. Library sources are compiled with `unwrap`,
 //! `expect`, `panic!` and index slicing denied outside tests.
 //!
-//! This crate uses the crates.io `gpui-fast` package (`0.1.22`, library name
-//! `gpui`). Host applications must use the same GPUI package and version for
-//! shared types such as `Window` and `App`. The gallery uses the matching
-//! `gpui-fast-platform` desktop backend.
+//! This crate uses the crates.io `gpui-fast` package
+//! (`>=0.1.22, <0.2`, tested baseline `0.1.22`, library name `gpui`). It is
+//! API-compatible with upstream `gpui`, but Cargo treats them as distinct
+//! packages: host applications must also depend on `gpui-fast`, and must not
+//! mix upstream `gpui` with it in one build, or shared types such as `Window`
+//! and `App` are incompatible. Cargo resolves one compatible version for the
+//! host and the library. The gallery uses the matching `gpui-fast-platform`
+//! desktop backend.
 //!
 //! From the package source, run `cargo run --example gallery`. The example
 //! needs a graphical desktop session and GPUI's native libraries. On Linux,
@@ -353,10 +363,10 @@ pub use form::{
     FormState, FormValidateTrigger, el_form, el_form_item,
 };
 pub use grid::{Col, ColSpec, Row, RowAlign, RowJustify, el_col, el_row};
+pub(crate) use icon::el_component_icon;
 pub use icon::{
     Icon, IconPack, el_icon, register_icon_font, register_icon_font_pack, register_icon_pack,
 };
-pub(crate) use icon::el_component_icon;
 pub use image::{Image, ImageFit, el_image};
 pub use infinite_scroll::{InfiniteScroll, el_infinite_scroll};
 pub use input::{Input, InputRadius, InputSize, InputState, el_input};

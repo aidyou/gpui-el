@@ -1873,11 +1873,7 @@ fn selection_box(
             el.child(div().w(px(8.)).h(px(2.)).bg(mark))
         })
         .when(checked && !indeterminate, |el| {
-            el.child(
-                crate::el_component_icon("check")
-                    .size(10.)
-                    .color(mark),
-            )
+            el.child(crate::el_component_icon("check").size(10.).color(mark))
         })
 }
 
@@ -2988,7 +2984,11 @@ impl<T: 'static> RenderOnce for Table<T> {
                 .border_b_1()
                 .border_color(border)
                 .when_some(height, |el, height| el.h(px(height)));
-            let detail_owner = if split && left_width > 0. { "left" } else { "center" };
+            let detail_owner = if split && left_width > 0. {
+                "left"
+            } else {
+                "center"
+            };
             if detail_on && (part == detail_owner || part == "full") {
                 row = row.child(div().w(px(40.)).h_full().flex_none());
             }
@@ -3246,7 +3246,11 @@ impl<T: 'static> RenderOnce for Table<T> {
                     };
                     let mut row_base = row_base
                         .when_some(row_height, |el, height| el.h(px(height)).overflow_hidden());
-                    let detail_owner = if split && left_width > 0. { "left" } else { "center" };
+                    let detail_owner = if split && left_width > 0. {
+                        "left"
+                    } else {
+                        "center"
+                    };
                     if detail_on && (part == detail_owner || part == "full") {
                         let expanded = detail_expanded.contains(&row_id);
                         let click_state = detail_state_cell.clone();
@@ -3303,11 +3307,13 @@ impl<T: 'static> RenderOnce for Table<T> {
                                         inset: false,
                                     }])
                                 })
-                                .child(crate::el_component_icon("caret-right").size(12.).rotate(if expanded {
-                                    std::f32::consts::FRAC_PI_2
-                                } else {
-                                    0.
-                                }))
+                                .child(crate::el_component_icon("caret-right").size(12.).rotate(
+                                    if expanded {
+                                        std::f32::consts::FRAC_PI_2
+                                    } else {
+                                        0.
+                                    },
+                                ))
                                 .on_click(move |_, window, cx| click_action(window, cx))
                                 .on_key_down(move |event, window, cx| {
                                     if matches!(event.keystroke.key.as_str(), "enter" | "space") {
@@ -3377,13 +3383,15 @@ impl<T: 'static> RenderOnce for Table<T> {
                                             inset: false,
                                         }])
                                     })
-                                    .child(crate::el_component_icon("caret-right").size(12.).rotate(
-                                        if expanded {
-                                            std::f32::consts::FRAC_PI_2
-                                        } else {
-                                            0.
-                                        },
-                                    ))
+                                    .child(
+                                        crate::el_component_icon("caret-right").size(12.).rotate(
+                                            if expanded {
+                                                std::f32::consts::FRAC_PI_2
+                                            } else {
+                                                0.
+                                            },
+                                        ),
+                                    )
                                     .on_click(move |_, window, cx| click_action(window, cx))
                                     .on_key_down(move |event, window, cx| {
                                         if matches!(event.keystroke.key.as_str(), "enter" | "space")
@@ -6550,9 +6558,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn horizontal_scrollbar_hover_target_covers_its_painted_track(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn horizontal_scrollbar_hover_target_covers_its_painted_track(cx: &mut gpui::TestAppContext) {
         struct Harness;
         impl gpui::Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -6777,11 +6783,7 @@ mod tests {
             events: Rc<std::cell::RefCell<Vec<bool>>>,
         }
         impl gpui::Render for Harness {
-            fn render(
-                &mut self,
-                _: &mut Window,
-                _: &mut gpui::Context<Self>,
-            ) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
                 let events = self.events.clone();
                 div().w(px(300.)).child(
                     el_table(vec![("Alpha", 10), ("Beta", 20)])
@@ -6794,9 +6796,7 @@ mod tests {
                         })
                         .expand_row(|row: &(&'static str, usize), index| {
                             div()
-                                .debug_selector(move || {
-                                    format!("fixed-detail-content-{index}")
-                                })
+                                .debug_selector(move || format!("fixed-detail-content-{index}"))
                                 .child(format!("details for {}", row.0))
                                 .into_any_element()
                         })

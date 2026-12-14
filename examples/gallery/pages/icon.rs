@@ -151,19 +151,13 @@ impl Gallery {
                     });
                 }
             });
-        let grid = IconGrid::new(
-            "icon-results",
-            names,
-            range,
-            metrics,
-            move |name, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(catalog::snippet(name)));
-                let _ = view.update(cx, |this, cx| {
-                    this.icon.copied = Some(name);
-                    cx.notify();
-                });
-            },
-        );
+        let grid = IconGrid::new("icon-results", names, range, metrics, move |name, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(catalog::snippet(name)));
+            let _ = view.update(cx, |this, cx| {
+                this.icon.copied = Some(name);
+                cx.notify();
+            });
+        });
         let catalog = div()
             .pt(px(tokens::spacing::LARGE))
             .flex()

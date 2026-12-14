@@ -853,16 +853,15 @@ impl RenderOnce for Slider {
                         })
                         .tab_stop(!disabled)
                         .when(!disabled, |el| {
-                            el.cursor(CursorStyle::Arrow)
-                                .focus_visible(move |style| {
-                                    style.shadow(vec![gpui::BoxShadow {
-                                        color: focus_ring,
-                                        offset: gpui::point(px(0.), px(0.)),
-                                        blur_radius: px(0.),
-                                        spread_radius: px(2.),
-                                        inset: false,
-                                    }])
-                                })
+                            el.cursor(CursorStyle::Arrow).focus_visible(move |style| {
+                                style.shadow(vec![gpui::BoxShadow {
+                                    color: focus_ring,
+                                    offset: gpui::point(px(0.), px(0.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(2.),
+                                    inset: false,
+                                }])
+                            })
                         })
                         .on_mouse_down(MouseButton::Left, {
                             let state = state.clone();
@@ -1385,19 +1384,28 @@ mod tests {
                     .w(px(300.))
                     .overflow_hidden()
                     .debug_selector(|| "slider-clipped-host".into())
-                    .child(el_slider().id("slider-with-number").value(50.).show_input(true)
-                        .input_controls_right(true).oninput(move |value, _, _| {
-                            if let SliderValue::Single(value) = value {
-                                reported.set(value);
-                            }
-                        }))
+                    .child(
+                        el_slider()
+                            .id("slider-with-number")
+                            .value(50.)
+                            .show_input(true)
+                            .input_controls_right(true)
+                            .oninput(move |value, _, _| {
+                                if let SliderValue::Single(value) = value {
+                                    reported.set(value);
+                                }
+                            }),
+                    )
             }
         }
         let reported = Rc::new(std::cell::Cell::new(50.));
         let (_, view) = cx.add_window_view(|_, _| Harness(reported.clone()));
         view.update(|window, cx| window.draw(cx).clear(cx));
         let host = view.debug_bounds("slider-clipped-host").unwrap();
-        let control = gpui::point(host.origin.x + host.size.width - px(16.), host.origin.y + px(8.));
+        let control = gpui::point(
+            host.origin.x + host.size.width - px(16.),
+            host.origin.y + px(8.),
+        );
         view.simulate_mouse_down(control, MouseButton::Left, gpui::Modifiers::default());
         view.simulate_mouse_up(control, MouseButton::Left, gpui::Modifiers::default());
         assert_eq!(reported.get(), 51.);

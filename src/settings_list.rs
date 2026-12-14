@@ -239,7 +239,10 @@ impl SettingsList {
         keys: Vec<SharedString>,
         row: impl Fn(usize, &App) -> Option<SettingsItem> + 'static,
     ) -> Self {
-        self.virtual_rows = Some(VirtualRows { keys, row: Rc::new(row) });
+        self.virtual_rows = Some(VirtualRows {
+            keys,
+            row: Rc::new(row),
+        });
         self
     }
 
@@ -292,7 +295,10 @@ impl RenderOnce for SettingsList {
         let (order, row_factory) = if let Some(VirtualRows { keys, row }) = self.virtual_rows {
             (Rc::new(keys), Some(row))
         } else {
-            (Rc::new(self.items.iter().map(|item| item.key.clone()).collect()), None)
+            (
+                Rc::new(self.items.iter().map(|item| item.key.clone()).collect()),
+                None,
+            )
         };
         let accessible_name = title
             .clone()
@@ -304,7 +310,10 @@ impl RenderOnce for SettingsList {
             .role(gpui::Role::Group)
             .aria_label(accessible_name.clone())
             .w_full()
-            .rounded(px(self.radius.or_else(|| theme.corner_radii.panel()).unwrap_or(tokens::radius::BASE)))
+            .rounded(px(self
+                .radius
+                .or_else(|| theme.corner_radii.panel())
+                .unwrap_or(tokens::radius::BASE)))
             .border_1()
             .border_color(border)
             .bg(background.unwrap_or(colors.surface))
@@ -353,35 +362,79 @@ impl RenderOnce for SettingsList {
             .description_font_size
             .unwrap_or((font_size - 1.).max(10.));
         if let Some(row_factory) = row_factory {
-            let scroll = window.use_keyed_state((list_id.clone(), "virtual-scroll"), cx, |_, _| {
-                gpui::UniformListScrollHandle::new()
-            }).read(cx).clone();
+            let scroll = window
+                .use_keyed_state((list_id.clone(), "virtual-scroll"), cx, |_, _| {
+                    gpui::UniformListScrollHandle::new()
+                })
+                .read(cx)
+                .clone();
             let base = scroll.0.borrow().base_handle.clone();
             let count = order.len();
-            let viewport = gpui::uniform_list((list_id.clone(), "rows"), count, move |range, window, cx| {
-                range.filter_map(|index| {
-                    let mut item = row_factory(index, cx)?;
-                    item.key = order.get(index)?.clone();
-                    let expanded = item.expanded.unwrap_or_else(|| state.read(cx).expanded.contains(&item.key));
-                    // Keep the overlay's track out of row hit targets without
-                    // shrinking the viewport or shifting rows when it hides.
-                    Some(div().w_full().min_w_0().px(crate::scrollbar::TRACK_SIZE).child(render_row(
-                        &list_id, &token, item, expanded, index, count, &order,
-                        &state, reorder_enabled, onreorder.as_ref(), reorder_icon.as_ref(),
-                        locale, colors, row_hover, border, font_size, description_font_size,
-                        window, cx,
-                    )))
-                }).collect()
-            }).track_scroll(&scroll).w_full().min_h_0()
-                .scrollbar_width(px(0.)).on_scroll(|_, _, cx| cx.stop_propagation());
+            let viewport = gpui::uniform_list(
+                (list_id.clone(), "rows"),
+                count,
+                move |range, window, cx| {
+                    range
+                        .filter_map(|index| {
+                            let mut item = row_factory(index, cx)?;
+                            item.key = order.get(index)?.clone();
+                            let expanded = item
+                                .expanded
+                                .unwrap_or_else(|| state.read(cx).expanded.contains(&item.key));
+                            // Keep the overlay's track out of row hit targets without
+                            // shrinking the viewport or shifting rows when it hides.
+                            Some(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .px(crate::scrollbar::TRACK_SIZE)
+                                    .child(render_row(
+                                        &list_id,
+                                        &token,
+                                        item,
+                                        expanded,
+                                        index,
+                                        count,
+                                        &order,
+                                        &state,
+                                        reorder_enabled,
+                                        onreorder.as_ref(),
+                                        reorder_icon.as_ref(),
+                                        locale,
+                                        colors,
+                                        row_hover,
+                                        border,
+                                        font_size,
+                                        description_font_size,
+                                        window,
+                                        cx,
+                                    )),
+                            )
+                        })
+                        .collect()
+                },
+            )
+            .track_scroll(&scroll)
+            .w_full()
+            .min_h_0()
+            .scrollbar_width(px(0.))
+            .on_scroll(|_, _, cx| cx.stop_propagation());
             let fit = self.fit_content;
             let viewport = if fit {
                 viewport.with_sizing_behavior(gpui::ListSizingBehavior::Infer)
-            } else { viewport.flex_1() };
+            } else {
+                viewport.flex_1()
+            };
             let list = list.min_h_0().when(!fit, |el| el.flex_1());
-            let root = root.flex().flex_col().min_h_0().when(!fit, |el| el.h_full());
-            let chrome = crate::el_scrollbar().id((self.id.clone(), "chrome"))
-                .axis(gpui::Axis::Vertical).always(self.scrollbar_always);
+            let root = root
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .when(!fit, |el| el.h_full());
+            let chrome = crate::el_scrollbar()
+                .id((self.id.clone(), "chrome"))
+                .axis(gpui::Axis::Vertical)
+                .always(self.scrollbar_always);
             if self.outside_scrollbar {
                 // Align the separate hit region with the list body, not the
                 // card header. Keep the card's clipping and viewport intact.
@@ -392,7 +445,8 @@ impl RenderOnce for SettingsList {
                     .w_full()
                     .when(!fit, |el| el.h_full())
                     .min_h_0()
-                    .flex().flex_col()
+                    .flex()
+                    .flex_col()
                     .child(root.child(list.child(viewport)))
                     .child(
                         div()
@@ -404,7 +458,8 @@ impl RenderOnce for SettingsList {
                             .child(chrome.overlay(base)),
                     );
             }
-            return root.child(list.child(chrome.decorate(viewport, base).flex().flex_col().flex_1()));
+            return root
+                .child(list.child(chrome.decorate(viewport, base).flex().flex_col().flex_1()));
         }
         for (index, item) in self.items.into_iter().enumerate() {
             let key = item.key.clone();
@@ -540,11 +595,15 @@ fn render_row(
                 colors.text_secondary
             })
             .when(!disabled, |el| el.cursor(CursorStyle::PointingHand))
-            .child(el_component_icon("caret-right").size(12.).rotate(if expanded {
-                std::f32::consts::FRAC_PI_2
-            } else {
-                0.
-            }));
+            .child(
+                el_component_icon("caret-right")
+                    .size(12.)
+                    .rotate(if expanded {
+                        std::f32::consts::FRAC_PI_2
+                    } else {
+                        0.
+                    }),
+            );
         if !disabled && let Some(toggle) = toggle.clone() {
             caret = caret.on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -1007,7 +1066,11 @@ mod tests {
         assert!(view.debug_bounds("scrollbar-track-v").is_none());
         assert!(view.debug_bounds("settings-row-model-0").is_some());
         assert!(view.debug_bounds("settings-row-model-1999").is_none());
-        assert!(builds.get() < 50, "initial layout built {} rows", builds.get());
+        assert!(
+            builds.get() < 50,
+            "initial layout built {} rows",
+            builds.get()
+        );
         let viewport = view.debug_bounds("settings-list-root").unwrap();
         assert_eq!(viewport.size.height, px(180.));
         let region = view.debug_bounds("scrollbar-region-v").unwrap();
@@ -1029,11 +1092,13 @@ mod tests {
         assert!(builds.get() < 50, "scrolling built {} rows", builds.get());
         assert!(view.debug_bounds("scrollbar-track-v").is_some());
 
-        view.executor().advance_clock(std::time::Duration::from_millis(1499));
+        view.executor()
+            .advance_clock(std::time::Duration::from_millis(1499));
         view.run_until_parked();
         draw(view);
         assert!(view.debug_bounds("scrollbar-track-v").is_some());
-        view.executor().advance_clock(std::time::Duration::from_millis(1));
+        view.executor()
+            .advance_clock(std::time::Duration::from_millis(1));
         view.run_until_parked();
         draw(view);
         assert!(view.debug_bounds("scrollbar-track-v").is_none());
@@ -1048,15 +1113,28 @@ mod tests {
     }
 
     #[gpui::test]
-    fn virtual_fit_content_shrinks_short_lists_and_bounds_long_lists(cx: &mut gpui::TestAppContext) {
+    fn virtual_fit_content_shrinks_short_lists_and_bounds_long_lists(
+        cx: &mut gpui::TestAppContext,
+    ) {
         struct Probe(usize);
         impl gpui::Render for Probe {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-                div().flex().flex_col().w(px(420.)).h(px(180.))
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(420.))
+                    .h(px(180.))
                     .child(div().flex_none().h(px(30.)))
-                    .child(el_settings_list().id("fit-list").fit_content(true).outside_scrollbar(true)
-                        .virtual_rows((0..self.0).map(|ix| format!("fit-{ix}").into()).collect(),
-                            |ix, _| Some(SettingsItem::new("unused", format!("Row {ix}")))))
+                    .child(
+                        el_settings_list()
+                            .id("fit-list")
+                            .fit_content(true)
+                            .outside_scrollbar(true)
+                            .virtual_rows(
+                                (0..self.0).map(|ix| format!("fit-{ix}").into()).collect(),
+                                |ix, _| Some(SettingsItem::new("unused", format!("Row {ix}"))),
+                            ),
+                    )
             }
         }
         for count in [1, 100] {
@@ -1077,15 +1155,26 @@ mod tests {
     }
 
     #[gpui::test]
-    fn outside_scrollbar_controls_the_rows_without_overlapping_the_card(cx: &mut gpui::TestAppContext) {
+    fn outside_scrollbar_controls_the_rows_without_overlapping_the_card(
+        cx: &mut gpui::TestAppContext,
+    ) {
         struct Probe;
         impl gpui::Render for Probe {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-                div().w(px(420.)).h(px(180.)).pr(crate::scrollbar::TRACK_SIZE).child(
-                    el_settings_list().id("outside-list").title("Models").outside_scrollbar(true)
-                        .virtual_rows((0..100).map(|ix| format!("model-{ix}").into()).collect(),
-                            |ix, _| Some(SettingsItem::new("unused", format!("Model {ix}")))),
-                )
+                div()
+                    .w(px(420.))
+                    .h(px(180.))
+                    .pr(crate::scrollbar::TRACK_SIZE)
+                    .child(
+                        el_settings_list()
+                            .id("outside-list")
+                            .title("Models")
+                            .outside_scrollbar(true)
+                            .virtual_rows(
+                                (0..100).map(|ix| format!("model-{ix}").into()).collect(),
+                                |ix, _| Some(SettingsItem::new("unused", format!("Model {ix}"))),
+                            ),
+                    )
             }
         }
 

@@ -22,7 +22,9 @@ use gpui::{
     prelude::*, px, relative, rgb,
 };
 
-use crate::{FeedbackType, Locale, Theme, el_button, el_component_icon, layers, message::feedback_focus};
+use crate::{
+    FeedbackType, Locale, Theme, el_button, el_component_icon, layers, message::feedback_focus,
+};
 
 /// Notification corner placement.
 #[derive(
@@ -471,8 +473,8 @@ impl RenderOnce for NotificationStack {
                         }
                     });
                 if let Some(kind) = options.kind {
-                    notification =
-                        notification.child(el_component_icon(kind.icon()).size(24.).color(rgb(color)));
+                    notification = notification
+                        .child(el_component_icon(kind.icon()).size(24.).color(rgb(color)));
                 }
                 let mut group = div().flex_1().min_w_0().mr(px(8.));
                 if let Some(title) = options.title.clone().filter(|title| !title.is_empty()) {

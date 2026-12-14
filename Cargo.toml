@@ -4,8 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Native Rust GPUI components inspired by Element Plus and adapted for desktop use"
 documentation = "https://docs.rs/gpui-el"
+repository = "https://github.com/aidyou/gpui-el"
+readme = "README.md"
 license = "MIT"
-keywords = ["gpui", "element-plus", "gui", "components"]
+keywords = ["gpui", "element-plus", "gui", "components", "desktop"]
 categories = ["gui"]
 include = [
     "/src/**",
@@ -13,9 +15,11 @@ include = [
     "/i18n/**",
     "/api/**",
     "/README.md",
-    "/README.en.md",
+    "/README.zh.md",
     "/CONSTITUTION.md",
+    "/CONSTITUTION.zh.md",
     "/COMPONENT_EXCLUSIONS.md",
+    "/COMPONENT_EXCLUSIONS.zh.md",
     "/ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md",
     "/LICENSE",
     "/Cargo.toml",
@@ -30,8 +34,10 @@ icons-element-plus = []
 name = "gallery"
 
 [dependencies]
+# gpui-fast is API-compatible with upstream gpui, but it is a distinct Cargo
+# package. Hosts must use the same package and a compatible 0.1.x version.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-gpui = { package = "gpui-fast", version = "=0.1.22" }
+gpui = { package = "gpui-fast", version = ">=0.1.22, <0.2" }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 tempfile = "3"
@@ -44,11 +50,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSButt
 raw-window-handle = "0.6"
 
 [dev-dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.22", features = ["test-support"] }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["x11", "wayland"] }
+gpui = { package = "gpui-fast", version = ">=0.1.22, <0.2", features = ["test-support"] }
+gpui_platform = { package = "gpui-fast-platform", version = ">=0.1.22, <0.2", features = ["x11", "wayland"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["font-kit"] }
+gpui_platform = { package = "gpui-fast-platform", version = ">=0.1.22, <0.2", features = ["font-kit"] }
 
 [profile.dev.package."*"]
 opt-level = 2

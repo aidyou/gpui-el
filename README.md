@@ -1,79 +1,124 @@
 # gpui-el
 
-简体中文 | [English](README.en.md)
+[简体中文](https://github.com/aidyou/gpui-el/blob/main/README.zh.md) | English
 
-**gpui-el 是面向 Rust 原生桌面应用的 GPUI 组件库。功能参考 [Element Plus](https://element-plus.org/)，交互体验按桌面端优化。** 它直接构建在 GPUI 上，不依赖 Vue、DOM、WebView 或 Element Plus 运行时，也不是 Element Plus API 的一对一移植。
+**gpui-el is a native GPUI component library for Rust desktop applications.** Component capabilities and default visuals follow [Element Plus](https://element-plus.org/), while keyboard handling, focus, IME input, contained scrolling and popups are adapted to desktop conventions. The library is built directly on [gpui-fast](https://github.com/longbridge/gpui-fast): no Vue, DOM, WebView, or Element Plus runtime. It is not a one-to-one port of the Element Plus API.
 
-- **先保证可用，再优化体验。** 以 Element Plus 的组件能力与默认主题为参考；根据原生窗口的需要，处理键盘操作、焦点、禁用、输入法、内部滚动和浮层。对应能力与平台验收状态见[对照审计](ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md)。
-- **不为凑齐上游目录而移植。** Border、Color、Typography 等是样式规范，不是独立组件；样式值仍可通过主题或 GPUI 使用。已移除 **Descriptions（描述列表）**：只读键值信息用 `Card` + `Row/Col` + `Text`，多条记录的比较、排序或复制用 `Table`。完整取舍见[组件排除清单](COMPONENT_EXCLUSIONS.md)。
-- **补充常用的桌面组件。** `CapsuleSegments` 适合少量互斥选项（如视图或执行频率）；`SettingsList` 适合将标题、说明、右侧控件和可展开详情排成设置行，并可接入宿主排序。`Tree` 可隐藏三角形并改为整行展开/收起，适合文件侧栏；`FilePicker` 提供窗口内原生文件与目录选择，支持初始目录、扩展名过滤和多选。
+> **Early development.** The components are used in internal projects, but not every component has been fully exercised or tested, and platform acceptance is incomplete. Public APIs, defaults, visual details and interaction behavior may still change. Stable behavior is not guaranteed on every platform, window environment or input method. Before production use, pin the version and verify critical flows in the target environment.
 
-## 接入 Rust 应用
+## Features
 
-将仓库克隆到宿主项目同级目录，在宿主 `Cargo.toml` 中加入：
+- **Element Plus visual baseline.** Colors, typography, spacing, borders, radii, shadows and motion follow the Element Plus default theme as a reference, then adapt keyboard operation, focus, disabled states, IME input, contained scrolling and popups for native windows. See the [desktop parity audit (Chinese)](https://github.com/aidyou/gpui-el/blob/main/ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md) for implemented behavior and open verification items.
+- **Deliberate scope, not a page-for-page port.** Border, Color and Typography are design references, not standalone components; their values remain available through the theme or GPUI. Descriptions has been removed: compose `Card` + `Row`/`Col` + `Text` for read-only key/value details, or use `Table` for comparing, sorting or copying multiple records. See the [component exclusion list](https://github.com/aidyou/gpui-el/blob/main/COMPONENT_EXCLUSIONS.md).
+- **Desktop-oriented extensions.** `CapsuleSegments` presents a small set of mutually exclusive options. `SettingsList` arranges titles, descriptions, trailing controls and expandable details into setting rows, with optional host-managed reordering. `Tree` can hide its caret and toggle branches on a whole-row click, for example in a file sidebar. `FilePicker` provides in-window native file and directory selection with an initial directory, extension filters and multi-select.
+
+## Installation
 
 ```toml
 [dependencies]
-gpui-el = { path = "../gpui-el" }
-gpui = { package = "gpui-fast", version = "=0.1.22" }
+gpui-el = { version = "0.1", features = ["icons-element-plus"] }
+gpui = { package = "gpui-fast", version = ">=0.1.22, <0.2" }
 ```
 
-宿主与本库须使用同一来源和版本的 GPUI，否则 `App`、`Window` 等类型不兼容。宿主自行启动应用、创建窗口和管理业务状态；如需设置全局语言、图标库或注册字体，在打开窗口前调用 [`gpui_el::init`](api/references/application.md)，并处理返回的 `Result`。
+`gpui-fast` is API-compatible with upstream `gpui`, and this library uses it for rendering and layout optimizations. Visible motion on Linux also requires explicit frame advancement, which the library handles. Cargo still treats them as distinct packages, and the public types of `gpui-el` come from `gpui-fast`. The host must therefore depend on `gpui-fast` too (the library name remains `gpui`); do not mix upstream `gpui` and `gpui-fast` in one build, or `App`, `Window` and other types are incompatible. The requirement is `>=0.1.22, <0.2`, so Cargo selects one version in that range for both the library and the host; `0.1.22` is the tested baseline. Verify Linux animation, focus and scrolling again before moving to a newer 0.1.x or 0.2 release. The `icons-element-plus` feature enables the bundled Element Plus SVGs; remove it if you use a custom icon pack, and select that pack during initialization. For repository checkouts, a git or path dependency works as well, but the same package and version compatibility rules still apply.
 
-在 GPUI 的渲染代码里使用组件，例如：
+## Quick start
+
+Configure the locale, icon pack and theme before opening windows:
+
+```rust
+use gpui_el::{IconPack, Locale, Theme, el_init};
+
+fn configure(cx: &mut gpui::App) -> gpui_el::Result<()> {
+    el_init!(cx, locale: Locale::English, icons: IconPack::ElementPlus)?;
+    Theme::light().set(cx);
+    Ok(())
+}
+```
+
+Use a component from a GPUI render method:
 
 ```rust
 use gpui_el::el_button;
 
-let button = el_button()
-    .label("保存")
+el_button()
+    .label("Save")
+    .primary()
     .onclick(|_, _, _| {
-        // 由宿主执行保存操作。
+        // Perform the save in the host application.
     });
 ```
 
-事件方法用 `on` 紧接事件名，例如 `.onclick(...)`、`.onchange(...)`、`.onclose(...)`。受控值由宿主在事件回调中更新并重新渲染。对循环生成或需要跨渲染保留状态的组件，提供稳定且同级唯一的 `.id(...)`（组件支持时）。
+Event methods join `on` and the lowercase event name without an underscore: `.onclick(...)`, `.onchange(...)`, `.onclose(...)`. Controlled values are updated by the host in the callback and rendered again. Give repeated or stateful elements stable IDs that are unique among siblings, using `.id(...)` where the component supports it.
 
-## 运行组件展厅
+## Components and documentation
 
-在本仓库根目录运行：
+- [Component index](https://github.com/aidyou/gpui-el/blob/main/api/references/index.md): find a component by category and open its Markdown reference.
+- [API documentation](https://docs.rs/gpui-el): Rustdoc signatures, defaults and type documentation.
+- [Agent Skill entry point](https://github.com/aidyou/gpui-el/blob/main/api/SKILL.md): start from `SKILL.md` and load only the references needed for the task.
+- [Icon packager](https://github.com/aidyou/el-icon-packager): browse Phosphor Regular (v2.1.1), Lucide (v1.89.0) and Iconoir (v7.12.2), favorite icons, and export `icons.rs`, `icons.tsv` and SVGs.
+
+## Host integration
+
+The host owns application startup, windows and business state. `SettingsList` is a gpui-el extension rather than an Element Plus or AppKit control; preference values, reorder results and trailing controls remain with the host. A host with custom window chrome can use `Theme::current(cx)` to keep that chrome consistent with the component theme.
+
+`has_active_modal(window, cx)` lets a host suppress background shortcuts and focus restoration while an in-window Dialog or Drawer is active, including its exit transition. It does not detect separate native modal windows. Windows and business state always stay on the host side.
+
+## Run the gallery
+
+From the repository root:
 
 ```bash
 cargo run --example gallery
 ```
 
-展厅使用匹配的 `gpui-fast-platform =0.1.22`。需要可用的图形桌面和相应原生依赖；Linux 示例启用了 X11 和 Wayland，需安装对应窗口系统、图形与字体库（如 FreeType；X11 路径包括 `libxcb.so.1`）。
+The gallery uses the matching `gpui-fast-platform` (`>=0.1.22, <0.2`; baseline `0.1.22`) and needs a graphical desktop session plus its native dependencies. The Linux example enables X11 and Wayland; install the relevant window-system, graphics and font libraries (such as FreeType and, for X11, `libxcb.so.1`).
 
-展厅提供中英文、交互演示、可复制的源码及 API/事件表。**设置列表**在「数据展示 → 设置列表」；**无三角的文件目录**在 `Tree 树` 页的「文件目录」示例。入口是 [`examples/gallery.rs`](examples/gallery.rs)，各演示位于 [`examples/gallery/pages/`](examples/gallery/pages/)。
+The bilingual gallery includes interactive demos, copyable Rust snippets and API/event tables. See the [gallery entry point](https://github.com/aidyou/gpui-el/blob/main/examples/gallery.rs) and the [component demos](https://github.com/aidyou/gpui-el/tree/main/examples/gallery/pages).
 
-## API 文档与 Agent Skill
+## Platform and verification boundaries
 
-- [组件索引](api/references/index.md)：按类别寻找组件，并直接进入对应的 Markdown 参考页。
-- [Skill 入口](api/SKILL.md)：让 AI 从 `SKILL.md` 开始，仅加载当前任务所需的 `references/` 文件。支持本地 Agent Skills 的客户端可按其规则安装整个目录（如要求目录名与 `name` 相同，将 `api/` 复制为 `gpui-el/`，保留目录结构）；不支持 Skill 的工具也能直接读这些 Markdown。
-- [公开 Rust 导出](src/lib.rs) 是签名和默认值的最终依据。常用入口：[应用初始化](api/references/application.md)、[胶囊选项](api/references/capsule.md)、[设置列表](api/references/settings-list.md)、[树](api/references/tree.md)、[文件选择](api/references/file-picker.md)。
-- [图标打包站](icon-packager/README.md)：浏览 Phosphor Regular（v2.1.1）/ Lucide（v1.89.0）/ Iconoir（v7.12.2），收藏并导出 `icons.rs`、`icons.tsv` 和 SVG。
+Automated checks cover compilation, unit tests, documentation tests and static analysis. They are not desktop acceptance on macOS, Windows, X11 or Wayland. Native screen readers, IME input, high DPI, window decorations and release-mode large-data performance still need verification in the target environment. Known differences and pending checks are recorded in the [desktop parity audit (Chinese)](https://github.com/aidyou/gpui-el/blob/main/ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md); design, token and acceptance rules are in the [project constitution](https://github.com/aidyou/gpui-el/blob/main/CONSTITUTION.md).
 
-### ChatSpeed GPUI 接入
+## Contributing
 
-可先从按钮、开关和设置列表替换。`SettingsList` 是本库的原生扩展，不是 Element Plus 或 macOS AppKit 的同名组件；配置值、排序和尾部控件仍由宿主管理。ChatSpeed 原生窗口曾使用 `gpui-kit`、`gpui-component` 与定制外框；宿主可用 `Theme::current(cx)` 把组件主题应用到自绘窗口装饰。`has_active_modal(window, cx)` 可防止本窗口的 Dialog/Drawer（含退出动画）打开时误触发宿主背景快捷键或焦点恢复；它不检测独立原生模态窗口。窗口和业务状态保持在宿主侧。
+Read [CONSTITUTION.md](https://github.com/aidyou/gpui-el/blob/main/CONSTITUTION.md) before contributing. It defines the project's design and acceptance rules; new components, changes to default visuals or interaction, and public API changes must follow it. Personal preference does not override its baseline, evidence or acceptance requirements.
 
-本轮对照时 ChatSpeed 使用 `gpui-fast 0.1.17`，接入前应先对齐其 GPUI 和对应平台包，再实测输入法、焦点、滚动和无边框窗口。
+Suggested workflow:
 
-## 对照基线与验证边界
+1. **Agree on scope first.** Use an issue or pull request to describe the target component, the user scenario and any public API change. Before adding a component, check the [component exclusion list](https://github.com/aidyou/gpui-el/blob/main/COMPONENT_EXCLUSIONS.md) and identify the corresponding upstream documentation, implementation and style paths.
+2. **Record the comparison baseline.** Follow constitution §2 to list upstream properties, defaults, variants, states and events; follow §3 to check color, typography, size and spacing tokens; follow §4–§5 for motion, popups, keyboard, focus, IME, event ownership and failure handling.
+3. **Implement and test.** Production code must not panic on widget input; report failures through `Result` or a documented fallback. Applicable pointer, keyboard, disabled, controlled-state, IME, scrolling and motion paths need repeatable tests.
+4. **Update documentation and the gallery.** New or changed components require updates to `api/references/`, the bilingual gallery demos and `i18n/` messages. Public signatures and defaults are defined by [`src/lib.rs`](https://github.com/aidyou/gpui-el/blob/main/src/lib.rs). Record verified platforms, known deviations and unverified items in the parity audit.
+5. **Run local checks.** Before submitting:
 
-设计、令牌和验收规则见[项目宪法](CONSTITUTION.md)，实现差异和待验收项见 [Element Plus 桌面对照审计](ELEMENT_PLUS_DESKTOP_PARITY_AUDIT.md)。自动化检查不等于 macOS、Windows、X11 或 Wayland 的实机验收；原生读屏、IME、高 DPI、窗口装饰和 release 大数据性能应按宿主环境验证。
+   ```bash
+   cargo fmt --check
+   cargo clippy --all-targets -- -D warnings
+   cargo test --all-targets
+   cargo test --doc
+   cargo check --examples
+   ```
 
-维护者使用的 Element Plus 基线是本地 `element-plus-dev` 快照。尚未确认其公开 commit，也没有可下载的校验归档；不要用 `2.14.8` 标签或当前开发分支替代。库和展厅不需要该快照。需要复现对照时向维护者获取原始源码，并按[项目宪法 §2](CONSTITUTION.md#2-上游基线与取证规则)校验主题文件；快照声明 Node.js `22.13.0`、pnpm `12.18.0`，用其锁文件搭建环境。
+6. **Review against the acceptance checklist.** In the pull request, state the change scope, comparison evidence, platforms and commands actually exercised, and anything still unverified. Work through the component acceptance checklist in constitution §6. Compilation or unit tests alone do not justify a claim of platform acceptance.
+
+Before a release, run `cargo package --list` and `cargo publish --dry-run` in a clean environment. Before changing rendering performance, record a baseline with `cargo test --release --example gallery perf_draw -- --ignored --nocapture`; the development profile optimizes dependencies to balance gallery smoothness with incremental builds for the library.
+
+For larger changes, submit a design note or issue first so implementation starts from an agreed direction. Contributed code is licensed under the [MIT license](https://github.com/aidyou/gpui-el/blob/main/LICENSE).
+
+### Upstream comparison baseline
+
+Maintainers use a local `element-plus-dev` snapshot as the comparison baseline. It has no confirmed public commit or verified downloadable archive; do not substitute the `2.14.8` tag or the current development branch. The library and gallery do not need the snapshot to build. To reproduce a comparison, obtain the original snapshot from a maintainer and verify its theme files as described in constitution §2. The snapshot declares Node.js `22.13.0` and pnpm `12.18.0`; build it with its lockfile.
 
 <details>
-<summary>上游快照指纹</summary>
+<summary>Upstream snapshot fingerprints</summary>
 
-| 上游文件 | `git hash-object` |
+| Upstream file | `git hash-object` |
 | --- | --- |
 | `pnpm-lock.yaml` | `948aae0c532c0222cafa91381c8e126f325111d7` |
 | `pnpm-workspace.yaml` | `f6421d9f659ddc49c1cb9b8fa6a38778e16f511e` |
 
-干净快照的规范化 tar 流 SHA-256 为 `085dd07e440b20aa722f3eb7231d0000df6d8fa15d61bf7d67ac307709b47edb`。在安装依赖之前复算（GNU tar 1.34；`UPSTREAM` 指向上游根目录）：
+The normalized tar stream of a clean snapshot has SHA-256 `085dd07e440b20aa722f3eb7231d0000df6d8fa15d61bf7d67ac307709b47edb`. Recompute it before installing dependencies (GNU tar 1.34; `UPSTREAM` points at the upstream root):
 
 ```sh
 LC_ALL=C tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$UPSTREAM" -cf - . | sha256sum
@@ -81,16 +126,6 @@ LC_ALL=C tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-o
 
 </details>
 
-### 开发检查
+## License
 
-```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --all-targets
-cargo test --doc
-cargo check --examples
-```
-
-开发配置只优化依赖，兼顾展厅流畅度和本库增量编译。调整绘制性能前可先记录 `cargo test --release --example gallery perf_draw -- --ignored --nocapture` 的基线；发布前在干净环境另行运行 `cargo package --list` 和 `cargo publish --dry-run`。
-
-[MIT 许可证](LICENSE)
+[MIT](https://github.com/aidyou/gpui-el/blob/main/LICENSE)

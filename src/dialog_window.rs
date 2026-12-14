@@ -33,7 +33,8 @@ use gpui::{
 };
 
 use crate::{
-    Error, Locale, Result, Theme, el_button, el_component_icon, el_titlebar, el_window_frame, tokens,
+    Error, Locale, Result, Theme, el_button, el_component_icon, el_titlebar, el_window_frame,
+    tokens,
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -388,7 +389,9 @@ fn fitted_height(
     max_height: Option<Pixels>,
 ) -> Pixels {
     let natural = px(f32::from((viewport - body_viewport).max(px(0.)) + body).ceil());
-    max_height.map_or(natural, |limit| natural.min(limit)).max(px(1.))
+    max_height
+        .map_or(natural, |limit| natural.min(limit))
+        .max(px(1.))
 }
 
 /// The root view rendered inside a native [`DialogWindow`].
@@ -570,7 +573,9 @@ impl Render for DialogWindowView {
                     el_titlebar()
                         .id("dialog-window-titlebar")
                         .show_controls(false)
-                        .when_some(self.titlebar_separator, |bar, enabled| bar.separator(enabled))
+                        .when_some(self.titlebar_separator, |bar, enabled| {
+                            bar.separator(enabled)
+                        })
                         .background(rgb(theme.overlay_background()).into())
                         .draggable(self.movable)
                         .window_radius(0)
@@ -612,7 +617,9 @@ impl Render for DialogWindowView {
                     .always(self.scrollbar_always)
                     .flex()
                     .when_some(self.fit_height.as_ref(), |scrollbar, fit| {
-                        scrollbar.axis(gpui::Axis::Vertical).handle(fit.scroll.clone())
+                        scrollbar
+                            .axis(gpui::Axis::Vertical)
+                            .handle(fit.scroll.clone())
                     })
                     .child(
                         div()
@@ -637,7 +644,9 @@ impl Render for DialogWindowView {
                     .items_center()
                     .px(px(tokens::sheet::PADDING_X))
                     .py(px(tokens::sheet::FOOTER_PADDING_Y))
-                    .when(self.footer_separator, |el| el.border_t_1().border_color(border))
+                    .when(self.footer_separator, |el| {
+                        el.border_t_1().border_color(border)
+                    })
                     .child(
                         div()
                             .w_full()
@@ -655,7 +664,9 @@ impl Render for DialogWindowView {
                     .gap(px(tokens::spacing::SMALL))
                     .px(px(tokens::sheet::PADDING_X))
                     .py(px(tokens::sheet::FOOTER_PADDING_Y))
-                    .when(self.footer_separator, |el| el.border_t_1().border_color(border))
+                    .when(self.footer_separator, |el| {
+                        el.border_t_1().border_color(border)
+                    })
                     .when(show_cancel, |el| {
                         el.child(
                             el_button()
@@ -768,7 +779,10 @@ mod tests {
             window.draw(cx).clear(cx);
             window.viewport_size()
         });
-        let short = fit.last_request.get().expect("short body should shrink the window");
+        let short = fit
+            .last_request
+            .get()
+            .expect("short body should shrink the window");
         assert_eq!(short.width, viewport.width);
         assert!(short.height < viewport.height);
 
@@ -778,13 +792,19 @@ mod tests {
             dialog.update(cx, |_, cx| cx.notify());
             window.draw(cx).clear(cx);
         });
-        let tall = fit.last_request.get().expect("longer body needs a taller window");
+        let tall = fit
+            .last_request
+            .get()
+            .expect("longer body needs a taller window");
         assert_eq!(tall.height - short.height, px(80.));
     }
 
     #[test]
     fn content_height_is_bounded_by_the_work_area() {
-        assert_eq!(fitted_height(px(300.), px(200.), px(500.), Some(px(420.))), px(420.));
+        assert_eq!(
+            fitted_height(px(300.), px(200.), px(500.), Some(px(420.))),
+            px(420.)
+        );
         assert_eq!(fitted_height(px(300.), px(200.), px(60.5), None), px(161.));
     }
 

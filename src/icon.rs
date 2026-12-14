@@ -669,10 +669,17 @@ mod tests {
         let keys: Vec<&str> = COMPONENT_ICONS.iter().map(|(key, _)| *key).collect();
         let mut sorted = keys.clone();
         sorted.sort_unstable();
-        assert_eq!(keys, sorted, "COMPONENT_ICONS must stay sorted for binary search");
+        assert_eq!(
+            keys, sorted,
+            "COMPONENT_ICONS must stay sorted for binary search"
+        );
         for (key, bytes) in COMPONENT_ICONS {
             assert!(!bytes.is_empty(), "{key} bundles empty SVG data");
-            assert_eq!(component_icon(key), Some(*bytes), "{key} cannot be resolved");
+            assert_eq!(
+                component_icon(key),
+                Some(*bytes),
+                "{key} cannot be resolved"
+            );
             assert!(
                 String::from_utf8_lossy(bytes).contains("<svg"),
                 "{key} is not an SVG"

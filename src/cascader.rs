@@ -1137,9 +1137,13 @@ impl RenderOnce for Cascader {
                                 .h(px((nodes.len() - last) as f32 * row_height)),
                         );
                     }
-                    panel = panel.child(crate::el_scrollbar()
-                        .id((id.clone(), format!("column-scrollbar-{column}")))
-                        .axis(gpui::Axis::Vertical).always(scrollbar_always).decorate(list, scroll));
+                    panel = panel.child(
+                        crate::el_scrollbar()
+                            .id((id.clone(), format!("column-scrollbar-{column}")))
+                            .axis(gpui::Axis::Vertical)
+                            .always(scrollbar_always)
+                            .decorate(list, scroll),
+                    );
                 }
             } else {
                 let paths = filtered_paths(
@@ -1193,11 +1197,17 @@ impl RenderOnce for Cascader {
                             }),
                     );
                 }
-                panel = panel.child(div().w(px(280.)).child(
-                    crate::el_scrollbar().id((id.clone(), "results-scrollbar"))
-                        .always(scrollbar_always).axis(gpui::Axis::Vertical).keyboard(false)
-                        .max_height(274.).child(list),
-                ));
+                panel = panel.child(
+                    div().w(px(280.)).child(
+                        crate::el_scrollbar()
+                            .id((id.clone(), "results-scrollbar"))
+                            .always(scrollbar_always)
+                            .axis(gpui::Axis::Vertical)
+                            .keyboard(false)
+                            .max_height(274.)
+                            .child(list),
+                    ),
+                );
             }
             if let Some(footer) = footer {
                 panel = panel.child(div().px(px(10.)).py(px(8.)).border_t_1().child(footer));

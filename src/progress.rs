@@ -363,9 +363,11 @@ impl RenderOnce for Progress {
                                 .debug_selector(|| "progress-status-icon".into())
                                 .flex_none()
                                 .child(
-                                    crate::el_component_icon(self.status.icon().unwrap_or("circle-check"))
-                                        .size(16.)
-                                        .color(color),
+                                    crate::el_component_icon(
+                                        self.status.icon().unwrap_or("circle-check"),
+                                    )
+                                    .size(16.)
+                                    .color(color),
                                 ),
                         )
                     })
@@ -463,9 +465,11 @@ impl RenderOnce for Progress {
                             div()
                                 .debug_selector(|| "progress-status-icon".into())
                                 .child(
-                                    crate::el_component_icon(self.status.icon().unwrap_or("circle-check"))
-                                        .size((diameter * 0.28).clamp(16., 40.))
-                                        .color(color),
+                                    crate::el_component_icon(
+                                        self.status.icon().unwrap_or("circle-check"),
+                                    )
+                                    .size((diameter * 0.28).clamp(16., 40.))
+                                    .color(color),
                                 ),
                         )
                     })

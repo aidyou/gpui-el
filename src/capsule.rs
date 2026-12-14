@@ -1,10 +1,9 @@
 //! A compact single-selection capsule for forms and dense popovers.
 //!
-//! The geometry follows the ChatSpeed automation form's execution-frequency
-//! control: a gray, hairline-bordered well with edge-to-edge options, 2 px
-//! gaps, capsule corners, wrapping, and a 30 px default height. Colors are
-//! resolved through this crate's Element Plus theme rather than ChatSpeed's
-//! application palette.
+//! The geometry follows a compact segmented control: a gray,
+//! hairline-bordered well with edge-to-edge options, 2 px gaps, capsule
+//! corners, wrapping, and a 30 px default height. Colors are resolved through
+//! this crate's Element Plus theme rather than an application palette.
 
 use std::{rc::Rc, sync::Arc};
 

@@ -1207,11 +1207,13 @@ impl RenderOnce for Tree {
                         .role(gpui::Role::Button)
                         .aria_label(row.node.label().clone())
                         .aria_expanded(is_open)
-                        .child(crate::el_component_icon("caret-right").size(12.).rotate(if is_open {
-                            std::f32::consts::FRAC_PI_2
-                        } else {
-                            0.
-                        }))
+                        .child(crate::el_component_icon("caret-right").size(12.).rotate(
+                            if is_open {
+                                std::f32::consts::FRAC_PI_2
+                            } else {
+                                0.
+                            },
+                        ))
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
                             let expansion = toggle_state.update(cx, |state, _| {
@@ -1263,8 +1265,13 @@ impl RenderOnce for Tree {
                 ),
             );
         }
-        body = body.child(crate::el_scrollbar().id((self.id.clone(), "tree-scrollbar"))
-            .axis(gpui::Axis::Vertical).always(self.scrollbar_always).decorate(list, scroll.clone()));
+        body = body.child(
+            crate::el_scrollbar()
+                .id((self.id.clone(), "tree-scrollbar"))
+                .axis(gpui::Axis::Vertical)
+                .always(self.scrollbar_always)
+                .decorate(list, scroll.clone()),
+        );
         div()
             .id(self.id)
             .flex()

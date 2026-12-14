@@ -20,8 +20,8 @@ use gpui::{
 };
 
 use crate::{
-    Icon, InputSize, Locale, Theme, TimeFormat, el_button, el_component_icon, el_input, el_time_picker,
-    layers,
+    Icon, InputSize, Locale, Theme, TimeFormat, el_button, el_component_icon, el_input,
+    el_time_picker, layers,
 };
 
 type ChangeHandler = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
@@ -1769,7 +1769,10 @@ fn render_range_control(
         .items_center()
         .w_full()
         .h(px(size.height()))
-        .rounded(px(theme.corner_radii.for_control(size == InputSize::Small).unwrap_or(4.)))
+        .rounded(px(theme
+            .corner_radii
+            .for_control(size == InputSize::Small)
+            .unwrap_or(4.)))
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -1924,7 +1927,11 @@ impl RenderOnce for DatePicker {
             .value(display)
             .placeholder(placeholder)
             .size(size)
-            .radius(crate::InputRadius::themed_or(&theme, size, crate::InputRadius::Small))
+            .radius(crate::InputRadius::themed_or(
+                &theme,
+                size,
+                crate::InputRadius::Small,
+            ))
             .disabled(disabled)
             .readonly(readonly || !editable)
             .clearable(clearable)
@@ -2047,8 +2054,12 @@ impl RenderOnce for DatePicker {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let scroll = window.use_keyed_state((id.clone(), "panel-scroll"), cx,
-                |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+            let scroll = window
+                .use_keyed_state((id.clone(), "panel-scroll"), cx, |_, _| {
+                    gpui::ScrollHandle::new()
+                })
+                .read(cx)
+                .clone();
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "date-picker-panel".into())

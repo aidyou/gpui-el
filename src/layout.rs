@@ -229,8 +229,12 @@ impl RenderOnce for Aside {
             .when_some(self.end_border, |el, color| {
                 el.border_r_1().border_color(color)
             })
-            .child(crate::el_scrollbar().id("aside-scrollbar").always(self.scrollbar_always)
-                .children(self.children))
+            .child(
+                crate::el_scrollbar()
+                    .id("aside-scrollbar")
+                    .always(self.scrollbar_always)
+                    .children(self.children),
+            )
     }
 }
 
@@ -279,13 +283,17 @@ impl ParentElement for Main {
 
 impl RenderOnce for Main {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div()
-            .id(self.id)
-            .flex_auto()
-            .min_w_0()
-            .min_h_0()
-            .child(crate::el_scrollbar().id("main-scrollbar").always(self.scrollbar_always)
-                .child(div().size_full().p(px(self.padding)).children(self.children)))
+        div().id(self.id).flex_auto().min_w_0().min_h_0().child(
+            crate::el_scrollbar()
+                .id("main-scrollbar")
+                .always(self.scrollbar_always)
+                .child(
+                    div()
+                        .size_full()
+                        .p(px(self.padding))
+                        .children(self.children),
+                ),
+        )
     }
 }
 

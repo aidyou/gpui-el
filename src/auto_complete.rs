@@ -1059,7 +1059,11 @@ mod tests {
         for (always, count, visible) in [(false, 40, false), (true, 40, true), (true, 1, false)] {
             let (harness, view) = cx.add_window_view(|_, cx| {
                 cx.set_reduce_motion(true);
-                Harness { always, count, state: cx.new(|_| AutoCompleteState::default()) }
+                Harness {
+                    always,
+                    count,
+                    state: cx.new(|_| AutoCompleteState::default()),
+                }
             });
             view.simulate_resize(gpui::size(px(640.), px(600.)));
             view.simulate_click(gpui::point(px(100.), px(36.)), Default::default());
@@ -1067,7 +1071,8 @@ mod tests {
                 view.update(|window, cx| window.draw(cx).clear(cx));
             }
             view.simulate_mouse_move(gpui::point(px(500.), px(500.)), None, Default::default());
-            view.executor().advance_clock(std::time::Duration::from_secs(2));
+            view.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
             view.run_until_parked();
             view.update(|window, cx| window.draw(cx).clear(cx));
             assert!(view.debug_bounds("autocomplete-popup").is_some());
@@ -1076,7 +1081,11 @@ mod tests {
                 let scroll = &harness.read(cx).state.read(cx).scroll;
                 (scroll.bounds(), scroll.max_offset())
             });
-            assert_eq!(view.debug_bounds("scrollbar-thumb-v").is_some(), visible, "always={always}, count={count}, bounds={bounds:?}, max={max:?}");
+            assert_eq!(
+                view.debug_bounds("scrollbar-thumb-v").is_some(),
+                visible,
+                "always={always}, count={count}, bounds={bounds:?}, max={max:?}"
+            );
         }
     }
 

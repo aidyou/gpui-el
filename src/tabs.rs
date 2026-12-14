@@ -1312,27 +1312,25 @@ impl RenderOnce for Tabs {
                 }));
             }
             let tab_viewport = div()
-                    .id(ElementId::NamedChild(
-                        Arc::new(self.id.clone()),
-                        "nav-scroll".into(),
-                    ))
-                    .debug_selector(|| "tabs-nav-scroll".into())
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .track_scroll(&scroll)
-                    .on_scroll({
-                        let state = state.clone();
-                        move |_, window, cx| {
-                            state.update(cx, |state, _| state.scroll_anim = None);
-                            window.refresh();
-                            cx.stop_propagation();
-                        }
-                    })
-                    .child(nav);
-            header = header.child(
-                div().relative().flex_1().min_w_0().child(tab_viewport),
-            );
+                .id(ElementId::NamedChild(
+                    Arc::new(self.id.clone()),
+                    "nav-scroll".into(),
+                ))
+                .debug_selector(|| "tabs-nav-scroll".into())
+                .flex_1()
+                .min_w_0()
+                .overflow_x_scroll()
+                .track_scroll(&scroll)
+                .on_scroll({
+                    let state = state.clone();
+                    move |_, window, cx| {
+                        state.update(cx, |state, _| state.scroll_anim = None);
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                })
+                .child(nav);
+            header = header.child(div().relative().flex_1().min_w_0().child(tab_viewport));
             if overflow {
                 header = header.child(tab_scroll_button(TabScrollButton {
                     id: ElementId::NamedChild(Arc::new(self.id.clone()), "scroll-next".into()),

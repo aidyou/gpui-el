@@ -92,7 +92,7 @@ pub(crate) fn ease_in_out(x: f32) -> f32 {
     cubic_bezier(0.42, 0., 0.58, 1., x)
 }
 
-/// CSS `ease-in`, as used by the ChatSpeed loading motion.
+/// CSS `ease-in`, used by the accelerating loading motion.
 pub(crate) fn ease_in(x: f32) -> f32 {
     cubic_bezier(0.42, 0., 1., 1., x)
 }
