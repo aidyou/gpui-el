@@ -58,6 +58,26 @@ el_button()
 - [Agent Skill 入口](https://github.com/aidyou/gpui-el/blob/main/api/SKILL.md)：让 AI 从 `SKILL.md` 开始，仅加载当前任务所需的参考页。
 - [图标打包站](https://aidyou.github.io/el-icon-packager/)（[源码](https://github.com/aidyou/el-icon-packager)）：浏览 Phosphor Regular（v2.1.1）/ Lucide（v1.89.0）/ Iconoir（v7.12.2），收藏并导出 `icons.rs`、`icons.tsv` 和 SVG。
 
+### 安装 Agent Skill
+
+在任意项目中把 `gpui-el` skill 安装到 agent 的 skills 目录：
+
+```sh
+npx skills add aidyou/gpui-el --skill gpui-el
+```
+
+CLI 会提示选择 agent；如果不想交互，可以指定受支持的 agent：
+
+```sh
+npx skills add aidyou/gpui-el --skill gpui-el --agent codex
+npx skills add aidyou/gpui-el --skill gpui-el --agent claude-code
+npx skills add aidyou/gpui-el --skill gpui-el --agent universal
+```
+
+`--agent universal` 会安装到 `.agents/skills/gpui-el`；加 `-g` 可安装到用户级目录。在本仓库中试用时，可用 `npx skills add ./api --skill gpui-el`。
+
+安装后的 skill 名为 `gpui-el`，包含 `SKILL.md` 和 `references/`。`npx skills` 没有任意输出目录参数；如果目标工具固定要求 `skills/gpui-el`，可用 `--agent universal --copy` 安装后，把 `.agents/skills/gpui-el` 软链或复制到该路径。
+
 ## 自定义图标
 
 直接用[在线图标打包站](https://aidyou.github.io/el-icon-packager/)最快。如果想使用自己的副本，可以下载或克隆[源码仓库](https://github.com/aidyou/el-icon-packager)，并通过 HTTP 启动；站点没有构建步骤，但会用 `fetch` 读取 `data/icons.json`：

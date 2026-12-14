@@ -58,6 +58,26 @@ Event methods join `on` and the lowercase event name without an underscore: `.on
 - [Agent Skill entry point](https://github.com/aidyou/gpui-el/blob/main/api/SKILL.md): start from `SKILL.md` and load only the references needed for the task.
 - [Icon packager](https://aidyou.github.io/el-icon-packager/) ([source](https://github.com/aidyou/el-icon-packager)): browse Phosphor Regular (v2.1.1), Lucide (v1.89.0) and Iconoir (v7.12.2), favorite icons, and export `icons.rs`, `icons.tsv` and SVGs.
 
+### Install the Agent Skill
+
+Install the `gpui-el` skill into an agent's skills directory from any project:
+
+```sh
+npx skills add aidyou/gpui-el --skill gpui-el
+```
+
+The CLI prompts for the agent. To choose non-interactively, pass a supported agent name:
+
+```sh
+npx skills add aidyou/gpui-el --skill gpui-el --agent codex
+npx skills add aidyou/gpui-el --skill gpui-el --agent claude-code
+npx skills add aidyou/gpui-el --skill gpui-el --agent universal
+```
+
+`--agent universal` installs to `.agents/skills/gpui-el`; add `-g` for a user-level install. From a local checkout, use `npx skills add ./api --skill gpui-el`.
+
+The installed skill is named `gpui-el` and contains `SKILL.md` plus `references/`. `npx skills` has no arbitrary output-directory flag; if your agent expects a fixed `skills/gpui-el` path, install with `--agent universal --copy` and link or copy `.agents/skills/gpui-el` into that path.
+
 ## Custom icons
 
 Use the [hosted Icon Packager](https://aidyou.github.io/el-icon-packager/) for the fastest path. To run your own copy, download or clone the [source repository](https://github.com/aidyou/el-icon-packager) and serve it over HTTP; the site has no build step but loads `data/icons.json` with `fetch`:
