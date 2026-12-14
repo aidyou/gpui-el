@@ -912,6 +912,35 @@ mod tests {
     }
 
     #[gpui::test]
+    fn custom_zoom_handles_double_click_with_controls_hidden(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+
+        struct Zoom(Rc<Cell<u32>>);
+        impl gpui::Render for Zoom {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let calls = self.0.clone();
+                el_titlebar()
+                    .show_controls(false)
+                    .onzoom(false, move |_, _| calls.set(calls.get() + 1))
+            }
+        }
+
+        let calls = Rc::new(Cell::new(0));
+        let (_, view) = cx.add_window_view(|_, _| Zoom(calls.clone()));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("titlebar-custom-zoom").is_none());
+        let bar = view.debug_bounds("titlebar").expect("titlebar");
+        view.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: bar.center(),
+            modifiers: gpui::Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[gpui::test]
     fn titlebar_renders_all_three_slots(cx: &mut gpui::TestAppContext) {
         cx.set_global(Theme {
             reduced_motion: true,
