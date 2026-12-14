@@ -2,12 +2,12 @@
 name = "gpui-el"
 version = "0.1.0"
 edition = "2024"
-description = "Native Rust GPUI components inspired by Element Plus and adapted for desktop use"
+description = "Native Rust GPUI component library inspired by Element Plus, adapted for desktop applications"
 documentation = "https://docs.rs/gpui-el"
 repository = "https://github.com/aidyou/gpui-el"
 readme = "README.md"
 license = "MIT"
-keywords = ["gpui", "element-plus", "gui", "components", "desktop"]
+keywords = ["gpui", "element-plus", "gui", "desktop", "components"]
 categories = ["gui"]
 include = [
     "/src/**",
