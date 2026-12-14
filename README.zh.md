@@ -56,7 +56,50 @@ el_button()
 - [组件索引](https://github.com/aidyou/gpui-el/blob/main/api/references/index.md)：按类别查找组件，并进入对应的 Markdown 参考页。
 - [API 文档](https://docs.rs/gpui-el)：Rustdoc 签名、默认值和类型说明。
 - [Agent Skill 入口](https://github.com/aidyou/gpui-el/blob/main/api/SKILL.md)：让 AI 从 `SKILL.md` 开始，仅加载当前任务所需的参考页。
-- [图标打包站](https://github.com/aidyou/el-icon-packager)：浏览 Phosphor Regular（v2.1.1）/ Lucide（v1.89.0）/ Iconoir（v7.12.2），收藏并导出 `icons.rs`、`icons.tsv` 和 SVG。
+- [图标打包站](https://aidyou.github.io/el-icon-packager/)（[源码](https://github.com/aidyou/el-icon-packager)）：浏览 Phosphor Regular（v2.1.1）/ Lucide（v1.89.0）/ Iconoir（v7.12.2），收藏并导出 `icons.rs`、`icons.tsv` 和 SVG。
+
+## 自定义图标
+
+直接用[在线图标打包站](https://aidyou.github.io/el-icon-packager/)最快。如果想使用自己的副本，可以下载或克隆[源码仓库](https://github.com/aidyou/el-icon-packager)，并通过 HTTP 启动；站点没有构建步骤，但会用 `fetch` 读取 `data/icons.json`：
+
+```sh
+git clone https://github.com/aidyou/el-icon-packager.git
+cd el-icon-packager
+python3 -m http.server 4173 --bind 127.0.0.1
+```
+
+收藏需要的图标并导出 ZIP。在线版和本地版导出的 ZIP 内容一致：包含 `icons.rs`、`icons.tsv`、`icons/`、README 和上游许可证；`icons.rs` 必须与 `icons/` 目录保持相对位置。
+
+例如把导出文件都放在 `src/` 下：
+
+```text
+src/
+  icons.rs
+  icons/
+    acorn.svg
+    ...
+```
+
+然后先注册生成的图标包，再选择它：
+
+```rust
+mod icons;
+
+use gpui_el::{IconPack, Locale, el_icon, el_init, register_icon_pack};
+
+fn configure(cx: &mut gpui::App) -> gpui_el::Result<()> {
+    register_icon_pack(icons::ICONS)?;
+    el_init!(cx, locale: Locale::SimplifiedChinese, icons: IconPack::Custom)?;
+    Ok(())
+}
+
+// 在 render 方法中：
+let acorn = el_icon("acorn");
+```
+
+生成的 `icons.rs` 使用 `include_bytes!("icons/<name>.svg")`，因此目录必须保持上述相对路径。`IconPack::Custom` 会从导出的图标包解析名称；如果启用了 `icons-element-plus` feature，自定义包中不存在的名称仍会回退到 Element Plus；若只想为单个图标强制使用自定义包，可用 `Icon::from_pack(IconPack::Custom, "acorn")`。
+
+如果要使用其他 Phosphor 字重、更新的上游版本或其他 SVG 图标库，请用这些 SVG 生成同样结构的 `icons.rs`；在线打包站的数据是固定快照。[打包站数据指南](https://github.com/aidyou/el-icon-packager/blob/main/README.zh.md#更换字重版本或图标库)提供了生成示例。
 
 ## 宿主集成
 

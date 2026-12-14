@@ -56,7 +56,50 @@ Event methods join `on` and the lowercase event name without an underscore: `.on
 - [Component index](https://github.com/aidyou/gpui-el/blob/main/api/references/index.md): find a component by category and open its Markdown reference.
 - [API documentation](https://docs.rs/gpui-el): Rustdoc signatures, defaults and type documentation.
 - [Agent Skill entry point](https://github.com/aidyou/gpui-el/blob/main/api/SKILL.md): start from `SKILL.md` and load only the references needed for the task.
-- [Icon packager](https://github.com/aidyou/el-icon-packager): browse Phosphor Regular (v2.1.1), Lucide (v1.89.0) and Iconoir (v7.12.2), favorite icons, and export `icons.rs`, `icons.tsv` and SVGs.
+- [Icon packager](https://aidyou.github.io/el-icon-packager/) ([source](https://github.com/aidyou/el-icon-packager)): browse Phosphor Regular (v2.1.1), Lucide (v1.89.0) and Iconoir (v7.12.2), favorite icons, and export `icons.rs`, `icons.tsv` and SVGs.
+
+## Custom icons
+
+Use the [hosted Icon Packager](https://aidyou.github.io/el-icon-packager/) for the fastest path. To run your own copy, download or clone the [source repository](https://github.com/aidyou/el-icon-packager) and serve it over HTTP; the site has no build step but loads `data/icons.json` with `fetch`:
+
+```sh
+git clone https://github.com/aidyou/el-icon-packager.git
+cd el-icon-packager
+python3 -m http.server 4173 --bind 127.0.0.1
+```
+
+Favorite the icons you need and export a ZIP. Both the hosted and local paths produce the same ZIP: `icons.rs`, `icons.tsv`, `icons/`, a README and the upstream license. Keep `icons.rs` next to the `icons/` directory.
+
+For example, place the exported files under `src/`:
+
+```text
+src/
+  icons.rs
+  icons/
+    acorn.svg
+    ...
+```
+
+Then register the generated pack before selecting it:
+
+```rust
+mod icons;
+
+use gpui_el::{IconPack, Locale, el_icon, el_init, register_icon_pack};
+
+fn configure(cx: &mut gpui::App) -> gpui_el::Result<()> {
+    register_icon_pack(icons::ICONS)?;
+    el_init!(cx, locale: Locale::English, icons: IconPack::Custom)?;
+    Ok(())
+}
+
+// In a render method:
+let acorn = el_icon("acorn");
+```
+
+The generated `icons.rs` uses `include_bytes!("icons/<name>.svg")`, so the directory must stay at the relative path shown. `IconPack::Custom` resolves names from the exported pack. If the `icons-element-plus` feature is enabled, an unknown custom name still falls back to Element Plus; use `Icon::from_pack(IconPack::Custom, "acorn")` to force the custom pack for one icon.
+
+To use another Phosphor weight, a newer upstream release, or a different SVG library, generate the same `icons.rs` table from those SVGs; the hosted packager data is a pinned snapshot. The [packager data guide](https://github.com/aidyou/el-icon-packager#changing-weights-versions-or-icon-sets) includes a generator example.
 
 ## Host integration
 

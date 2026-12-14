@@ -98,4 +98,4 @@ the caller to animate.
 
 - [`src/icon.rs`](../../src/icon.rs)
 - Gallery: [`examples/gallery/pages/icon.rs`](../../examples/gallery/pages/icon.rs)
-- Packager: [el-icon-packager](https://github.com/aidyou/el-icon-packager) (Phosphor Regular v2.1.1, Lucide, Iconoir; favorites and bundle export)
+- Packager: [el-icon-packager](https://aidyou.github.io/el-icon-packager/) ([source](https://github.com/aidyou/el-icon-packager)) (Phosphor Regular v2.1.1, Lucide, Iconoir; favorites and bundle export)
