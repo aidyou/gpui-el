@@ -137,6 +137,28 @@ ensure_clean_worktree() {
     fi
 }
 
+# Run every release gate on the current commit before changing the version.
+run_check() {
+    local label=$1
+    shift
+
+    print_info "Running $label..."
+    if ! "$@"; then
+        print_error "$label failed."
+        print_error "Release aborted; no version commit, tag, or push was made."
+        exit 1
+    fi
+}
+
+run_checks() {
+    run_check "format check" cargo fmt --check
+    run_check "Clippy" cargo clippy --all-targets --locked -- -D warnings
+    run_check "tests" cargo test --all-targets --locked
+    run_check "documentation tests" cargo test --doc --locked
+    run_check "example check" cargo check --examples --locked
+    run_check "crates.io package dry run" cargo publish --dry-run --locked --registry crates-io
+}
+
 commit_version_changes() {
     local version=$1
 
@@ -241,11 +263,12 @@ show_usage() {
     echo ""
     echo "The script will:"
     echo "  1. Verify the current Cargo.toml/Cargo.lock version"
-    echo "  2. Update the crate version and Cargo.lock"
-    echo "  3. Commit the version bump when needed"
-    echo "  4. Push the current branch and tag v{version} to GitHub"
+    echo "  2. Run formatting, Clippy, tests, doctests, examples and package dry run"
+    echo "  3. Update the crate version and Cargo.lock"
+    echo "  4. Commit the version bump when needed"
+    echo "  5. Push the current branch and tag v{version} to GitHub"
     echo ""
-    echo "Pushing the tag triggers GitHub Actions to publish to crates.io."
+    echo "Any failed check aborts the release before a version commit or tag is created."
 }
 
 main() {
@@ -318,6 +341,7 @@ main() {
     fi
 
     print_info "Starting release process..."
+    run_checks
     update_cargo_toml "$version"
     commit_version_changes "$version"
     create_and_push_tag "$version"
