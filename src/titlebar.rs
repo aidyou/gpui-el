@@ -49,7 +49,11 @@ use gpui::{
     px, rgb,
 };
 
-use crate::{Locale, PlatformPreset, Theme, el_component_icon, theme::Fill, tokens};
+use crate::{
+    Locale, PlatformPreset, Theme, el_component_icon,
+    theme::{Fill, SemanticColors, mix},
+    tokens,
+};
 
 type CloseHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type ZoomHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -600,6 +604,39 @@ fn macos_traffic_lights_right_edge(window: &Window) -> Option<Pixels> {
     Some(px(right_edge))
 }
 
+/// Composites the titlebar surface over the window background so control fills
+/// remain opaque when the bar uses a translucent glass or custom color.
+fn opaque_titlebar_surface(background: Hsla, window_background: Hsla) -> u32 {
+    let top = background.to_rgb();
+    let under = window_background.to_rgb();
+    let alpha = background.a.clamp(0., 1.);
+    let channel = |top: f32, under: f32| {
+        ((top * alpha + under * (1. - alpha)).clamp(0., 1.) * 255.).round() as u32
+    };
+    (channel(top.r, under.r) << 16) | (channel(top.g, under.g) << 8) | channel(top.b, under.b)
+}
+
+/// KDE paints circular window controls, so their rest, hover and pressed fills
+/// are mixed from the resolved titlebar surface instead of fixed theme fills.
+/// The blend moves toward whichever of black/white contrasts with the bar, so
+/// default light bars keep the reference `#EBEBEB` and dark/custom bars stay
+/// legible across all interaction states.
+fn kde_control_fills(background: Hsla, theme: &Theme) -> (Hsla, Hsla, Hsla) {
+    let surface_u32 = opaque_titlebar_surface(background, rgb(theme.background()).into());
+    let surface: Hsla = rgb(surface_u32).into();
+    let white: Hsla = rgb(crate::theme::WHITE).into();
+    let black: Hsla = rgb(0).into();
+    let toward_white = SemanticColors::contrast_ratio(white, surface)
+        >= SemanticColors::contrast_ratio(black, surface);
+    let (target, weights) = if toward_white {
+        (0xfafcff, [14, 24, 32])
+    } else {
+        (0, [8, 16, 24])
+    };
+    let blend = |weight| rgb(mix(surface_u32, target, weight)).into();
+    (blend(weights[0]), blend(weights[1]), blend(weights[2]))
+}
+
 fn titlebar_shadow_color(theme: &Theme) -> Hsla {
     // Mirror the host window: a neutral border tint in light mode and a black
     // edge in dark mode. The dark chrome is nearly black, so a border-colored
@@ -685,21 +722,22 @@ impl RenderOnce for TitleBar {
             .custom_zoom
             .as_ref()
             .map(|(_, handler)| handler.clone());
+        let (control_bg, hover_bg, active_bg) = if kde_controls {
+            kde_control_fills(background, &theme)
+        } else {
+            (
+                gpui::transparent_black(),
+                rgb(theme.fill(Fill::Light)).into(),
+                rgb(theme.fill(Fill::Base)).into(),
+            )
+        };
         let drag_colors = ControlColors {
             focus: colors.focus,
-            control_bg: if kde_controls {
-                if theme.dark {
-                    rgb(theme.fill(Fill::Light)).into()
-                } else {
-                    rgb(0xebebeb).into()
-                }
-            } else {
-                gpui::transparent_black()
-            },
+            control_bg,
             text: colors.text_secondary,
             hover_text: colors.text_primary,
-            hover_bg: rgb(theme.fill(Fill::Light)).into(),
-            active_bg: rgb(theme.fill(Fill::Base)).into(),
+            hover_bg,
+            active_bg,
             close_text: colors.text_secondary,
             close_hover_text: rgb(crate::theme::DANGER).into(),
             close_hover_bg: gpui::transparent_black(),
@@ -1199,6 +1237,48 @@ mod tests {
                 .iter()
                 .any(|quad| quad.background == fill)),
             "KDE light window controls should use the #EBEBEB background"
+        );
+    }
+    #[gpui::test]
+    fn kde_dark_titlebar_controls_derive_visible_base_and_hover_fills(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Zoom;
+        impl gpui::Render for Zoom {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_titlebar().onzoom(false, |_, _| {})
+            }
+        }
+        cx.set_global(Theme::dark().preset(PlatformPreset::LinuxKde));
+        let (_, view) = cx.add_window_view(|_, _| Zoom);
+        view.simulate_resize(gpui::size(px(600.), px(300.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let button = view
+            .debug_bounds("titlebar-custom-zoom")
+            .expect("custom zoom button");
+        let surface = 0x141414;
+        let base: Hsla = rgb(mix(surface, 0xfafcff, 14)).into();
+        let hover: Hsla = rgb(mix(surface, 0xfafcff, 24)).into();
+        assert_ne!(base, hover);
+        let has_fill = |view: &mut gpui::VisualTestContext, color: Hsla| {
+            let fill = gpui::solid_background(color);
+            view.update(|window, _| {
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.background == fill)
+            })
+        };
+        assert!(
+            has_fill(view, base),
+            "KDE dark controls should derive their rest fill from the titlebar surface"
+        );
+        assert!(!has_fill(view, hover));
+        view.simulate_mouse_move(button.center(), None, Default::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            has_fill(view, hover),
+            "KDE dark hover should be visibly stronger than the rest fill"
         );
     }
 }
