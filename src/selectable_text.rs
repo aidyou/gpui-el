@@ -170,17 +170,17 @@ impl RenderOnce for SelectableText {
         }
         let focus = state.read(cx).focus.clone();
         let selected = state.read(cx).selection();
-        let highlights = (!selected.is_empty())
-            .then(|| {
-                vec![(
-                    selected,
-                    HighlightStyle {
-                        background_color: Some(selection_color),
-                        ..Default::default()
-                    },
-                )]
-            })
-            .unwrap_or_default();
+        let highlights = if selected.is_empty() {
+            Vec::new()
+        } else {
+            vec![(
+                selected,
+                HighlightStyle {
+                    background_color: Some(selection_color),
+                    ..Default::default()
+                },
+            )]
+        };
         let styled = StyledText::new(self.text.clone()).with_highlights(highlights);
         let layout = styled.layout().clone();
         let wrap = self.wrap;
@@ -313,7 +313,7 @@ mod tests {
 
     #[gpui::test]
     fn drag_and_select_all_copy_the_selected_text(cx: &mut gpui::TestAppContext) {
-        let (_, mut view) = cx.add_window_view(|_, _| Harness);
+        let (_, view) = cx.add_window_view(|_, _| Harness);
         view.update(|window, cx| window.draw(cx).clear(cx));
         view.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
@@ -348,11 +348,11 @@ mod tests {
             ("ctrl-c", "ctrl-a")
         };
         view.update(|window, cx| window.draw(cx).clear(cx));
-        press(&mut view, copy);
+        press(view, copy);
         let copied = view.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
         assert!(copied.is_some());
-        press(&mut view, select_all);
-        press(&mut view, copy);
+        press(view, select_all);
+        press(view, copy);
         let all = view.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
         assert_eq!(all.as_deref(), Some("first line\nsecond line"));
     }
