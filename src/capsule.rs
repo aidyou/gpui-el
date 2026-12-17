@@ -284,6 +284,7 @@ impl RenderOnce for CapsuleSegments {
             .items_center()
             .gap(px(2.))
             .rounded(px(height / 2.))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .border_1()
             .border_color(track_border)
             .bg(track_bg)

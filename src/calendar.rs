@@ -324,11 +324,12 @@ impl RenderOnce for Calendar {
             .w_full()
             .flex()
             .flex_col()
-            .rounded(px(tokens::radius::BASE))
+            .rounded(px(theme.radii().panel))
             .border_1()
             .border_color(colors.border_light)
             .bg(colors.surface)
             .text_color(colors.text_primary)
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .focus_visible(move |style| style.border_color(colors.focus).border_2())
             .on_key_down({
                 let state = state.clone();

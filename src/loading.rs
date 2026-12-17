@@ -254,9 +254,11 @@ impl RenderOnce for Loading {
                 }
             }
         }
+        let font = Theme::current(cx).resolved_font(cx);
         let root = div()
             .relative()
             .when(self.fullscreen, |el| el.size_full())
+            .when_some(font, |el, family| el.font_family(family))
             .children(self.children);
         let active = self.active;
         let finish = |root: gpui::Div| match self.id {

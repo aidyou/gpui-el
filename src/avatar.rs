@@ -318,7 +318,7 @@ impl RenderOnce for Avatar {
         let shape = self.resolved_shape();
         let radius = match shape {
             AvatarShape::Circle => diameter / 2.,
-            AvatarShape::Square => tokens::radius::BASE,
+            AvatarShape::Square => theme.radii().control,
         };
         let accessible_name = self.accessible_name(locale);
         let initials = self.text.as_ref().map(|text| avatar_initials(text));
@@ -349,6 +349,7 @@ impl RenderOnce for Avatar {
             .flex()
             .items_center()
             .justify_center()
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .text_size(px(if initials.is_some() {
                 diameter * 0.42
             } else {

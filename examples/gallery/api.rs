@@ -37,10 +37,22 @@ const INIT: &[Row] = &[
         "解析品牌、品牌前景、焦点、表面、文字、禁用、边框与反馈角色；组件先使用这些默认值，再应用实例覆盖。",
     ),
     (
+        "Theme::light, dark, preset, spacing, card, dialog, menu",
+        "Theme / PlatformPreset · current platform",
+        "Pick macOS, Windows, Linux KDE, or Linux GNOME defaults, then layer brand, 4 px spacing, region padding, dialogs, and menu geometry overrides. Explicit component setters still win.",
+        "选择 macOS、Windows、Linux KDE 或 Linux GNOME 默认规范，再叠加主色、4 px 间距、区域内边距、对话框和菜单几何覆盖；组件实例显式 setter 仍然优先。",
+    ),
+    (
         "Theme::high_contrast, brand_color, focus_color, surface_color, disabled_colors",
-        "bool / Hsla · off / Element Plus defaults",
+        "bool / Hsla · off / preset defaults",
         "Enable the WCAG-oriented text/border/focus path, or override brand/focus/surface and disabled text/fill roles.",
         "启用面向 WCAG 的文字/边框/焦点路径，或覆盖品牌、焦点、表面与禁用文字/填充角色。",
+    ),
+    (
+        "Theme::spacing_tokens, radii, card_tokens, dialog_tokens",
+        "Resolved token structs",
+        "Read the active platform's spacing, corner roles, Card/Dialog region padding, and semantic colors without rebuilding components.",
+        "读取当前平台的间距、圆角角色、Card/Dialog 区域内边距与语义颜色，无需重建组件。",
     ),
     (
         "Component active_color",
@@ -1569,10 +1581,10 @@ const SPACE: &[Row] = &[
         "创建间距容器并添加内容。",
     ),
     (
-        "size, small, large",
+        "size, tiny, small, large",
         "SpaceSize · Small",
-        "A new Space uses 8 px; small and large select 8 and 16 px. Use size(SpaceSize::Default) for 12 px.",
-        "未指定时为 8 px；small 和 large 分别为 8 和 16 px。12 px 使用 size(SpaceSize::Default)。",
+        "A new Space uses the theme's small gap (8 px by default); tiny, small, and large select 4, 8, and 16 px. Use size(SpaceSize::Default) for 12 px.",
+        "未指定时使用主题的 small 间距（默认 8 px）；tiny、small、large 分别为 4、8、16 px。12 px 使用 size(SpaceSize::Default)。",
     ),
     (
         "gap",
@@ -3913,7 +3925,7 @@ const TITLEBAR: &[Row] = &[
     (
         "background, border_color, content_inset, center_flex",
         "Hsla / f32 / bool · 16 px slot gap",
-        "Override the bar surface and divider, set the gap between slots and the window edge or adjacent controls, and let the center slot consume the remaining width.",
+        "Override the bar surface and divider, set the gap between slots and the window edge or adjacent controls, and let the center slot consume the remaining width. The Linux KDE preset draws circular gray ∨ / ∧ / × controls in light mode.",
         "覆盖标题栏表面与分隔线，设置插槽到窗口边缘或相邻窗口按钮的间距，并让中间插槽占用剩余宽度。",
     ),
     (

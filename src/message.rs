@@ -21,7 +21,10 @@ use gpui::{
     Window, deferred, div, prelude::*, px, rgb,
 };
 
-use crate::{FeedbackType, Locale, Theme, el_button, el_component_icon, layers};
+use crate::{
+    FeedbackType, Locale, SelectableTextWrap, Theme, el_button, el_component_icon,
+    el_selectable_text, layers,
+};
 
 /// Message placement relative to the window.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -368,6 +371,7 @@ impl RenderOnce for MessageStack {
             .map(|item| (item.id, item.options.clone(), item.repeats))
             .collect();
         let theme = Theme::current(cx);
+        let spacing = theme.spacing_tokens();
         let locale = Locale::current(cx);
         let viewport = window.viewport_size();
         let mut groups = BTreeMap::<MessagePlacement, Vec<_>>::new();
@@ -428,16 +432,21 @@ impl RenderOnce for MessageStack {
                     .tab_stop(false)
                     .relative()
                     .max_w((viewport.width - px(32.)).max(px(0.)))
-                    .px(px(15.))
-                    .py(px(11.))
+                    .px(px(spacing.large))
+                    .py(px(spacing.small))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .rounded(px(4.))
+                    .gap(px(spacing.small))
+                    .rounded(px(if options.message.contains('\n') {
+                        theme.radii().multiline
+                    } else {
+                        theme.radii().control
+                    }))
                     .border_1()
                     .border_color(rgb(border))
                     .bg(rgb(background))
                     .text_color(rgb(color))
+                    .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
                     .when(options.plain, |el| el.shadow(theme.overlay_shadow()))
                     .role(gpui::Role::Status)
                     .aria_label(options.message.clone())
@@ -454,12 +463,18 @@ impl RenderOnce for MessageStack {
                         div()
                             .debug_selector(|| "message-text".into())
                             .min_w_0()
-                            .whitespace_normal()
-                            .text_size(px(14.))
-                            .line_height(px(14.))
-                            .line_clamp(4)
-                            .overflow_hidden()
-                            .child(options.message.clone()),
+                            .child(
+                                el_selectable_text(options.message.clone())
+                                    .id(ElementId::NamedChild(
+                                        Arc::new(self.id.clone()),
+                                        format!("message-text-{id}").into(),
+                                    ))
+                                    .wrap(SelectableTextWrap::Wrap)
+                                    .text_size(14.)
+                                    .line_height(14.)
+                                    .line_clamp(4)
+                                    .color(rgb(color)),
+                            ),
                     );
                 if options.show_close {
                     message = message.child(

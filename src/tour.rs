@@ -447,9 +447,10 @@ impl RenderOnce for Tour {
             .w(popup_width)
             .max_h(popup_height)
             .p(px(12.))
-            .rounded(px(tokens::radius::BASE))
+            .rounded(px(theme.radii().panel))
             .bg(card_background)
             .text_color(card_text)
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .shadow(theme.shadow_light())
             .track_focus(&state.read(cx).panel)
             .tab_group()
@@ -590,7 +591,7 @@ impl RenderOnce for Tour {
                     div()
                         .w(px(6.))
                         .h(px(6.))
-                        .rounded(px(3.))
+                        .rounded(px(theme.radii().small_control))
                         .bg(if index == current {
                             if kind == TourType::Primary {
                                 colors.on_brand

@@ -1769,10 +1769,11 @@ fn render_range_control(
         .items_center()
         .w_full()
         .h(px(size.height()))
-        .rounded(px(theme
-            .corner_radii
-            .for_control(size == InputSize::Small)
-            .unwrap_or(4.)))
+        .rounded(px(if size == InputSize::Small {
+            theme.radii().small_control
+        } else {
+            theme.radii().control
+        }))
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -2070,7 +2071,8 @@ impl RenderOnce for DatePicker {
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 .on_scroll(|_, _, cx| cx.stop_propagation())
-                .rounded(px(theme.corner_radii.menu().unwrap_or(4.)))
+                .rounded(px(theme.radii().multiline))
+                .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
@@ -2365,7 +2367,7 @@ fn render_panel(
             .debug_selector(move || format!("date-picker-year-label-{}", side.name()))
             .px(px(5.))
             .py(px(4.))
-            .rounded(px(4.))
+            .rounded(px(theme.radii().small_control))
             .text_size(px(16.))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(theme.regular_text()))
@@ -2386,7 +2388,7 @@ fn render_panel(
                 .debug_selector(move || format!("date-picker-month-label-{}", side.name()))
                 .px(px(5.))
                 .py(px(4.))
-                .rounded(px(4.))
+                .rounded(px(theme.radii().small_control))
                 .text_size(px(16.))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(theme.regular_text()))
@@ -2722,7 +2724,7 @@ fn nav_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(theme.radii().small_control))
         .text_color(rgb(theme.regular_text()))
         .hover(|style| style.bg(rgb(theme.fill(crate::theme::Fill::Light))))
         .child(el_component_icon(icon).size(14.))

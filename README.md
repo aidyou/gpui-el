@@ -36,6 +36,8 @@ fn configure(cx: &mut gpui::App) -> gpui_el::Result<()> {
 }
 ```
 
+`Theme::light()` and `Theme::dark()` default to the current platform preset (macOS, Windows, Linux KDE, or Linux GNOME). Use `.preset(...)` to choose one explicitly and layer brand, spacing, radius, and component overrides on the same chain. Desktop spacing resolves from a 4 px grid. Run `cargo run --example gallery` and use the titlebar platform selector to preview all four presets live.
+
 Use a component from a GPUI render method:
 
 ```rust

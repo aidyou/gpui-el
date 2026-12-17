@@ -29,11 +29,7 @@ impl Gallery {
                 .background(rgb(aside))
                 .child(center(s.layout_aside.as_str()))
         };
-        let body = || {
-            el_main()
-                .padding(0.)
-                .child(center(s.layout_main.as_str()).bg(rgb(main)))
-        };
+        let body = || el_main().child(center(s.layout_main.as_str()).bg(rgb(main)));
         let foot = || {
             el_footer()
                 .background(rgb(bar_color))

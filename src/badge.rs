@@ -309,6 +309,7 @@ impl RenderOnce for Badge {
             .border_color(ring)
             .bg(background)
             .text_color(colors.on_brand)
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .text_size(px(tokens::font_size::SMALL))
             .line_height(px(16.))
             .flex()

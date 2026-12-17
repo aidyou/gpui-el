@@ -545,11 +545,12 @@ struct SliderHint(SharedString);
 
 impl gpui::Render for SliderHint {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let colors = Theme::current(cx).colors();
+        let theme = Theme::current(cx);
+        let colors = theme.colors();
         div()
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(px(tokens::radius::BASE))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(theme.radii().small_control))
             .text_size(px(12.))
             .bg(colors.inverse_surface)
             .text_color(colors.inverse_text)

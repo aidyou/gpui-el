@@ -63,7 +63,7 @@ impl ButtonSize {
                 control_height::SMALL,
                 12.,
                 font_size::EXTRA_SMALL,
-                radius::BASE - 1.,
+                radius::BASE,
                 4.,
             ),
             Self::Default => (
@@ -333,12 +333,20 @@ mod tests {
 
     #[test]
     fn theme_chalk_primary_state_colors() {
-        let light = Palette::resolve(&Theme::light(), ButtonType::Primary, ButtonVariant::Solid);
+        let light = Palette::resolve(
+            &Theme::light().brand_color(gpui::rgb(0x409eff)),
+            ButtonType::Primary,
+            ButtonVariant::Solid,
+        );
         assert_eq!(light.normal, Paint::framed(0xffffff, 0x409eff, 0x409eff));
         assert_eq!(light.hover.bg, Some(0x79bbff));
         assert_eq!(light.active.bg, Some(0x337ecc));
         assert_eq!(light.disabled.bg, Some(0xa0cfff));
-        let dark = Palette::resolve(&Theme::dark(), ButtonType::Primary, ButtonVariant::Plain);
+        let dark = Palette::resolve(
+            &Theme::dark().brand_color(gpui::rgb(0x409eff)),
+            ButtonType::Primary,
+            ButtonVariant::Plain,
+        );
         assert_eq!(dark.normal.bg, Some(0x18222c));
         assert_eq!(dark.active.bg, Some(0x66b1ff));
     }
@@ -347,8 +355,8 @@ mod tests {
     fn normal_geometry_matches_desktop_sizes() {
         for (size, expected) in [
             (ButtonSize::Small, (24., 11., 11., 4., 4.)),
-            (ButtonSize::Default, (32., 15., 13., 5., 6.)),
-            (ButtonSize::Large, (40., 19., 13., 5., 8.)),
+            (ButtonSize::Default, (32., 15., 13., 4., 6.)),
+            (ButtonSize::Large, (40., 19., 13., 4., 8.)),
         ] {
             let m = size.metrics(ButtonShape::Normal);
             assert_eq!(

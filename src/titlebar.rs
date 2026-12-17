@@ -17,9 +17,11 @@
 //!   the app owns dragging.
 //! - Windows uses the platform caption hit-test area and native
 //!   `WindowControlArea` buttons, positioned on the right.
-//! - Linux draws the Windows-style buttons on the right only for
-//!   client-decorated windows; server decorations already provide their own
-//!   titlebar. Right-clicking the bar opens the window menu when supported.
+//! - Linux draws window controls on the right only for client-decorated
+//!   windows; server decorations already provide their own titlebar.
+//!   Right-clicking the bar opens the window menu when supported. Under the
+//!   `LinuxKde` theme preset, those controls are compact 24 px circular gray
+//!   buttons using `∨` minimize, `∧` maximize, and `×` close glyphs.
 //!
 //! # Rounded windows
 //!
@@ -47,7 +49,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::{Locale, Theme, theme::Fill, tokens};
+use crate::{Locale, PlatformPreset, Theme, el_component_icon, theme::Fill, tokens};
 
 type CloseHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type ZoomHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -309,9 +311,15 @@ impl TitleBar {
         self
     }
 
-    fn control_width(show_minimize: bool, show_maximize: bool) -> Pixels {
+    fn control_width(show_minimize: bool, show_maximize: bool, kde: bool) -> Pixels {
         let count = usize::from(show_minimize) + usize::from(show_maximize) + 1;
-        px(tokens::titlebar::CONTROL_WIDTH * count as f32)
+        if kde {
+            let size = 24.;
+            let gap = 4.;
+            px(size * count as f32 + gap * count.saturating_sub(1) as f32)
+        } else {
+            px(tokens::titlebar::CONTROL_WIDTH * count as f32)
+        }
     }
 
     fn top_radii(&self, window: &Window) -> (Pixels, Pixels) {
@@ -347,6 +355,7 @@ struct TitleBarState {
 #[derive(Clone, Copy)]
 struct ControlColors {
     focus: Hsla,
+    control_bg: Hsla,
     text: gpui::Hsla,
     hover_text: gpui::Hsla,
     hover_bg: gpui::Hsla,
@@ -368,7 +377,37 @@ impl WindowButton {
     /// Window chrome must not follow the application's icon-pack preference:
     /// Window chrome does not use the application icon pack. Text glyphs keep
     /// the controls stable when the gallery or host switches icon families.
-    fn glyph(&self) -> AnyElement {
+    fn glyph(&self, kde: bool) -> AnyElement {
+        if kde {
+            return match self {
+                Self::Minimize => el_component_icon("arrow-down").size(14.).into_any_element(),
+                Self::Maximize => el_component_icon("arrow-up").size(14.).into_any_element(),
+                Self::Restore => div()
+                    .relative()
+                    .w(px(12.))
+                    .h(px(12.))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .text_size(px(8.))
+                            .line_height(px(8.))
+                            .child("□"),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .text_size(px(8.))
+                            .line_height(px(8.))
+                            .child("□"),
+                    )
+                    .into_any_element(),
+                Self::Close => el_component_icon("close").size(14.).into_any_element(),
+            };
+        }
         match self {
             Self::Minimize => div()
                 .text_size(px(16.))
@@ -436,6 +475,7 @@ fn window_button(
     button: WindowButton,
     label: &'static str,
     is_windows: bool,
+    kde: bool,
     colors: ControlColors,
     onclose: Option<CloseHandler>,
     onzoom: Option<ZoomHandler>,
@@ -509,8 +549,12 @@ fn window_button(
         .flex_none()
         .items_center()
         .justify_center()
-        .w(px(tokens::titlebar::CONTROL_WIDTH))
-        .h_full()
+        .when(kde, |el| {
+            el.size(px(24.)).rounded(px(12.)).bg(colors.control_bg)
+        })
+        .when(!kde, |el| {
+            el.w(px(tokens::titlebar::CONTROL_WIDTH)).h_full()
+        })
         .text_color(text)
         .hover(move |style| style.bg(hover_bg).text_color(hover_text))
         .active(move |style| style.bg(active_bg).text_color(hover_text))
@@ -519,7 +563,7 @@ fn window_button(
             el.on_mouse_down(MouseButton::Left, on_mouse_down)
                 .on_click(on_click)
         })
-        .child(button.glyph())
+        .child(button.glyph(kde))
         .into_any_element()
 }
 
@@ -576,6 +620,7 @@ impl RenderOnce for TitleBar {
         let is_macos = cfg!(target_os = "macos");
         let is_windows = cfg!(target_os = "windows") && self.native_controls;
         let is_linux = cfg!(target_os = "linux");
+        let kde_controls = theme.preset == PlatformPreset::LinuxKde;
         let client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
         let supported = window.window_controls();
         let show_custom_controls =
@@ -598,11 +643,19 @@ impl RenderOnce for TitleBar {
             };
         #[cfg(not(target_os = "macos"))]
         let left_pad = inset;
-        let close_inset = px(tokens::spacing::SMALL);
+        let close_inset = if kde_controls {
+            px(8.)
+        } else {
+            px(tokens::spacing::SMALL)
+        };
         let right_reserve = if show_custom_controls {
-            Self::control_width(show_minimize, show_maximize) + inset + close_inset
+            Self::control_width(show_minimize, show_maximize, kde_controls) + inset + close_inset
         } else if custom_zoom {
-            px(tokens::titlebar::CONTROL_WIDTH) + inset + close_inset
+            if kde_controls {
+                px(24.) + inset + close_inset
+            } else {
+                px(tokens::titlebar::CONTROL_WIDTH) + inset + close_inset
+            }
         } else {
             inset
         };
@@ -634,6 +687,15 @@ impl RenderOnce for TitleBar {
             .map(|(_, handler)| handler.clone());
         let drag_colors = ControlColors {
             focus: colors.focus,
+            control_bg: if kde_controls {
+                if theme.dark {
+                    rgb(theme.fill(Fill::Light)).into()
+                } else {
+                    rgb(0xebebeb).into()
+                }
+            } else {
+                gpui::transparent_black()
+            },
             text: colors.text_secondary,
             hover_text: colors.text_primary,
             hover_bg: rgb(theme.fill(Fill::Light)).into(),
@@ -676,6 +738,7 @@ impl RenderOnce for TitleBar {
             .h_full()
             .flex()
             .items_center()
+            .gap(px(if kde_controls { 4. } else { 0. }))
             .pr(close_inset)
             .occlude();
         if show_minimize {
@@ -683,6 +746,7 @@ impl RenderOnce for TitleBar {
                 WindowButton::Minimize,
                 locale.titlebar_minimize(),
                 is_windows,
+                kde_controls,
                 drag_colors,
                 None,
                 None,
@@ -705,6 +769,7 @@ impl RenderOnce for TitleBar {
                     locale.titlebar_maximize()
                 },
                 is_windows && !custom_zoom,
+                kde_controls,
                 drag_colors,
                 None,
                 handler,
@@ -715,6 +780,7 @@ impl RenderOnce for TitleBar {
                 WindowButton::Close,
                 locale.titlebar_close(),
                 is_windows,
+                kde_controls,
                 drag_colors,
                 self.onclose,
                 None,
@@ -734,6 +800,7 @@ impl RenderOnce for TitleBar {
             .rounded_tr(top_right)
             .bg(background)
             .text_color(rgb(theme.primary_text()))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .when(self.separator, |el| {
                 el.border_b_1()
                     .border_color(self.border_color.unwrap_or(colors.border_light))
@@ -1107,5 +1174,31 @@ mod tests {
         let (_, view) = cx.add_window_view(|_, _| Glass);
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert!(view.debug_bounds("titlebar").is_some());
+    }
+    #[gpui::test]
+    fn kde_titlebar_controls_use_compact_circular_targets(cx: &mut gpui::TestAppContext) {
+        struct Zoom;
+        impl gpui::Render for Zoom {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                el_titlebar().onzoom(false, |_, _| {})
+            }
+        }
+        cx.set_global(Theme::light().preset(PlatformPreset::LinuxKde));
+        let (_, view) = cx.add_window_view(|_, _| Zoom);
+        view.simulate_resize(gpui::size(px(600.), px(300.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let button = view
+            .debug_bounds("titlebar-custom-zoom")
+            .expect("custom zoom button");
+        assert_eq!(button.size, gpui::size(px(24.), px(24.)));
+        let expected: Hsla = rgb(0xebebeb).into();
+        let fill = gpui::solid_background(expected);
+        assert!(
+            view.update(|window, _| window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background == fill)),
+            "KDE light window controls should use the #EBEBEB background"
+        );
     }
 }

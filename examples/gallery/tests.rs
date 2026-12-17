@@ -296,21 +296,16 @@ fn gallery_avatar_assets_are_embedded_and_listed() {
 }
 
 #[gpui::test]
-fn gallery_dark_theme_uses_chatspeed_shell_palette(cx: &mut gpui::TestAppContext) {
+fn gallery_dark_theme_follows_the_platform_preset(cx: &mut gpui::TestAppContext) {
     let gallery = Gallery {
         dark: true,
+        platform: PlatformPreset::LinuxKde,
         ..Gallery::default()
     };
     cx.update(|cx| gallery.apply_theme(cx));
     let colors = cx.update(|cx| Theme::current(cx).colors());
-    assert_eq!(
-        gpui_el::SemanticColors::to_u32(colors.brand),
-        dark_shell::ACCENT
-    );
-    assert_eq!(
-        gpui_el::SemanticColors::to_u32(colors.surface),
-        dark_shell::SIDEBAR
-    );
+    assert_eq!(gpui_el::SemanticColors::to_u32(colors.brand), 0x3daee9);
+    assert_eq!(gpui_el::SemanticColors::to_u32(colors.surface), 0x141414);
 }
 
 #[gpui::test]

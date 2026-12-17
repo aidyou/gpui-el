@@ -177,13 +177,15 @@ impl RenderOnce for Collapse {
             .role(gpui::Role::Group)
             .aria_label(label)
             .w_full()
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .border_color(colors.border_light);
-        root = if let Some(radius) = theme.corner_radii.panel() {
-            root.rounded(px(radius)).overflow_hidden().border_1()
-        } else {
-            root.border_t_1().border_b_1()
-        };
-        for item in self.items {
+        root = root
+            .rounded(px(theme.radii().panel))
+            .overflow_hidden()
+            .border_1();
+        let item_count = self.items.len();
+        for (index, item) in self.items.into_iter().enumerate() {
+            let last = index + 1 == item_count;
             let active = state.read(cx).active.contains(&item.name);
             let focus = window
                 .use_keyed_state((item.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
@@ -217,7 +219,7 @@ impl RenderOnce for Collapse {
                     colors.text_primary
                 })
                 .border_b_1()
-                .border_color(if active {
+                .border_color(if active || last {
                     colors.border_light.opacity(0.)
                 } else {
                     colors.border_light
@@ -286,7 +288,7 @@ impl RenderOnce for Collapse {
                             .debug_selector(|| "collapse-content".into())
                             .role(gpui::Role::Region)
                             .aria_label(title)
-                            .pb(px(25.))
+                            .pb(px(24.))
                             .bg(colors.surface)
                             .text_size(px(tokens::font_size::BASE))
                             .line_height(px(23.))

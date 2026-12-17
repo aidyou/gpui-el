@@ -50,7 +50,7 @@ use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, Hsla, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, Point, RenderOnce, ScrollHandle,
     SharedString, StyledText, Task, TextLayout, UniformListScrollHandle, Window, div, prelude::*,
-    px, rgb, rgba,
+    px, rgb,
 };
 
 use crate::{Locale, Theme, tokens};
@@ -1854,7 +1854,7 @@ fn selection_box(
         .flex_none()
         .w(px(14.))
         .h(px(14.))
-        .rounded(px(2.))
+        .rounded(px(theme.radii().small_control))
         .border_1()
         .border_color(border)
         .bg(background)
@@ -2247,12 +2247,12 @@ fn header_cell<T: 'static>(
     let inner = div()
         .flex_1()
         .min_w_0()
-        .px(px(tokens::spacing::DEFAULT))
+        .px(px(theme.spacing_tokens().default))
         .when(control_space.left > 0., |el| {
-            el.pl(px(tokens::spacing::DEFAULT + control_space.left))
+            el.pl(px(theme.spacing_tokens().default + control_space.left))
         })
         .when(control_space.right > 0., |el| {
-            el.pr(px(tokens::spacing::DEFAULT + control_space.right))
+            el.pr(px(theme.spacing_tokens().default + control_space.right))
         })
         .line_height(px(23.))
         .font_weight(gpui::FontWeight::BOLD)
@@ -2354,7 +2354,7 @@ fn body_cell<T: 'static>(
     let inner = div()
         .flex_1()
         .min_w_0()
-        .px(px(tokens::spacing::DEFAULT))
+        .px(px(theme.spacing_tokens().default))
         .line_height(px(23.));
     let selectable = cells.selection.is_some();
     let inner = match (&column.render, &column.text) {
@@ -2862,7 +2862,10 @@ impl<T: 'static> RenderOnce for Table<T> {
         // a white surface, close to KDE's row highlight.
         let hover = rgb(theme.fill(crate::theme::Fill::Base));
         let stripe = rgb(theme.fill(crate::theme::Fill::Lighter));
-        let highlight: Hsla = rgba(if theme.dark { 0x409eff66 } else { 0x409eff40 }).into();
+        let highlight: Hsla = theme
+            .colors()
+            .brand
+            .opacity(if theme.dark { 0.4 } else { 0.25 });
         let selection = selectable.then(|| {
             window.use_keyed_state(
                 ElementId::NamedChild(Arc::new(key.clone()), "selection".into()),
@@ -4378,7 +4381,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                         .when(bordered, |el| el.border_r_1().border_color(line))
                         .overflow_hidden()
                         .py(px(size.vertical_padding()))
-                        .px(px(tokens::spacing::DEFAULT))
+                        .px(px(theme.spacing_tokens().default))
                         .child(render(*column_index, rows)),
                 );
             }
@@ -4404,7 +4407,12 @@ impl<T: 'static> RenderOnce for Table<T> {
             // silently land on a single-weight fallback.
             .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .bg(rgb(theme.background()))
-            .when(bordered, |el| el.border_1().border_color(border))
+            .when(bordered, |el| {
+                el.border_1()
+                    .border_color(border)
+                    .rounded(px(theme.radii().table))
+                    .overflow_hidden()
+            })
             .when_some(height, |el, height| el.h(px(height)))
             .when_some(summary_row, |el, summary| el.child(summary));
         if let Some(selection) = selection {
@@ -4999,7 +5007,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .items_center()
                     .justify_center()
                     .size(px(24.))
-                    .rounded(px(tokens::radius::BASE))
+                    .rounded(px(theme.radii().small_control))
                     .text_color(rgb(theme.secondary_text()))
                     .hover(move |style| style.bg(hover).text_color(brand))
                     .focus_visible(move |style| style.border_1().border_color(brand))
@@ -5045,7 +5053,7 @@ impl<T: 'static> RenderOnce for Table<T> {
                     .gap(px(4.))
                     .px(px(4.))
                     .py(px(2.))
-                    .rounded(px(tokens::radius::BASE))
+                    .rounded(px(theme.radii().small_control))
                     .bg(rgb(theme.fill(crate::theme::Fill::Light)))
                     .when(!visible, |el| el.opacity(0.))
                     .child(icon)
@@ -5069,11 +5077,12 @@ struct TableHint(SharedString);
 
 impl gpui::Render for TableHint {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let colors = Theme::current(cx).colors();
+        let theme = Theme::current(cx);
+        let colors = theme.colors();
         div()
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(px(crate::tokens::radius::BASE))
+            .px(px(theme.spacing_tokens().small))
+            .py(px(theme.spacing_tokens().tiny))
+            .rounded(px(theme.radii().control))
             .text_size(px(12.))
             .bg(colors.inverse_surface)
             .text_color(colors.inverse_text)

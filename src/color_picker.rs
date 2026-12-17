@@ -958,6 +958,17 @@ fn request_host_color(
     window.refresh();
 }
 
+fn trigger_radii(theme: &Theme, size: InputSize) -> (f32, f32) {
+    let radii = theme.radii();
+    let outer = if size == InputSize::Small {
+        radii.small_control
+    } else {
+        radii.control
+    };
+    // The color sample sits inside a 1 px border and 4 px inset.
+    (outer, (outer - 5.).max(0.))
+}
+
 impl RenderOnce for ColorPicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ColorPicker {
@@ -1018,6 +1029,7 @@ impl RenderOnce for ColorPicker {
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let trigger_size = size.height();
+        let (trigger_radius, swatch_radius) = trigger_radii(&theme, size);
         let trigger_color = if value.is_some() || open {
             color.hsla()
         } else {
@@ -1037,7 +1049,7 @@ impl RenderOnce for ColorPicker {
             } else {
                 theme.border(false)
             }))
-            .rounded(px(4.))
+            .rounded(px(trigger_radius))
             .bg(rgb(if disabled {
                 theme.fill(crate::theme::Fill::Light)
             } else {
@@ -1071,7 +1083,7 @@ impl RenderOnce for ColorPicker {
                 div()
                     .relative()
                     .size_full()
-                    .rounded(px(2.))
+                    .rounded(px(swatch_radius))
                     .border_1()
                     .border_color(rgb(theme.secondary_text()))
                     .when(show_alpha, |el| el.child(checkerboard()))
@@ -1079,7 +1091,7 @@ impl RenderOnce for ColorPicker {
                         div()
                             .absolute()
                             .inset_0()
-                            .rounded(px(2.))
+                            .rounded(px(swatch_radius))
                             .bg(trigger_color)
                             .flex()
                             .items_center()
@@ -1154,7 +1166,8 @@ impl RenderOnce for ColorPicker {
                 .max_h(max_h)
                 .flex()
                 .flex_col()
-                .rounded(px(4.))
+                .rounded(px(theme.radii().multiline))
+                .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
@@ -1474,7 +1487,7 @@ impl RenderOnce for ColorPicker {
                             .focusable()
                             .tab_stop(true)
                             .focus_visible(move |style| style.border_2().border_color(focus_color))
-                            .rounded(px(4.))
+                            .rounded(px(theme.radii().small_control))
                             .bg(preset_color.hsla())
                             .when(show_alpha && preset_color.a < 1., |el| {
                                 el.child(checkerboard())
@@ -1978,5 +1991,26 @@ mod tests {
             *changes.borrow(),
             [Some(SharedString::from("#ff0000")), None]
         );
+    }
+    #[test]
+    fn trigger_radii_follow_the_platform_control_radius() {
+        use crate::PlatformPreset;
+        for preset in [
+            PlatformPreset::MacOs,
+            PlatformPreset::Windows,
+            PlatformPreset::LinuxKde,
+            PlatformPreset::LinuxGnome,
+        ] {
+            let theme = Theme::light().preset(preset);
+            let radii = theme.radii();
+            assert_eq!(
+                trigger_radii(&theme, InputSize::Default),
+                (radii.control, (radii.control - 5.).max(0.))
+            );
+            assert_eq!(
+                trigger_radii(&theme, InputSize::Small),
+                (radii.small_control, (radii.small_control - 5.).max(0.))
+            );
+        }
     }
 }

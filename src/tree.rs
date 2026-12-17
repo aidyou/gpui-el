@@ -37,11 +37,12 @@ struct TreeHint(SharedString);
 
 impl gpui::Render for TreeHint {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let colors = Theme::current(cx).colors();
+        let theme = Theme::current(cx);
+        let colors = theme.colors();
         div()
             .px(px(8.))
             .py(px(4.))
-            .rounded(px(tokens::radius::SMALL))
+            .rounded(px(theme.radii().small_control))
             .bg(colors.inverse_surface)
             .text_color(colors.inverse_text)
             .text_size(px(tokens::font_size::SMALL))
@@ -685,17 +686,18 @@ struct DragPreview {
 }
 
 impl gpui::Render for DragPreview {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let colors = theme.colors();
         div()
-            .px(px(12.))
-            .py(px(6.))
-            .rounded(px(tokens::radius::SMALL))
-            .bg(rgb(0x303133))
-            .text_color(rgb(0xffffff))
+            .px(px(theme.spacing_tokens().default))
+            .py(px(theme.spacing_tokens().tiny))
+            .rounded(px(theme.radii().control))
+            .bg(colors.inverse_surface)
+            .text_color(colors.inverse_text)
             .child(self.label.clone())
     }
 }
-
 /// Creates an empty tree.
 #[track_caller]
 pub fn el_tree() -> Tree {
@@ -1284,7 +1286,8 @@ impl RenderOnce for Tree {
             .track_focus(&focus)
             .tab_stop(true)
             .focusable()
-            .rounded(px(tokens::radius::BASE))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
+            .rounded(px(theme.radii().control))
             .when(self.disabled, |el| el.opacity(0.55))
             .when(expand_on_activate && !self.disabled, |el| {
                 el.focus_visible(move |style| {

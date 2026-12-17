@@ -221,6 +221,7 @@ impl RenderOnce for Popover {
         }
         content = content.child(self.content);
         let mut tooltip = Tooltip::new()
+            .multiline_radius()
             .id(self.id)
             .child(self.child)
             .content(content)

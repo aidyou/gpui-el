@@ -72,7 +72,7 @@ impl CheckboxSize {
                 bordered_box: 12.,
                 padding_left: 8.,
                 padding_right: 12.,
-                radius: tokens::radius::BASE - 1.,
+                radius: tokens::radius::BASE,
             },
         }
     }
@@ -285,10 +285,12 @@ impl RenderOnce for Checkbox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let mut metrics = self.size.metrics();
-        metrics.radius = theme
-            .corner_radii
-            .for_control(self.size == CheckboxSize::Small)
-            .unwrap_or(metrics.radius);
+        let radii = theme.radii();
+        metrics.radius = if self.size == CheckboxSize::Small {
+            radii.small_control
+        } else {
+            radii.control
+        };
         let font_size = self.font_size.unwrap_or(metrics.font_size);
         let box_size = if self.border {
             metrics.bordered_box
@@ -333,7 +335,7 @@ impl RenderOnce for Checkbox {
             div()
                 .w(px(box_size * 0.5))
                 .h(px(2.))
-                .rounded(px(tokens::radius::SMALL / 2.))
+                .rounded(px(theme.radii().small_control / 2.))
                 .bg(icon)
                 .into_any_element()
         } else if self.checked {
@@ -417,7 +419,7 @@ impl RenderOnce for Checkbox {
                         .items_center()
                         .justify_center()
                         .size(px(box_size))
-                        .rounded(px(tokens::radius::SMALL))
+                        .rounded(px(theme.radii().small_control))
                         .border_1()
                         .border_color(box_border)
                         .bg(box_bg)
@@ -877,8 +879,8 @@ mod tests {
             (small.height, small.font_size, small.bordered_box),
             (24., 12., 12.)
         );
-        // The library's desktop radius scale (3/5) instead of Theme Chalk's
-        // 2/4; the bordered small size is one step down, like upstream.
+        // Platform presets resolve the real control radius at render time;
+        // the shared 4 px fallback stays on the desktop grid.
         assert_eq!(
             (
                 default.padding_left,
@@ -886,7 +888,7 @@ mod tests {
                 default.radius,
                 small.radius
             ),
-            (10., 16., 5., 4.)
+            (10., 16., 4., 4.)
         );
     }
 

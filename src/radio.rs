@@ -69,7 +69,7 @@ impl RadioSize {
                 bordered_input: 12.,
                 padding_left: 8.,
                 padding_right: 12.,
-                radius: tokens::radius::BASE - 1.,
+                radius: tokens::radius::BASE,
             },
         }
     }
@@ -257,10 +257,12 @@ impl RenderOnce for Radio {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let mut metrics = self.size.metrics();
-        metrics.radius = theme
-            .corner_radii
-            .for_control(self.size == RadioSize::Small)
-            .unwrap_or(metrics.radius);
+        let radii = theme.radii();
+        metrics.radius = if self.size == RadioSize::Small {
+            radii.small_control
+        } else {
+            radii.control
+        };
         let input = if self.border {
             metrics.bordered_input
         } else {
@@ -848,8 +850,7 @@ mod tests {
             (small.height, small.font_size, small.bordered_input),
             (24., 12., 12.)
         );
-        // The library's desktop radius scale (3/5) instead of Theme Chalk's
-        // 2/4; the bordered small size is one step down, like upstream.
+        // Platform presets resolve the real control radius at render time.
         assert_eq!(
             (default.padding_left, default.padding_right, small.radius),
             (10., 16., 4.)

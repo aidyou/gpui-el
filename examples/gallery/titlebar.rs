@@ -1,5 +1,8 @@
 use gpui::{Context, Div, div, prelude::*, px, rgb};
-use gpui_el::{Icon, Locale, el_button, el_space, el_titlebar, tokens};
+use gpui_el::{
+    DropdownItem, DropdownTrigger, Icon, Locale, PlatformPreset, el_button, el_dropdown, el_space,
+    el_titlebar, tokens,
+};
 
 use crate::{Gallery, catalog, copy::Copy, dark_shell};
 
@@ -38,8 +41,38 @@ impl Gallery {
                     .text_color(muted)
                     .child(self.page.title(s)),
             );
+        let view = cx.entity();
+        let platform_picker = el_dropdown()
+            .id("platform-preset")
+            .trigger(DropdownTrigger::Click)
+            .item(DropdownItem::new("macos", "macOS"))
+            .item(DropdownItem::new("windows", "Windows"))
+            .item(DropdownItem::new("linux-kde", "Linux KDE"))
+            .item(DropdownItem::new("linux-gnome", "Linux GNOME"))
+            .oncommand(move |command, _, cx| {
+                let platform = match command.as_ref() {
+                    "macos" => PlatformPreset::MacOs,
+                    "windows" => PlatformPreset::Windows,
+                    "linux-kde" => PlatformPreset::LinuxKde,
+                    "linux-gnome" => PlatformPreset::LinuxGnome,
+                    _ => return,
+                };
+                view.update(cx, |this, cx| {
+                    this.platform = platform;
+                    this.apply_theme(cx);
+                    cx.notify();
+                });
+            })
+            .child(
+                el_button()
+                    .id("platform-preset-button")
+                    .small()
+                    .text()
+                    .label(format!("{} ▾", self.platform.label())),
+            );
         let tools = el_space()
             .gap(4., 0.)
+            .child(platform_picker)
             .child(
                 // The translate glyph reads as a language switch at every size.
                 el_button()

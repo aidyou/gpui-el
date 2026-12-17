@@ -85,8 +85,8 @@ impl InputSize {
 }
 
 /// The field's corner profile. This is a native extension requested for the
-/// gallery: upstream Input uses a fixed 4 px radius, while the default here is
-/// the 8 px `Default` profile.
+/// gallery: upstream Input uses a fixed 4 px radius, while `Default` resolves
+/// from the active theme's control (or small-control) radius.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum InputRadius {
     Off,
@@ -100,23 +100,18 @@ pub enum InputRadius {
 impl InputRadius {
     /// Lets composite controls inherit the host radius while preserving their
     /// existing fallback when the host has not configured that size.
-    pub(crate) fn themed_or(theme: &Theme, size: InputSize, fallback: Self) -> Self {
-        if theme
-            .corner_radii
-            .for_control(size == InputSize::Small)
-            .is_some()
-        {
-            Self::Default
-        } else {
-            fallback
-        }
+    pub(crate) fn themed_or(_theme: &Theme, _size: InputSize, _fallback: Self) -> Self {
+        Self::Default
     }
 
     fn themed_pixels(self, theme: &Theme, size: InputSize, height: f32) -> f32 {
-        if self == Self::Default
-            && let Some(radius) = theme.corner_radii.for_control(size == InputSize::Small)
-        {
-            return radius;
+        if self == Self::Default {
+            let radii = theme.radii();
+            return if size == InputSize::Small {
+                radii.small_control
+            } else {
+                radii.control
+            };
         }
         self.pixels_for(size, height)
     }
@@ -2121,7 +2116,11 @@ impl RenderOnce for Input {
         } else {
             size.height()
         };
-        let corner_radius = radius.themed_pixels(&theme, size, root_height);
+        let corner_radius = if textarea && radius == InputRadius::Default {
+            theme.radii().multiline
+        } else {
+            radius.themed_pixels(&theme, size, root_height)
+        };
 
         // The text itself: laid out by the child, measured for the caret and
         // hit testing through the shared layout.
@@ -2343,6 +2342,7 @@ impl RenderOnce for Input {
             .when(!borderless, |el| el.border_1().border_color(border).bg(bg))
             .when(borderless, |el| el.bg(gpui::transparent_black()))
             .overflow_hidden()
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .text_size(px(size.font_size()))
             .when(focused && outline && !disabled, |el| {
                 el.shadow(vec![gpui::BoxShadow {
@@ -3808,7 +3808,7 @@ mod tests {
         );
         assert_eq!(
             InputRadius::themed_or(&Theme::light(), InputSize::Large, InputRadius::Small),
-            InputRadius::Small
+            InputRadius::Default
         );
     }
 

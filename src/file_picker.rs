@@ -617,7 +617,7 @@ impl Render for FilePickerDialog {
                     .gap(px(6.))
                     .h(px(28.))
                     .px(px(8.))
-                    .rounded(px(4.))
+                    .rounded(px(theme.radii().small_control))
                     .cursor_pointer()
                     .when(active, |el| el.bg(selected_bg))
                     .hover(move |style| style.bg(hover))
@@ -688,7 +688,7 @@ impl Render for FilePickerDialog {
                     .gap(px(8.))
                     .h(px(30.))
                     .px(px(8.))
-                    .rounded(px(4.))
+                    .rounded(px(theme.radii().small_control))
                     .border_1()
                     .border_color(if row_focused {
                         focused_border

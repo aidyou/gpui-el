@@ -328,10 +328,15 @@ impl RenderOnce for Button {
         let theme = Theme::current(cx);
         let mut metrics = self.size.metrics(self.shape);
         if self.shape == ButtonShape::Normal {
-            metrics.radius = theme
-                .corner_radii
-                .for_control(self.size == ButtonSize::Small)
-                .unwrap_or(metrics.radius);
+            let radii = theme.radii();
+            metrics.radius =
+                if self.size == ButtonSize::Large && theme.preset.large_button_is_pill() {
+                    crate::tokens::radius::capsule(metrics.height, metrics.height)
+                } else if self.size == ButtonSize::Small {
+                    radii.small_control
+                } else {
+                    radii.control
+                };
         }
         let font_size = self.resolved_font_size();
         let inactive = cfg!(target_os = "macos")
@@ -556,11 +561,12 @@ struct ButtonHint(SharedString);
 
 impl gpui::Render for ButtonHint {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let colors = Theme::current(cx).colors();
+        let theme = Theme::current(cx);
+        let colors = theme.colors();
         div()
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(px(crate::tokens::radius::BASE))
+            .px(px(theme.spacing_tokens().default))
+            .py(px(theme.spacing_tokens().tiny))
+            .rounded(px(theme.radii().control))
             .text_size(px(12.))
             .bg(colors.inverse_surface)
             .text_color(colors.inverse_text)

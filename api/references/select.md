@@ -93,7 +93,7 @@ not apply the removal again in `onremove`.
 | `no_data_text`, `no_match_text` | `SharedString` | Override empty and no-match messages. |
 | `option_render` | `Fn(&SelectOption) -> AnyElement` | Replace each option's label content; use `option.value()` and `option.label()`. |
 | `size`, `large`, `small` | `InputSize::Default` | 40/32/24 px field heights. |
-| `popup_radius` | `f32` · `12.0` | Native dropdown panel radius in logical pixels, independent of the trigger and theme menu radii. Negative values are treated as zero. |
+| `popup_radius` | `f32` · theme `multiline` | Native dropdown panel radius in logical pixels (12 macOS/GNOME, 8 Windows/KDE by default), independent of the trigger and `Theme::menu` radius. Negative and non-finite values become zero. |
 | `disabled`, `clearable` | `bool` · `false` | Block interaction or show the clear control. |
 
 ## Events
@@ -119,6 +119,12 @@ not apply the removal again in `onremove`.
   the last enabled selection and emits both `onchange` and `onremove`.
 - Clearing a multiple select keeps selected values whose options are disabled,
   because those values cannot be removed from the UI.
+- On macOS the field suffix uses the bundled `caret-up-down` glyph instead of
+  the rotating `caret-down` disclosure icon used on other platforms.
+- Popup option rows use the active `Theme` menu geometry (`item_inset`,
+  `item_radius`, `padding_x`, and vertical popup padding), keeping hover fills
+  inset and rounded inside the popup surface. Explicit `.popup_radius(...)`
+  overrides only the panel radius.
 - `filter_method` and `remote` are caller-driven and only apply with
   `filterable(true)`: update `.options()` in response. Imperative focus/blur
   exposes are not mapped.

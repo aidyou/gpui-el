@@ -20,6 +20,7 @@ icon pack preference still takes precedence for these names.
 | `caret-bottom` | `caret-down` |
 | `caret-right` | `caret-right` |
 | `caret-top` | `caret-up` |
+| `caret-up-down` | `caret-up-down` |
 | `check` | `check` |
 | `circle-check` | `check-circle` |
 | `circle-close` | `x-circle` |
@@ -35,6 +36,7 @@ icon pack preference still takes precedence for these names.
 | `hide` | `eye-slash` |
 | `info-filled` | `info` |
 | `loading` | `spinner` |
+| `minus` | `minus` |
 | `more` | `dots-three` |
 | `picture` | `image` |
 | `plus` | `plus` |

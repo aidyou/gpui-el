@@ -57,6 +57,7 @@ struct TabScrollButton {
     state: Entity<TabsState>,
     text: Hsla,
     hover_background: Hsla,
+    radius: f32,
 }
 
 fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
@@ -71,6 +72,7 @@ fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
         state,
         text,
         hover_background,
+        radius,
     } = button;
     let mut element = div()
         .id(id)
@@ -81,7 +83,7 @@ fn tab_scroll_button(button: TabScrollButton) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(3.))
+        .rounded(px(radius))
         .text_color(text)
         .role(gpui::Role::Button)
         .aria_label(label);
@@ -845,7 +847,7 @@ impl RenderOnce for Tabs {
             .flex_shrink_0()
             .relative()
             .when(self.kind == TabsType::Pill, |el| {
-                let radius = if cfg!(target_os = "macos") { 8. } else { 6. };
+                let radius = theme.radii().control;
                 el.bg(header_background).rounded(px(radius)).p(px(2.))
             })
             .when(vertical, |el| el.flex_col())
@@ -950,7 +952,7 @@ impl RenderOnce for Tabs {
                 })
                 .role(gpui::Role::Tab)
                 .aria_selected(active)
-                .rounded(px(3.))
+                .rounded(px(theme.radii().small_control))
                 .relative()
                 .when_some(focus, |el, focus| {
                     // Roving tab stop: only the active tab is reachable with
@@ -1010,7 +1012,7 @@ impl RenderOnce for Tabs {
                     }
                 })
                 .when(kind == TabsType::Pill, |el| {
-                    let radius = if cfg!(target_os = "macos") { 6. } else { 4. };
+                    let radius = (theme.radii().control - 2.).max(0.);
                     let el = el.rounded(px(radius));
                     if active {
                         el.bg(active_background).border_1().border_color(border)
@@ -1138,7 +1140,7 @@ impl RenderOnce for Tabs {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(3.))
+                    .rounded(px(theme.radii().small_control))
                     .border_1()
                     .border_color(rgb(theme.border(false)))
                     .text_color(rgb(theme.primary_text()))
@@ -1309,6 +1311,7 @@ impl RenderOnce for Tabs {
                     state: state.clone(),
                     text: theme.colors().text_secondary,
                     hover_background: theme.colors().surface_muted,
+                    radius: theme.radii().small_control,
                 }));
             }
             let tab_viewport = div()
@@ -1343,6 +1346,7 @@ impl RenderOnce for Tabs {
                     state: state.clone(),
                     text: theme.colors().text_secondary,
                     hover_background: theme.colors().surface_muted,
+                    radius: theme.radii().small_control,
                 }));
             }
             let anim_state = state.clone();
@@ -1473,7 +1477,7 @@ impl RenderOnce for Tabs {
         if self.kind == TabsType::Card {
             // Keep Element Plus' enclosed card strip: the outline makes
             // unselected tabs visible even when only the active one is filled.
-            let radius = px(6.);
+            let radius = px(theme.radii().control);
             header = match self.position {
                 TabsPosition::Top => header.rounded_tl(radius).rounded_tr(radius),
                 TabsPosition::Bottom => header.rounded_bl(radius).rounded_br(radius),
@@ -1488,7 +1492,7 @@ impl RenderOnce for Tabs {
         } else if self.kind == TabsType::BorderCard {
             // Match the container's inner radius so the muted header does not
             // paint square corners over the bordered surface.
-            let radius = px(5.);
+            let radius = px(theme.radii().control);
             header = match self.position {
                 TabsPosition::Top => header.rounded_tl(radius).rounded_tr(radius),
                 TabsPosition::Bottom => header.rounded_bl(radius).rounded_br(radius),
@@ -1503,8 +1507,9 @@ impl RenderOnce for Tabs {
             .flex()
             .when(vertical, |el| el.flex_row())
             .when(!vertical, |el| el.flex_col())
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .when(self.kind == TabsType::BorderCard, |el| {
-                el.rounded(px(6.))
+                el.rounded(px(theme.radii().control))
                     .border_1()
                     .border_color(container_border)
                     .bg(content_background)

@@ -21,6 +21,11 @@ impl Gallery {
         let presets = [
             ("implicit", format!("{} px", spacing::SMALL), el_space()),
             (
+                "tiny",
+                format!("{} px · tiny()", spacing::TINY),
+                el_space().tiny(),
+            ),
+            (
                 "small",
                 format!("{} px · small()", spacing::SMALL),
                 el_space().small(),
@@ -44,6 +49,7 @@ impl Gallery {
 ];
 
 el_space().children(buttons());
+el_space().tiny().children(buttons());
 el_space().small().children(buttons());
 el_space().size(SpaceSize::Default).children(buttons());
 el_space().large().children(buttons());"#

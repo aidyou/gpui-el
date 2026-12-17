@@ -48,7 +48,11 @@ fires on any switch to closed, including host-driven changes.
   `top` keep the movable **floating card** (50% width, 15% top offset).
 
 `.sheet()` and `.floating()` force either form; `fullscreen(true)` overrides
-both.
+both. Header, body and footer own their insets; the dialog panel itself is
+never padded. Default `DialogTokens` use `16 × 4` px for the header, `16 × 16`
+px for the body, and `16 × 12` px for the footer; the panel radius comes from
+the active platform preset. Host `Theme::dialog(DialogOverrides)` patches
+individual region insets without adding padding to the panel.
 
 ## Options
 
@@ -64,7 +68,7 @@ both.
 | `.footer(impl IntoElement)` | unset | Action row. |
 | `.width(f32)` | sheet 560 / card 50% | Panel width; 160 px floor when the viewport allows, then clamped to the viewport. |
 | `.background(impl Into<Hsla>)` | theme surface | Override the dialog surface color. |
-| `.radius(f32)` | card `tokens::radius::BASE` | Override the floating-card corner radius. |
+| `.radius(f32)` | platform panel radius | Override the floating-card corner radius. |
 | `.border(bool)` | `false` | Draw a hairline around the floating card. |
 | `.title_divider(bool)` | `false` | Draw the title/body hairline on floating cards; sheets already draw it. |
 | `.top(f32)` | card 15% | Top offset; forces the floating card. |

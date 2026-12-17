@@ -84,7 +84,9 @@ tree, so it paints above normal content.
 - Grouping matches the same text, kind, placement, and `plain` flag; the newer
   options replace the old ones and `repeat_num` accumulates.
 - The stack shows at most four lines; use Notification or a dialog when the
-  full text must stay visible.
+  full text must stay visible. Message text is selectable and copyable with
+  [`SelectableText`](selectable-text.md) (`Cmd+C`/`Ctrl+C`); pointer selection
+  does not close the message.
 - `push` must be called with the queue's `Context` (`state.push(options, cx)`),
   not `&mut App` directly; from a view event use `state.update(cx, ...)`.
 

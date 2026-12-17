@@ -133,6 +133,7 @@ impl RenderOnce for Breadcrumb {
             .text_size(px(14.))
             .line_height(px(14.))
             .text_color(rgb(theme.regular_text()))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .role(gpui::Role::Navigation)
             .aria_label(label);
         for (index, item) in self.items.into_iter().enumerate() {

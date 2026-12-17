@@ -6,7 +6,7 @@ use gpui::{
     rgba,
 };
 use gpui_el::{
-    Locale, Space, SpaceAlignment, TransitionEffect, el_button, el_card, el_icon, el_space,
+    Locale, Space, SpaceAlignment, TransitionEffect, el_button, el_card, el_icon, el_space, el_tag,
     el_text, el_transition, tokens,
 };
 
@@ -252,6 +252,81 @@ pub(crate) fn font_weight_sample(s: &crate::Copy) -> gpui_el::Card {
 }
 
 impl Gallery {
+    /// The section that demonstrates a component's unmodified platform
+    /// defaults. Other sections can still show explicit overrides.
+    pub(crate) fn platform_default_section_id(page: crate::Page) -> Option<&'static str> {
+        use crate::Page;
+        Some(match page {
+            Page::Alert => "alert-basic",
+            Page::AutoComplete => "auto-complete-basic",
+            Page::Avatar => "avatar-basic",
+            Page::Badge => "badge-basic",
+            Page::Breadcrumb => "breadcrumb-basic",
+            Page::Button => "solid",
+            Page::Calendar => "calendar-basic",
+            Page::Capsule => "capsule-frequency",
+            Page::Card => "card-basic",
+            Page::Carousel => "carousel-basic",
+            Page::Cascader => "cascader-basic",
+            Page::Chart => "chart-line",
+            Page::Checkbox => "checkbox-basic",
+            Page::Collapse => "collapse-basic",
+            Page::ColorPicker => "color-picker-basic",
+            Page::Container => "container",
+            Page::DatePicker => "date-picker-basic",
+            Page::Dialog => "dialog-basic",
+            Page::Drawer => "drawer-basic",
+            Page::Dropdown => "dropdown-basic",
+            Page::Empty => "empty-default",
+            Page::FilePicker => "file-picker-directory",
+            Page::Form => "form-horizontal",
+            Page::Icon => "icon-catalog",
+            Page::Image => "image-basic",
+            Page::InfiniteScroll => "infinite-scroll-basic",
+            Page::Init => "init-example",
+            Page::Input => "input-basic",
+            Page::InputNumber => "input-number-basic",
+            Page::Layout => "grid-basic",
+            Page::Link => "link-basic",
+            Page::Loading => "mask",
+            Page::Marquee => "marquee-basic",
+            Page::Menu => "menu-vertical",
+            Page::Message => "message-basic",
+            Page::MessageBox => "message-box-basic",
+            Page::Notification => "notification-basic",
+            Page::Pagination => "pagination-basic",
+            Page::Popconfirm => "popconfirm-basic",
+            Page::Popover => "popover-basic",
+            Page::Progress => "progress-line",
+            Page::Radio => "radio-basic",
+            Page::Rate => "rate-basic",
+            Page::Result => "result-success",
+            Page::ScenarioForm | Page::ScenarioTable => "scenario-nested",
+            Page::Scrollbar => "scrollbar-basic",
+            Page::Select => "select-basic",
+            Page::SettingsList => "settings-general",
+            Page::Skeleton => "skeleton-basic",
+            Page::Slider => "slider-basic",
+            Page::Space => "space-presets",
+            Page::Splitter => "splitter-basic",
+            Page::Statistic => "statistic-basic",
+            Page::Steps => "steps-basic",
+            Page::Switch => "switch-basic",
+            Page::Table => "table-basic",
+            Page::Tabs => "tabs-basic",
+            Page::Tag => "tag-basic",
+            Page::Text => "text-basic",
+            Page::TimePicker => "time-picker-basic",
+            Page::Timeline => "timeline-basic",
+            Page::TitleBar => "titlebar-demo",
+            Page::Tooltip => "tooltip-basic",
+            Page::Tour => "tour-basic",
+            Page::Transfer => "transfer-basic",
+            Page::Tree => "tree-basic",
+            Page::TreeSelect => "tree-select-basic",
+        })
+    }
+
     pub(crate) fn section(
         &self,
         cx: &Context<Self>,
@@ -262,72 +337,82 @@ impl Gallery {
     ) -> Space {
         let s = strings(Locale::current(cx));
         let expanded = self.expanded.contains(id);
+        let is_platform_default = Self::platform_default_section_id(self.page) == Some(id);
         // Keep the source mounted through the closing transition; the copy
         // button retains a separate reference to the original source.
         let snippet: SharedString = example().into();
         let copy_snippet = snippet.clone();
-        stack(tokens::spacing::DEFAULT)
+        let title_row = row()
             .child(el_text().large().bold(true).label(title.to_owned()))
-            .child(
-                el_card()
-                    .id((id, 4_u32))
-                    .never_shadow()
-                    .body(
-                        stack(12.).child(controls).child(
-                            el_transition((id, 3_u32), expanded, TransitionEffect::Collapse)
-                                .fast()
-                                .child(
-                                    stack(4.)
-                                        .child(el_text().small().bold(true).info().label("RUST"))
-                                        .child(CodeBlock {
-                                            id,
-                                            text: snippet,
-                                            dark: self.dark,
-                                        }),
-                                ),
-                        ),
-                    )
-                    .footer(
-                        row()
+            .when(is_platform_default, |row| {
+                row.child(el_tag().small().info().label(
+                    if Locale::current(cx) == Locale::SimplifiedChinese {
+                        "平台默认"
+                    } else {
+                        "Platform default"
+                    },
+                ))
+            });
+        stack(tokens::spacing::DEFAULT).child(title_row).child(
+            el_card()
+                .id((id, 4_u32))
+                .never_shadow()
+                .body(
+                    stack(12.).child(controls).child(
+                        el_transition((id, 3_u32), expanded, TransitionEffect::Collapse)
+                            .fast()
                             .child(
+                                stack(4.)
+                                    .child(el_text().small().bold(true).info().label("RUST"))
+                                    .child(CodeBlock {
+                                        id,
+                                        text: snippet,
+                                        dark: self.dark,
+                                    }),
+                            ),
+                    ),
+                )
+                .footer(
+                    row()
+                        .child(
+                            el_button()
+                                .id((id, 0_u32))
+                                .small()
+                                .text()
+                                .label(if expanded {
+                                    s.hide_code.as_str()
+                                } else {
+                                    s.show_code.as_str()
+                                })
+                                .icon(el_icon(if expanded { "arrow-up" } else { "arrow-down" }))
+                                .onclick(cx.listener(move |this, _, _, cx| {
+                                    if !this.expanded.insert(id) {
+                                        this.expanded.remove(id);
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        // Copying only makes sense while the source is
+                        // visible, so the button joins the toggle then.
+                        .when(expanded, |row| {
+                            let snippet = copy_snippet.clone();
+                            row.child(
                                 el_button()
-                                    .id((id, 0_u32))
+                                    .id((id, 1_u32))
                                     .small()
                                     .text()
-                                    .label(if expanded {
-                                        s.hide_code.as_str()
-                                    } else {
-                                        s.show_code.as_str()
-                                    })
-                                    .icon(el_icon(if expanded { "arrow-up" } else { "arrow-down" }))
-                                    .onclick(cx.listener(move |this, _, _, cx| {
-                                        if !this.expanded.insert(id) {
-                                            this.expanded.remove(id);
-                                        }
-                                        cx.notify();
-                                    })),
+                                    .font_size(12.0)
+                                    .label(s.copy.as_str())
+                                    .icon(el_icon("document-copy"))
+                                    .onclick(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            snippet.to_string(),
+                                        ))
+                                    }),
                             )
-                            // Copying only makes sense while the source is
-                            // visible, so the button joins the toggle then.
-                            .when(expanded, |row| {
-                                let snippet = copy_snippet.clone();
-                                row.child(
-                                    el_button()
-                                        .id((id, 1_u32))
-                                        .small()
-                                        .text()
-                                        .font_size(12.0)
-                                        .label(s.copy.as_str())
-                                        .icon(el_icon("document-copy"))
-                                        .onclick(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                snippet.to_string(),
-                                            ))
-                                        }),
-                                )
-                            }),
-                    ),
-            )
+                        }),
+                ),
+        )
     }
 }
 

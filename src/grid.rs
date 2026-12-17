@@ -3,6 +3,8 @@ use gpui::{
     prelude::*, px, relative,
 };
 
+use crate::Theme;
+
 pub fn el_row() -> Row {
     Row::default()
 }
@@ -33,7 +35,8 @@ pub enum RowAlign {
 /// offset on both edges of the row. Use `.col()` to attach typed columns.
 #[derive(Default, IntoElement)]
 pub struct Row {
-    gutter: f32,
+    gutter: Option<f32>,
+    vertical_gutter: Option<f32>,
     justify: RowJustify,
     align: RowAlign,
     columns: Vec<Col>,
@@ -41,13 +44,43 @@ pub struct Row {
 }
 
 impl Row {
-    /// Gutter in logical pixels. Negative/non-finite values reset to zero.
+    /// Gutter in logical pixels. The value controls both the horizontal
+    /// gutter and the default vertical gap between wrapped lines; negative or
+    /// non-finite values reset to zero. Use [`Self::gutter_xy`] or
+    /// [`Self::vertical_gutter`] for independent control.
     pub fn gutter(mut self, gutter: f32) -> Self {
-        self.gutter = if gutter.is_finite() {
+        let gutter = if gutter.is_finite() {
             gutter.max(0.)
         } else {
             0.
         };
+        self.gutter = Some(gutter);
+        self
+    }
+    /// Sets independent horizontal and vertical gutters.
+    pub fn gutter_xy(mut self, horizontal: f32, vertical: f32) -> Self {
+        let horizontal = if horizontal.is_finite() {
+            horizontal.max(0.)
+        } else {
+            0.
+        };
+        let vertical = if vertical.is_finite() {
+            vertical.max(0.)
+        } else {
+            0.
+        };
+        self.gutter = Some(horizontal);
+        self.vertical_gutter = Some(vertical);
+        self
+    }
+    /// Sets the vertical gap between wrapped lines without changing the
+    /// horizontal gutter.
+    pub fn vertical_gutter(mut self, gutter: f32) -> Self {
+        self.vertical_gutter = Some(if gutter.is_finite() {
+            gutter.max(0.)
+        } else {
+            0.
+        });
         self
     }
     pub fn justify(mut self, value: RowJustify) -> Self {
@@ -76,7 +109,13 @@ impl Row {
 
 impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let half = self.gutter / 2.;
+        let spacing = Theme::current(cx).spacing_tokens();
+        let gutter = self.gutter.unwrap_or(spacing.row_gutter_x);
+        let vertical = self
+            .vertical_gutter
+            .or(self.gutter)
+            .unwrap_or(spacing.row_gutter_y);
+        let half = gutter / 2.;
         let owner = window.current_view();
         let measurement = self.container_id.map(|id| {
             let width = window.use_keyed_state(id.clone(), cx, |_, _| 0_f32);
@@ -91,6 +130,7 @@ impl RenderOnce for Row {
             .flex()
             .flex_wrap()
             .mx(px(-half))
+            .when(vertical > 0., |el| el.gap_y(px(vertical)))
             .map(|el| match self.justify {
                 RowJustify::Start => el.justify_start(),
                 RowJustify::End => el.justify_end(),
@@ -269,6 +309,13 @@ mod tests {
     fn grid_geometry_matches_flex_spans_gutters_and_placement(cx: &mut gpui::TestAppContext) {
         use gpui::{Bounds, Context, Pixels, Render};
         use std::{cell::RefCell, rc::Rc};
+        cx.update(|cx| {
+            cx.set_global(Theme::light().spacing(crate::SpacingOverrides {
+                row_gutter_x: Some(0.),
+                row_gutter_y: Some(0.),
+                ..Default::default()
+            }));
+        });
 
         type Rects = Rc<RefCell<[Option<Bounds<Pixels>>; 11]>>;
         struct Probe(Rects);
@@ -348,6 +395,13 @@ mod tests {
 
     #[gpui::test]
     fn container_queries_follow_the_row_in_a_wide_window(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::light().spacing(crate::SpacingOverrides {
+                row_gutter_x: Some(0.),
+                row_gutter_y: Some(0.),
+                ..Default::default()
+            }));
+        });
         struct Probe;
         impl gpui::Render for Probe {
             fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -414,5 +468,21 @@ mod tests {
         assert_eq!(col.at(992.).offset, Some(3));
         assert_eq!(col.at(1919.9).span, Some(12));
         assert_eq!(col.at(1920.).span, Some(6));
+    }
+    #[test]
+    fn gutter_api_keeps_defaults_inheritable_and_allows_vertical_override() {
+        let default = el_row();
+        assert!(default.gutter.is_none());
+        assert!(default.vertical_gutter.is_none());
+        let square = el_row().gutter(16.);
+        assert_eq!(square.gutter, Some(16.));
+        assert_eq!(square.vertical_gutter, None);
+        let independent = el_row().gutter_xy(8., 4.);
+        assert_eq!(independent.gutter, Some(8.));
+        assert_eq!(independent.vertical_gutter, Some(4.));
+        let vertical = square.vertical_gutter(8.);
+        assert_eq!(vertical.gutter, Some(16.));
+        assert_eq!(vertical.vertical_gutter, Some(8.));
+        assert_eq!(el_row().gutter(f32::NAN).gutter, Some(0.));
     }
 }

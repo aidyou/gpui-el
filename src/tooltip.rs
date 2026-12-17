@@ -64,7 +64,7 @@ pub struct Tooltip {
     disabled: bool,
     offset: f32,
     width: Option<f32>,
-    use_theme_radius: bool,
+    multiline_radius: bool,
     padding_x: f32,
     padding_y: f32,
     /// Body text size; pure tooltips stay at 12 LP, interactive popovers ask
@@ -118,9 +118,9 @@ impl Default for Tooltip {
             disabled: false,
             offset: 12.,
             width: None,
-            use_theme_radius: true,
-            padding_x: 11.,
-            padding_y: 5.,
+            multiline_radius: false,
+            padding_x: 8.,
+            padding_y: 4.,
             content_text_size: 12.,
             show_arrow: false,
             enterable: false,
@@ -206,18 +206,19 @@ impl Tooltip {
         self
     }
 
-    pub(crate) fn keep_default_radius(mut self) -> Self {
-        self.use_theme_radius = false;
+    /// Uses the multi-line panel radius instead of the single-line control radius.
+    pub(crate) fn multiline_radius(mut self) -> Self {
+        self.multiline_radius = true;
         self
     }
 
     fn popup_radius(&self, theme: &Theme) -> Pixels {
-        let theme_radius = if self.use_theme_radius {
-            theme.corner_radii.menu()
+        let radii = theme.radii();
+        px(if self.multiline_radius {
+            radii.multiline
         } else {
-            None
-        };
-        px(theme_radius.unwrap_or(4.))
+            radii.control
+        })
     }
 
     pub fn padding(mut self, padding: f32) -> Self {
@@ -940,6 +941,7 @@ impl RenderOnce for Tooltip {
                 .bg(rgb(background))
                 .text_color(rgb(foreground))
                 .text_size(px(self.content_text_size))
+                .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
                 .line_height(px(20.))
                 .when(self.width.is_some(), |el| {
                     el.w(px(self.width.unwrap_or(0.)))
@@ -1061,18 +1063,23 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
-    fn tooltip_uses_the_popup_radius_override() {
-        let default = Theme::light();
-        let themed = default.clone().corner_radii(crate::CornerRadii {
-            menu: Some(8.),
-            ..Default::default()
-        });
-        assert_eq!(el_tooltip().popup_radius(&default), px(4.));
-        assert_eq!(el_tooltip().popup_radius(&themed), px(8.));
+    fn tooltip_uses_platform_single_and_multiline_radii() {
+        let mac = Theme::light().preset(crate::PlatformPreset::MacOs);
+        assert_eq!(el_tooltip().popup_radius(&mac), px(8.));
+        assert_eq!(el_tooltip().multiline_radius().popup_radius(&mac), px(12.));
+        let windows = Theme::light().preset(crate::PlatformPreset::Windows);
+        assert_eq!(el_tooltip().popup_radius(&windows), px(4.));
         assert_eq!(
-            el_tooltip().keep_default_radius().popup_radius(&themed),
-            px(4.)
+            el_tooltip().multiline_radius().popup_radius(&windows),
+            px(8.)
         );
+        let themed = Theme::light()
+            .preset(crate::PlatformPreset::MacOs)
+            .corner_radii(crate::CornerRadii {
+                control: Some(10.),
+                ..Default::default()
+            });
+        assert_eq!(el_tooltip().popup_radius(&themed), px(10.));
     }
 
     #[test]

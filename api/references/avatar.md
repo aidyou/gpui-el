@@ -45,7 +45,7 @@ avatars created in a loop.
 | --- | --- | --- | --- |
 | `size` / `small` / `large` | `AvatarSize` | `Default` | 24 / 40 / 56 px. |
 | `diameter` | `f32` | none | Numeric size; replaces `size` (last setter wins) and clamps to at least 1 px. |
-| `shape` / `circle` / `square` | `AvatarShape` | `Circle` | Square uses the base radius. |
+| `shape` / `circle` / `square` | `AvatarShape` | `Circle` | Square uses the active theme's control radius. |
 | `fit` | `AvatarFit` | `Cover` | `Fill`, `Contain`, `Cover`, `None`, `ScaleDown`. |
 | `src` | `impl Into<ImageSource>` | none | One native image source; paths, resources, URIs, and custom loaders. |
 | `alt` | `impl Into<SharedString>` | none | Image alt text and default accessible name. |

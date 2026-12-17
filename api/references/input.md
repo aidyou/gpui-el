@@ -41,7 +41,7 @@ Enter.
 | `state` | `&Entity<InputState>` | Host-owned editing state for reading, replacing, and focusing the value. Without it the field keeps keyed state. |
 | styled methods | `StyleRefinement` | `Input` implements `Styled`, so a host can size or tint the frame without replacing the Element Plus behavior. |
 | `size`, `large`, `small` | `InputSize::Default` | Outer heights 40/32/24 px and font sizes 14/14/12 px. |
-| `radius`, `radius_off`, `radius_small`, `radius_large`, `round` | `InputRadius::Default` | Native profiles: 0/4/8/12 px or a capsule. The default is 8 px, while small fields resolve to 4 px. |
+| `radius`, `radius_off`, `radius_small`, `radius_large`, `round` | `InputRadius::Default` | Explicit profiles use 0/4/8/12 px or a capsule. `Default` resolves from active theme radii: `control` (8 macOS, 4 Windows/KDE, 6 GNOME), and `small_control` for small fields. |
 | `textarea` | `bool` · `false` | Switch to a multi-line field. |
 | `rows` | `usize` · `2` | Visible rows for a textarea. |
 | `autosize`, `autosize_rows(min, max)` | off | Grow/shrink with content; `max == 0` means unbounded. |

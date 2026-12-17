@@ -679,14 +679,16 @@ impl RenderOnce for Form {
             onreset,
         };
         let locale = Locale::current(cx);
+        let font = Theme::current(cx).resolved_font(cx);
         let mut root = div()
             .id(id.clone())
             .flex()
+            .when_some(font, |el, family| el.font_family(family))
             .when(layout == FormLayout::Inline, |el| {
                 el.flex_wrap().items_center().gap(px(24.))
             })
             .when(layout != FormLayout::Inline, |el| {
-                el.flex_col().gap(px(18.))
+                el.flex_col().gap(px(16.))
             })
             .children(children);
         if show_actions {

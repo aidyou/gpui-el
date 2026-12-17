@@ -663,6 +663,8 @@ impl RenderOnce for AutoComplete {
         let popup_layer = layers::sync(window, cx, open, &state, |state| &state.layer);
         let locale = Locale::current(cx);
         let theme = Theme::current(cx);
+        let popup_metrics = crate::menu::popup_list_metrics(&theme);
+        let spacing = theme.spacing_tokens();
         let mut suffix_items = Vec::new();
         if let Some(suffix) = suffix {
             suffix_items.push(suffix);
@@ -685,7 +687,6 @@ impl RenderOnce for AutoComplete {
             .placeholder(placeholder)
             .combo_expanded(open)
             .size(size)
-            .radius_small()
             .disabled(disabled)
             .clearable(clearable)
             .suffix(
@@ -820,10 +821,11 @@ impl RenderOnce for AutoComplete {
                 .role(gpui::Role::ListBox)
                 .flex()
                 .flex_col()
-                .py(px(10.))
+                .py(px(popup_metrics.popup_padding))
                 .w(target.size.width)
                 .max_h(max_h)
-                .rounded(px(4.))
+                .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
+                .rounded(px(theme.radii().multiline))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
@@ -836,8 +838,8 @@ impl RenderOnce for AutoComplete {
             if let Some(header) = header {
                 popup = popup.child(
                     div()
-                        .px(px(10.))
-                        .py(px(8.))
+                        .px(px(spacing.small))
+                        .py(px(spacing.small))
                         .border_b_1()
                         .border_color(rgb(theme.border_lighter()))
                         .child(header),
@@ -917,9 +919,11 @@ impl RenderOnce for AutoComplete {
                         .relative()
                         .flex_none()
                         .h(px(34.))
+                        .mx(px(popup_metrics.item_inset))
+                        .rounded(px(popup_metrics.item_radius))
                         .flex()
                         .items_center()
-                        .px(px(20.))
+                        .px(px(popup_metrics.item_padding_x))
                         .text_size(px(14.))
                         .whitespace_nowrap()
                         .truncate()

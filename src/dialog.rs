@@ -878,9 +878,8 @@ impl RenderOnce for Dialog {
         let gutter = px(16.)
             .min(available_width * 0.06)
             .min(available_height * 0.06);
-        let padding = px(16.)
-            .min(available_width * 0.12)
-            .min(available_height * 0.12);
+        let dialog_tokens = theme.dialog_tokens();
+        let scale = |value: f32| px(value).min(available_width * 0.25);
         // A modal task is a window-attached sheet by default. Movable or
         // explicitly placed dialogs keep the Element Plus floating card.
         let sheet = !self.fullscreen
@@ -957,21 +956,15 @@ impl RenderOnce for Dialog {
             .w(width)
             .max_h(max_height)
             .when(self.fullscreen, |el| el.h(available_height))
-            .when(sheet, |el| el.px(px(0.)).pt(px(0.)).pb(px(0.)))
-            .when(!sheet, |el| {
-                el.px(padding)
-                    .pb(padding)
-                    .when(!has_title_bar, |el| el.pt(padding))
-            })
+            // Header, body and footer own their padding. Keeping the panel
+            // itself unpadded prevents region content from inheriting stacked
+            // insets or depending on titlebar negative margins.
             .rounded(if self.fullscreen {
                 px(self.backdrop_radius.unwrap_or(0.))
             } else if sheet {
                 px(0.)
             } else {
-                px(self
-                    .radius
-                    .or_else(|| theme.corner_radii.panel())
-                    .unwrap_or(tokens::radius::BASE))
+                px(self.radius.unwrap_or(dialog_tokens.radius))
             })
             .when(self.fullscreen, |el| el.overflow_hidden())
             .when(sheet, |el| {
@@ -1094,10 +1087,15 @@ impl RenderOnce for Dialog {
             let horizontal_inset = if sheet {
                 px(tokens::sheet::PADDING_X)
             } else {
-                padding
+                scale(dialog_tokens.header_padding_x)
+            };
+            let header_padding_y = if sheet {
+                px(0.)
+            } else {
+                px(dialog_tokens.header_padding_y).min(row_height)
             };
             let close_size = px(tokens::control_height::DEFAULT)
-                .min(row_height)
+                .min((row_height - header_padding_y * 2.).max(px(0.)))
                 .min((width - horizontal_inset * 2.).max(px(0.)));
             let title_bar = div()
                 .id(child_id("title"))
@@ -1113,13 +1111,10 @@ impl RenderOnce for Dialog {
                         })
                 })
                 .when(!sheet, |el| {
-                    el.mx(-padding)
-                        .px(padding)
+                    el.px(horizontal_inset)
+                        .py(header_padding_y)
                         .when(self.title_divider.unwrap_or(false), |el| {
                             el.border_b_1().border_color(rgb(theme.border(false)))
-                        })
-                        .when(!self.title_divider.unwrap_or(false), |el| {
-                            el.mb(px(8.).min(padding))
                         })
                 })
                 .when(draggable && self.open, |el| {
@@ -1180,7 +1175,7 @@ impl RenderOnce for Dialog {
                         .items_center()
                         .justify_center()
                         .size(close_size)
-                        .rounded(px(tokens::radius::SMALL))
+                        .rounded(px(theme.radii().small_control))
                         .text_color(rgb(theme.secondary_text()))
                         .when(sheet, |el| {
                             el.hover(move |style| style.text_color(primary_text).bg(pressed))
@@ -1217,6 +1212,10 @@ impl RenderOnce for Dialog {
                 el.px(px(tokens::sheet::PADDING_X))
                     .py(px(tokens::sheet::BODY_PADDING_Y))
             })
+            .when(!sheet, |el| {
+                el.px(scale(dialog_tokens.body_padding_x))
+                    .py(px(dialog_tokens.body_padding_y))
+            })
             .text_size(px(if sheet { tokens::font_size::BASE } else { 14. }))
             .line_height(px(if sheet { 20. } else { 22. }))
             .text_color(rgb(theme.regular_text()))
@@ -1251,7 +1250,10 @@ impl RenderOnce for Dialog {
                                         .border_t_1()
                                         .border_color(rgb(theme.border_lighter()))
                                 })
-                                .when(!sheet, |el| el.pt(padding))
+                                .when(!sheet, |el| {
+                                    el.px(scale(dialog_tokens.footer_padding_x))
+                                        .py(px(dialog_tokens.footer_padding_y))
+                                })
                                 .w_full()
                                 .items_center()
                                 .justify_end()
@@ -1902,5 +1904,57 @@ mod tests {
             "floating card keeps its top offset"
         );
         assert_eq!(title.size.height, px(40.), "floating card keeps 40 px row");
+    }
+    #[gpui::test]
+    fn floating_dialog_regions_own_their_padding_without_panel_padding(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::PlatformPreset;
+        structurally_owned(cx, PlatformPreset::MacOs);
+        fn structurally_owned(cx: &mut gpui::TestAppContext, preset: PlatformPreset) {
+            struct Harness;
+            impl gpui::Render for Harness {
+                fn render(
+                    &mut self,
+                    _: &mut Window,
+                    _: &mut gpui::Context<Self>,
+                ) -> impl IntoElement {
+                    div().size_full().child(
+                        el_dialog()
+                            .id("dialog-region-padding")
+                            .floating()
+                            .align_center(true)
+                            .open(true)
+                            .title("Title")
+                            .title_divider(true)
+                            .child(
+                                div()
+                                    .debug_selector(|| "dialog-region-content".into())
+                                    .w_full()
+                                    .h(px(24.))
+                                    .child("Body"),
+                            )
+                            .footer(el_button().label("OK")),
+                    )
+                }
+            }
+            let mut theme = Theme::light().preset(preset);
+            theme.reduced_motion = true;
+            cx.set_global(theme);
+            let (_, view) = cx.add_window_view(|_, _| Harness);
+            view.simulate_resize(gpui::size(px(720.), px(480.)));
+            view.update(|window, cx| window.draw(cx).clear(cx));
+            let panel = view.debug_bounds("dialog-panel").expect("dialog panel");
+            let title = view.debug_bounds("dialog-title").expect("dialog title");
+            let content = view
+                .debug_bounds("dialog-region-content")
+                .expect("dialog body content");
+            assert_eq!(content.left() - panel.left(), px(16.));
+            assert_eq!(panel.right() - content.right(), px(16.));
+            assert!(
+                content.top() - title.bottom() >= px(16.),
+                "body keeps its own top padding below the title row"
+            );
+        }
     }
 }

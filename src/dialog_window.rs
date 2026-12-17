@@ -33,8 +33,8 @@ use gpui::{
 };
 
 use crate::{
-    Error, Locale, Result, Theme, el_button, el_component_icon, el_titlebar, el_window_frame,
-    tokens,
+    Error, Locale, Result, SelectableTextWrap, Theme, el_button, el_component_icon,
+    el_selectable_text, el_titlebar, el_window_frame, tokens,
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -513,7 +513,15 @@ impl Render for DialogWindowView {
         let locale = Locale::current(cx);
         let title = self.title.clone();
         let body = self.body.as_ref().map_or_else(
-            || self.message.clone().into_any_element(),
+            || {
+                el_selectable_text(self.message.clone())
+                    .id("dialog-window-message")
+                    .wrap(SelectableTextWrap::Wrap)
+                    .text_size(tokens::font_size::BASE)
+                    .line_height(20.)
+                    .color(rgb(theme.regular_text()))
+                    .into_any_element()
+            },
             |render| render(window, cx),
         );
         let custom_footer = self.footer.as_ref().map(|render| render(window, cx));

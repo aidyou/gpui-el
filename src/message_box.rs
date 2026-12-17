@@ -12,8 +12,8 @@ use gpui::{
 };
 
 use crate::{
-    DialogWindowState, DialogWindowView, Locale, Result, Theme, el_button, el_component_icon,
-    el_dialog, el_dialog_window,
+    DialogWindowState, DialogWindowView, Locale, Result, SelectableTextWrap, Theme, el_button,
+    el_component_icon, el_dialog, el_dialog_window, el_selectable_text,
 };
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -326,7 +326,17 @@ impl RenderOnce for MessageBox {
                     .min_w_0()
                     .line_height(px(22.))
                     .text_color(rgb(theme.regular_text()))
-                    .child(self.message),
+                    .child(
+                        el_selectable_text(self.message)
+                            .id(ElementId::NamedChild(
+                                Arc::new(self.id.clone()),
+                                "message".into(),
+                            ))
+                            .wrap(SelectableTextWrap::Wrap)
+                            .text_size(crate::theme::tokens::font_size::BASE)
+                            .line_height(22.)
+                            .color(rgb(theme.regular_text())),
+                    ),
             );
         let busy = self.busy;
         let danger = self.danger;
@@ -389,7 +399,7 @@ impl RenderOnce for MessageBox {
         let title = self
             .title
             .unwrap_or_else(|| locale.popconfirm_confirm().into());
-        // Floating Dialog supplies the 8px title gap and 16px footer gap.
+        // Floating Dialog supplies the title/body and 16px footer gaps.
         let dialog = el_dialog()
             .id(self.id.clone())
             .open(self.open)
@@ -493,9 +503,9 @@ mod tests {
             message.left(),
             view.debug_bounds("message-box-title").unwrap().left()
         );
-        assert_eq!(message.top() - title.bottom(), px(8.));
+        assert_eq!(message.top() - title.bottom(), px(16.));
         let actions = view.debug_bounds("message-box-actions").unwrap();
-        assert_eq!(actions.top() - message.bottom(), px(16.));
+        assert_eq!(actions.top() - message.bottom(), px(28.));
         assert!(footer.bottom() <= panel.bottom());
     }
 

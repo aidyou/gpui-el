@@ -293,6 +293,7 @@ mod rate;
 mod result;
 mod scrollbar;
 mod select;
+mod selectable_text;
 mod settings_list;
 mod skeleton;
 mod slider;
@@ -405,6 +406,7 @@ pub use rate::{Rate, RateSize, el_rate};
 pub use result::{ResultType, ResultView, el_result};
 pub use scrollbar::{Scrollbar, ScrollbarDirection, ScrollbarEvent, el_scrollbar};
 pub use select::{Select, SelectOption, SelectOptionGroup, SelectValue, el_select};
+pub use selectable_text::{SelectableText, SelectableTextWrap, el_selectable_text};
 pub use settings_list::{SettingsItem, SettingsList, el_settings_list};
 pub use skeleton::{Skeleton, SkeletonItem, SkeletonVariant, el_skeleton, el_skeleton_item};
 pub use slider::{Slider, SliderMark, SliderSize, SliderValue, el_slider};
@@ -422,8 +424,10 @@ pub use table::{
 pub use tabs::{TabPane, TabValue, Tabs, TabsPosition, TabsType, el_tabs};
 pub use tag::{CheckTag, Tag, TagEffect, TagSize, TagType, el_check_tag, el_tag};
 pub use text::{Text, TextSize, TextType, el_text};
-pub use theme::{CornerRadii, SemanticColors};
-pub use theme::{Theme, tokens};
+pub use theme::{
+    CardOverrides, CardTokens, CornerRadii, DialogOverrides, DialogTokens, MenuOverrides,
+    PlatformPreset, RadiusTokens, SemanticColors, SpacingOverrides, SpacingTokens, Theme, tokens,
+};
 pub use time_picker::{TimeFormat, TimePicker, el_time_picker};
 pub use timeline::{
     Timeline, TimelineItem, TimelineMode, TimelineNodeSize, TimelineNodeType,

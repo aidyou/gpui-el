@@ -536,6 +536,7 @@ impl RenderOnce for Rate {
             .items_center()
             .h(px(metrics.height))
             .text_size(px(metrics.font))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .id(id)
             .role(gpui::Role::Slider)
             .aria_numeric_value(current as f64)

@@ -293,6 +293,7 @@ impl RenderOnce for Progress {
             })
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(100.)
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .when_some(label.clone(), |el, label| el.aria_label(label));
         match self.kind {
             ProgressType::Line => {
@@ -340,7 +341,7 @@ impl RenderOnce for Progress {
                             .justify_end()
                             .pr(px(8.))
                             .text_size(px(12.))
-                            .text_color(rgb(0xffffff))
+                            .text_color(theme.colors().on_brand)
                             .child(label),
                     );
                 }

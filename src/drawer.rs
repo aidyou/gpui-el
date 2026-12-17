@@ -803,7 +803,7 @@ impl RenderOnce for Drawer {
             if inspector {
                 None
             } else {
-                theme.corner_radii.panel()
+                Some(theme.radii().panel)
             }
         });
         let mut panel = div()
@@ -814,6 +814,7 @@ impl RenderOnce for Drawer {
             .flex_col()
             .flex_none()
             .bg(rgb(theme.background()))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .when_some(panel_radius, |el, radius| match direction {
                 DrawerDirection::Left => el.rounded_tr(px(radius)).rounded_br(px(radius)),
                 DrawerDirection::Right => el.rounded_tl(px(radius)).rounded_bl(px(radius)),

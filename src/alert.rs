@@ -11,7 +11,9 @@ use gpui::{
     rgb,
 };
 
-use crate::{FeedbackEffect, FeedbackType, Locale, Theme, el_button, el_component_icon};
+use crate::{
+    FeedbackEffect, FeedbackType, Locale, Theme, el_button, el_component_icon, el_selectable_text,
+};
 
 type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -131,6 +133,14 @@ struct AlertState {
     visible: bool,
 }
 
+fn alert_radius(theme: &Theme, multiline: bool) -> f32 {
+    if multiline {
+        theme.radii().multiline
+    } else {
+        theme.radii().control
+    }
+}
+
 impl RenderOnce for Alert {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state =
@@ -139,6 +149,7 @@ impl RenderOnce for Alert {
             return div().into_any_element();
         }
         let theme = Theme::current(cx);
+        let spacing = theme.spacing_tokens();
         let locale = Locale::current(cx);
         let color = self.kind.color(&theme);
         let dark = self.effect == FeedbackEffect::Dark;
@@ -152,19 +163,29 @@ impl RenderOnce for Alert {
         let mut content = div().flex().flex_col().gap(px(4.)).min_w_0();
         if !self.title.is_empty() {
             content = content.child(
-                div()
-                    .text_size(px(if has_description { 16. } else { 14. }))
-                    .line_height(px(24.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(self.title.clone()),
+                el_selectable_text(self.title.clone())
+                    .id(ElementId::NamedChild(
+                        Arc::new(self.id.clone()),
+                        "title".into(),
+                    ))
+                    .wrapped()
+                    .text_size(if has_description { 16. } else { 14. })
+                    .line_height(24.)
+                    .color(rgb(foreground))
+                    .font_weight(gpui::FontWeight::MEDIUM),
             );
         }
         if let Some(description) = self.description {
             content = content.child(
-                div()
-                    .text_size(px(14.))
-                    .text_color(rgb(foreground))
-                    .child(description),
+                el_selectable_text(description)
+                    .id(ElementId::NamedChild(
+                        Arc::new(self.id.clone()),
+                        "description".into(),
+                    ))
+                    .wrapped()
+                    .text_size(14.)
+                    .line_height(20.)
+                    .color(rgb(foreground)),
             );
         } else if let Some(custom) = self.content {
             content = content.child(custom);
@@ -176,12 +197,13 @@ impl RenderOnce for Alert {
             .relative()
             .flex()
             .items_center()
-            .px(px(16.))
-            .when(self.closable, |el| el.pr(px(48.)))
-            .py(px(8.))
-            .rounded(px(4.))
+            .px(px(spacing.large))
+            .when(self.closable, |el| el.pr(px(spacing.large + 32.)))
+            .py(px(spacing.small))
+            .rounded(px(alert_radius(&theme, has_description)))
             .bg(rgb(background))
             .text_color(rgb(foreground))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .role(gpui::Role::Alert)
             .when(self.center, |el| el.justify_center())
             .when_some(self.accessibility_label.clone(), |el, label| {
@@ -190,7 +212,11 @@ impl RenderOnce for Alert {
         if self.show_icon {
             root = root.child(
                 div()
-                    .mr(if has_description { px(12.) } else { px(8.) })
+                    .mr(if has_description {
+                        px(spacing.default)
+                    } else {
+                        px(spacing.small)
+                    })
                     .child(
                         el_component_icon(self.kind.icon()).size(if has_description {
                             28.
@@ -294,5 +320,15 @@ mod tests {
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(closed.get(), 1);
         assert!(view.debug_bounds("alert").is_none());
+    }
+    #[test]
+    fn alert_radius_uses_platform_single_and_multiline_tokens() {
+        use crate::PlatformPreset;
+        let mac = Theme::light().preset(PlatformPreset::MacOs);
+        assert_eq!(alert_radius(&mac, false), 8.);
+        assert_eq!(alert_radius(&mac, true), 12.);
+        let windows = Theme::light().preset(PlatformPreset::Windows);
+        assert_eq!(alert_radius(&windows, false), 4.);
+        assert_eq!(alert_radius(&windows, true), 8.);
     }
 }

@@ -3,8 +3,9 @@
 ## When to use
 
 Use `Space` for consistent gaps between a small set of inline elements. It is a
-spacing container, not a control-size preset: its presets map to the 8/12/16 px
-spacing scale and can be overridden independently on each axis.
+spacing container, not a control-size preset: its presets map to the active
+theme's 4/8/12/16 px `tiny / small / default / large` spacing tokens (including
+host `SpacingOverrides`) and can be overridden independently on each axis.
 
 ## Minimal example
 
@@ -32,8 +33,8 @@ center alignment.
 
 | Builder | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `size` | `SpaceSize` | `Small` | `Small` 8 px, `Default` 12 px, `Large` 16 px. |
-| `small` / `large` | — | — | Convenience aliases for the presets. |
+| `size` | `SpaceSize` | `Small` | `Tiny` 4 px, `Small` 8 px, `Default` 12 px, `Large` 16 px (resolved from the active theme spacing tokens). |
+| `tiny` / `small` / `large` | — | — | Convenience aliases for the presets. |
 | `gap` | `f32, f32` | preset | `gap(horizontal, vertical)` in logical pixels; invalid values fall back per axis. |
 | `direction` | `Direction` | `Horizontal` | `Vertical` sets a column. |
 | `vertical` | — | horizontal | Convenience for a column. |
@@ -60,7 +61,8 @@ There is no `Space` ID.
 ## Native differences
 
 - `SpaceSize` is the spacing scale, not the control-size scale; `Small` is 8 px
-  even though a small button is 24 px tall.
+  even though a small button is 24 px tall. Use `Tiny` (4 px) between a control
+  and its inline label.
 - Spacing is implemented with flex gaps. There is no margin-collapsing model and
   no per-child margin API.
 - A custom spacer is an element factory, not a CSS pseudo-element; use it for a

@@ -7,9 +7,10 @@ use gpui::{
     div, prelude::*, px, rgb, size,
 };
 use gpui_el::{
-    Direction, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState, Theme,
-    el_container, el_icon, el_init, el_input, el_menu, el_menu_item, el_scrollbar, el_splitter,
-    el_splitter_panel, el_sub_menu, el_tag, el_text, el_window_frame, tokens,
+    Direction, Locale, MenuEvent, MenuMode, MenuTrigger, MessageState, NotificationState,
+    PlatformPreset, Theme, el_container, el_icon, el_init, el_input, el_menu, el_menu_item,
+    el_scrollbar, el_splitter, el_splitter_panel, el_sub_menu, el_tag, el_text, el_window_frame,
+    tokens,
 };
 
 #[path = "gallery/api.rs"]
@@ -62,6 +63,7 @@ struct Gallery {
     dark: bool,
     high_contrast: bool,
     reduced_motion: bool,
+    platform: PlatformPreset,
     page: Page,
     expanded: HashSet<&'static str>,
     empty_retried: bool,
@@ -118,12 +120,8 @@ impl Gallery {
             Theme::dark()
         } else {
             Theme::light()
-        };
-        if self.dark {
-            theme.brand_color = Some(rgb(dark_shell::ACCENT).into());
-            theme.surface_color = Some(rgb(dark_shell::SIDEBAR).into());
-            theme.control_color = Some(rgb(dark_shell::SIDEBAR).into());
         }
+        .preset(self.platform);
         theme.high_contrast = self.high_contrast;
         theme.reduced_motion = self.reduced_motion;
         theme.set(cx);
@@ -1216,6 +1214,7 @@ impl Render for Gallery {
             };
             splitter.into_any_element()
         };
+        let theme_font = Theme::current(cx).resolved_font(cx);
         let gallery = div()
             .id("gallery")
             .track_focus(&focus)
@@ -1241,6 +1240,7 @@ impl Render for Gallery {
                 0x303133
             }))
             .text_size(px(tokens::font_size::BASE))
+            .when_some(theme_font, |el, family| el.font_family(family))
             .child(self.titlebar(s, cx, locale))
             .child(
                 div()

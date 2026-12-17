@@ -868,13 +868,13 @@ impl RenderOnce for Cascader {
         };
         let locale = Locale::current(cx);
         let theme = Theme::current(cx);
+        let popup_metrics = crate::menu::popup_list_metrics(&theme);
         let mut input = el_input()
             .id(ElementId::NamedChild(Arc::new(id.clone()), "input".into()))
             .value(display)
             .placeholder(placeholder.unwrap_or_else(|| locale.cascader_placeholder().into()))
             .combo_expanded(open)
             .size(size)
-            .radius_small()
             .disabled(disabled)
             .readonly(!filterable)
             .clearable(clearable)
@@ -977,14 +977,22 @@ impl RenderOnce for Cascader {
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "cascader-panel".into())
                 .flex()
-                .rounded(px(4.))
+                .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
+                .rounded(px(theme.radii().multiline))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .occlude();
+            let spacing = theme.spacing_tokens();
             if let Some(header) = header {
-                panel = panel.child(div().px(px(10.)).py(px(8.)).border_b_1().child(header));
+                panel = panel.child(
+                    div()
+                        .px(px(spacing.small))
+                        .py(px(spacing.small))
+                        .border_b_1()
+                        .child(header),
+                );
             }
             if query.is_empty() {
                 let column_count = state.read(cx).expanded.len() + 1;
@@ -1024,7 +1032,7 @@ impl RenderOnce for Cascader {
                         .role(gpui::Role::ListBox)
                         .w(px(160.))
                         .max_h(column_h)
-                        .py(px(6.))
+                        .py(px(popup_metrics.popup_padding))
                         .overflow_y_scroll()
                         .track_scroll(&scroll)
                         .on_scroll(|_, _, cx| cx.stop_propagation());
@@ -1075,10 +1083,12 @@ impl RenderOnce for Cascader {
                             })
                             .flex_none()
                             .h(px(34.))
+                            .mx(px(popup_metrics.item_inset))
+                            .rounded(px(popup_metrics.item_radius))
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .px(px(12.))
+                            .px(px(popup_metrics.item_padding_x))
                             .text_size(px(14.))
                             .whitespace_nowrap()
                             .truncate()
@@ -1160,7 +1170,7 @@ impl RenderOnce for Cascader {
                     .role(gpui::Role::ListBox)
                     .w(px(280.))
                     .max_h(px(274.))
-                    .py(px(6.));
+                    .py(px(popup_metrics.popup_padding));
                 for (index, path) in paths.into_iter().enumerate() {
                     let labels = path_labels(&path, &options).join(separator.as_ref());
                     let active = state.read(cx).active.1 == index;
@@ -1174,9 +1184,11 @@ impl RenderOnce for Cascader {
                             .aria_label(labels.clone())
                             .aria_selected(selection_paths(&selection).contains(&&path))
                             .h(px(34.))
+                            .mx(px(popup_metrics.item_inset))
+                            .rounded(px(popup_metrics.item_radius))
                             .flex()
                             .items_center()
-                            .px(px(12.))
+                            .px(px(popup_metrics.item_padding_x))
                             .text_size(px(14.))
                             .whitespace_nowrap()
                             .truncate()
@@ -1210,7 +1222,13 @@ impl RenderOnce for Cascader {
                 );
             }
             if let Some(footer) = footer {
-                panel = panel.child(div().px(px(10.)).py(px(8.)).border_t_1().child(footer));
+                panel = panel.child(
+                    div()
+                        .px(px(spacing.small))
+                        .py(px(spacing.small))
+                        .border_t_1()
+                        .child(footer),
+                );
             }
             panel = panel.child(measure(state.clone(), true, None));
             root = root.child(

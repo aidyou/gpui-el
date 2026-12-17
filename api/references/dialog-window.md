@@ -78,7 +78,7 @@ the returned `WindowHandle<DialogWindowView>`.
 | `el_dialog_window(state)` | `Entity<DialogWindowState>` | Creates a builder for a native dialog window. |
 | `DialogWindow::new(state)` | same | Equivalent constructor. |
 | `title(text)` | `SharedString` / localized confirm label | Sets the window/sheet title. The fallback is the same localized confirm string used by Popconfirm, not a separate "dialog" message. |
-| `message(text)` | `SharedString` / empty | Sets the text body. |
+| `message(text)` | `SharedString` / empty | Sets the selectable text body ([`SelectableText`](selectable-text.md)); copy with `Cmd+C`/`Ctrl+C`. |
 | `body(render)` | `Fn(&mut Window, &mut App) -> impl IntoElement` / none | Replaces the text body with custom content while keeping the scrollable body area and standard action row. |
 | `footer(render)` | `Fn(&mut Window, &mut App) -> impl IntoElement` / none | Replaces the standard Cancel/Confirm row with host content; the sheet padding, top border and surface remain. |
 | `auto_close(bool)` | `true` | When `false`, Confirm, Cancel and dismissal still run their handlers but leave the window open; the host closes it explicitly. |

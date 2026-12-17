@@ -77,11 +77,12 @@ struct SettingsDragPreview {
 
 impl gpui::Render for SettingsDragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let colors = Theme::current(cx).colors();
+        let theme = Theme::current(cx);
+        let colors = theme.colors();
         div()
-            .px(px(10.))
-            .py(px(4.))
-            .rounded(px(tokens::radius::SMALL))
+            .px(px(theme.spacing_tokens().small))
+            .py(px(theme.spacing_tokens().tiny))
+            .rounded(px(theme.radii().control))
             .bg(colors.inverse_surface)
             .text_color(colors.inverse_text)
             .text_size(px(tokens::font_size::SMALL))
@@ -310,13 +311,11 @@ impl RenderOnce for SettingsList {
             .role(gpui::Role::Group)
             .aria_label(accessible_name.clone())
             .w_full()
-            .rounded(px(self
-                .radius
-                .or_else(|| theme.corner_radii.panel())
-                .unwrap_or(tokens::radius::BASE)))
+            .rounded(px(self.radius.unwrap_or_else(|| theme.radii().panel)))
             .border_1()
             .border_color(border)
             .bg(background.unwrap_or(colors.surface))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .overflow_hidden();
 
         if title.is_some() || header_action.is_some() {
@@ -515,6 +514,7 @@ fn render_row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let corner_radius = Theme::current(cx).radii().small_control;
     let SettingsItem {
         key,
         title,
@@ -588,7 +588,7 @@ fn render_row(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(tokens::radius::SMALL))
+            .rounded(px(corner_radius))
             .text_color(if disabled {
                 colors.text_disabled
             } else {
@@ -690,7 +690,7 @@ fn render_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(tokens::radius::SMALL))
+                .rounded(px(corner_radius))
                 .text_color(if disabled {
                     colors.text_disabled
                 } else {

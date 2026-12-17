@@ -507,10 +507,11 @@ impl RenderOnce for Dropdown {
             }
         }
         let theme = Theme::current(cx);
+        let popup_metrics = crate::menu::popup_list_metrics(&theme);
         // Hovered rows use the configured primary fill and white ink, matching
         // the select panel and the app's native menu popovers.
         let item_hover_bg = theme.colors().brand;
-        let item_hover_text: Hsla = rgb(0xffffff).into();
+        let item_hover_text: Hsla = theme.colors().on_brand;
         let locale = Locale::current(cx);
         let items = Rc::new(if open { self.items } else { Vec::new() });
         let command_items = items.clone();
@@ -545,11 +546,7 @@ impl RenderOnce for Dropdown {
             .debug_selector(|| "dropdown-menu".into())
             .flex()
             .flex_col()
-            .py(px(match self.size {
-                ButtonSize::Large => 8.,
-                ButtonSize::Default => 6.,
-                ButtonSize::Small => 4.,
-            }))
+            .py(px(popup_metrics.popup_padding))
             .when_some(self.max_height, |el, height| {
                 el.max_h(px(height))
                     .overflow_y_scroll()
@@ -663,11 +660,9 @@ impl RenderOnce for Dropdown {
                         ButtonSize::Default => 32.,
                         ButtonSize::Small => 24.,
                     }))
-                    .px(px(match size {
-                        ButtonSize::Large => 20.,
-                        ButtonSize::Default => 16.,
-                        ButtonSize::Small => 12.,
-                    }))
+                    .mx(px(popup_metrics.item_inset))
+                    .rounded(px(popup_metrics.item_radius))
+                    .px(px(popup_metrics.item_padding_x))
                     .text_size(px(match size {
                         ButtonSize::Large | ButtonSize::Default => 14.,
                         ButtonSize::Small => 12.,
@@ -721,6 +716,7 @@ impl RenderOnce for Dropdown {
         };
         let visible_handler = self.onvisible_change.clone();
         let tooltip = Tooltip::new()
+            .multiline_radius()
             .id(self.id.clone())
             .content(menu)
             .placement(self.placement)
@@ -1143,5 +1139,40 @@ mod tests {
         view.simulate_keystrokes("enter");
         view.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(commands.borrow().as_slice(), ["b"]);
+    }
+
+    #[gpui::test]
+    fn popup_items_use_menu_inset_and_padding(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).child(
+                    div().debug_selector(|| "dropdown-area".into()).child(
+                        el_dropdown()
+                            .id("inset-dropdown")
+                            .trigger(DropdownTrigger::Click)
+                            .item(DropdownItem::new("one", "One"))
+                            .item(DropdownItem::new("two", "Two"))
+                            .child(div().w(px(140.)).h(px(40.))),
+                    ),
+                )
+            }
+        }
+        cx.update(|cx| Theme::light().preset(crate::PlatformPreset::MacOs).set(cx));
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("dropdown-area").expect("trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let menu = view.debug_bounds("dropdown-menu").expect("menu");
+        let item = view.debug_bounds("dropdown-item-0").expect("first item");
+        let metrics = view.update(|_, cx| crate::menu::popup_list_metrics(&Theme::current(cx)));
+        assert_eq!(metrics.item_inset, 4.);
+        assert_eq!(item.left() - menu.left(), px(metrics.item_inset));
+        assert_eq!(menu.right() - item.right(), px(metrics.item_inset));
+        assert_eq!(item.top() - menu.top(), px(metrics.popup_padding));
     }
 }

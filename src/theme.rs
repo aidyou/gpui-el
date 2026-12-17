@@ -62,6 +62,319 @@ impl CornerRadii {
     }
 }
 
+/// Built-in desktop platform presets.
+///
+/// Each preset provides the spacing, radius, font and accent defaults used by
+/// components. A host can select one and still apply per-token overrides on
+/// the resulting [`Theme`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum PlatformPreset {
+    MacOs,
+    Windows,
+    LinuxKde,
+    LinuxGnome,
+}
+
+impl Default for PlatformPreset {
+    fn default() -> Self {
+        Self::current()
+    }
+}
+
+impl PlatformPreset {
+    /// The current platform's default preset. On Linux this checks the desktop
+    /// environment and falls back to KDE when it cannot be identified.
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::detect_linux()
+        }
+    }
+
+    /// Detect KDE/Plasma or GNOME-family desktops from the session environment.
+    pub fn detect_linux() -> Self {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+            .or_else(|_| std::env::var("DESKTOP_SESSION"))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if desktop.contains("kde") || desktop.contains("plasma") {
+            Self::LinuxKde
+        } else if desktop.contains("gnome")
+            || desktop.contains("unity")
+            || desktop.contains("cinnamon")
+            || desktop.contains("mate")
+        {
+            Self::LinuxGnome
+        } else {
+            Self::LinuxKde
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MacOs => "macOS",
+            Self::Windows => "Windows",
+            Self::LinuxKde => "Linux KDE",
+            Self::LinuxGnome => "Linux GNOME",
+        }
+    }
+
+    fn brand(self, dark: bool) -> u32 {
+        match self {
+            Self::MacOs => {
+                if dark {
+                    0x0a84ff
+                } else {
+                    0x007aff
+                }
+            }
+            Self::Windows => {
+                if dark {
+                    0x115ea3
+                } else {
+                    0x0f6cbd
+                }
+            }
+            Self::LinuxKde => 0x3daee9,
+            Self::LinuxGnome => 0x3584e4,
+        }
+    }
+
+    fn font_candidates(self) -> &'static [&'static str] {
+        match self {
+            Self::MacOs => &[
+                "SF Pro Text",
+                ".AppleSystemUIFont",
+                "Inter",
+                "PingFang SC",
+                "Hiragino Sans GB",
+                "Noto Sans CJK SC",
+                "Helvetica Neue",
+                "Helvetica",
+                "Arial",
+            ],
+            Self::Windows => &[
+                "Segoe UI Variable Text",
+                "Segoe UI",
+                "Inter",
+                "Microsoft YaHei",
+                "微软雅黑",
+                "Noto Sans",
+                "Arial",
+            ],
+            Self::LinuxKde => &[
+                "Noto Sans",
+                "Cantarell",
+                "Ubuntu",
+                "Inter",
+                "Noto Sans CJK SC",
+                "Helvetica Neue",
+                "Arial",
+            ],
+            Self::LinuxGnome => &[
+                "Cantarell",
+                "Noto Sans",
+                "Ubuntu",
+                "Inter",
+                "Noto Sans CJK SC",
+                "Helvetica Neue",
+                "Arial",
+            ],
+        }
+    }
+
+    fn spacing(self) -> SpacingTokens {
+        SpacingTokens {
+            tiny: 4.,
+            small: 8.,
+            default: 12.,
+            large: 16.,
+            row_gutter_x: 12.,
+            row_gutter_y: 12.,
+            region_padding: 20.,
+        }
+    }
+
+    fn radii(self) -> RadiusTokens {
+        match self {
+            Self::MacOs => RadiusTokens {
+                small_control: 4.,
+                control: 8.,
+                multiline: 12.,
+                panel: 16.,
+                table: 12.,
+                menu: 12.,
+                sheet: 12.,
+                window: tokens::radius::WINDOW,
+                round: tokens::radius::ROUND,
+            },
+            Self::Windows => RadiusTokens {
+                small_control: 2.,
+                control: 4.,
+                multiline: 8.,
+                panel: 8.,
+                table: 8.,
+                menu: 8.,
+                sheet: 12.,
+                window: tokens::radius::WINDOW,
+                round: tokens::radius::ROUND,
+            },
+            Self::LinuxKde => RadiusTokens {
+                small_control: 4.,
+                control: 4.,
+                multiline: 8.,
+                panel: 8.,
+                table: 8.,
+                menu: 4.,
+                sheet: 12.,
+                window: tokens::radius::WINDOW,
+                round: tokens::radius::ROUND,
+            },
+            Self::LinuxGnome => RadiusTokens {
+                small_control: 6.,
+                control: 6.,
+                multiline: 12.,
+                panel: 12.,
+                table: 12.,
+                menu: 12.,
+                sheet: 12.,
+                window: tokens::radius::WINDOW,
+                round: tokens::radius::ROUND,
+            },
+        }
+    }
+
+    fn card(self) -> CardTokens {
+        CardTokens {
+            header_padding_x: 16.,
+            header_padding_y: 8.,
+            body_padding_x: 16.,
+            body_padding_y: 16.,
+            footer_padding_x: 16.,
+            footer_padding_y: 8.,
+            radius: self.radii().panel,
+        }
+    }
+
+    fn dialog(self) -> DialogTokens {
+        DialogTokens {
+            header_padding_x: 16.,
+            header_padding_y: 4.,
+            body_padding_x: 16.,
+            body_padding_y: 16.,
+            footer_padding_x: 16.,
+            footer_padding_y: 12.,
+            radius: self.radii().panel,
+        }
+    }
+
+    pub(crate) fn large_button_is_pill(self) -> bool {
+        matches!(self, Self::MacOs)
+    }
+}
+
+/// Resolved spacing roles. Values are logical pixels; the base scale follows
+/// a 4 px grid, while lower-level native metrics stay with their component.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpacingTokens {
+    pub tiny: f32,
+    pub small: f32,
+    pub default: f32,
+    pub large: f32,
+    pub row_gutter_x: f32,
+    pub row_gutter_y: f32,
+    pub region_padding: f32,
+}
+
+/// Resolved corner roles. Platform-native radii may be off the spacing grid
+/// when that is an explicit part of the platform specification.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RadiusTokens {
+    pub small_control: f32,
+    pub control: f32,
+    pub multiline: f32,
+    pub panel: f32,
+    pub table: f32,
+    pub menu: f32,
+    pub sheet: f32,
+    pub window: f32,
+    pub round: f32,
+}
+
+/// Resolved Card region padding. The Card root itself never receives padding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CardTokens {
+    pub header_padding_x: f32,
+    pub header_padding_y: f32,
+    pub body_padding_x: f32,
+    pub body_padding_y: f32,
+    pub footer_padding_x: f32,
+    pub footer_padding_y: f32,
+    pub radius: f32,
+}
+
+/// Resolved Dialog region padding. The dialog panel itself never receives padding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DialogTokens {
+    pub header_padding_x: f32,
+    pub header_padding_y: f32,
+    pub body_padding_x: f32,
+    pub body_padding_y: f32,
+    pub footer_padding_x: f32,
+    pub footer_padding_y: f32,
+    pub radius: f32,
+}
+
+/// Host overrides for spacing roles. `None` inherits the selected preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpacingOverrides {
+    pub tiny: Option<f32>,
+    pub small: Option<f32>,
+    pub default: Option<f32>,
+    pub large: Option<f32>,
+    pub row_gutter_x: Option<f32>,
+    pub row_gutter_y: Option<f32>,
+    pub region_padding: Option<f32>,
+}
+
+/// Host overrides for Card region padding.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CardOverrides {
+    pub header_padding_x: Option<f32>,
+    pub header_padding_y: Option<f32>,
+    pub body_padding_x: Option<f32>,
+    pub body_padding_y: Option<f32>,
+    pub footer_padding_x: Option<f32>,
+    pub footer_padding_y: Option<f32>,
+}
+
+/// Host overrides for Dialog region padding.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DialogOverrides {
+    pub header_padding_x: Option<f32>,
+    pub header_padding_y: Option<f32>,
+    pub body_padding_x: Option<f32>,
+    pub body_padding_y: Option<f32>,
+    pub footer_padding_x: Option<f32>,
+    pub footer_padding_y: Option<f32>,
+}
+
+/// Host overrides for menu surface geometry. Row heights and hover policy stay
+/// with the component's platform style.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MenuOverrides {
+    pub popup_padding_x: Option<f32>,
+    pub popup_padding_y: Option<f32>,
+    pub popup_radius: Option<f32>,
+    pub item_radius: Option<f32>,
+    pub item_inset: Option<f32>,
+    pub padding_x: Option<f32>,
+    pub font_size: Option<f32>,
+}
+
 /// Element Plus light/dark defaults and native rendering preferences.
 #[derive(Clone, Debug)]
 pub struct Theme {
@@ -92,6 +405,16 @@ pub struct Theme {
     pub window_radius: f32,
     /// Application content corners, independent of the window geometry.
     pub corner_radii: CornerRadii,
+    /// Platform specification selected for spacing, radius, typography and accent defaults.
+    pub preset: PlatformPreset,
+    /// Optional host spacing overrides layered over the selected preset.
+    pub spacing: SpacingOverrides,
+    /// Optional Card region padding overrides.
+    pub card: CardOverrides,
+    /// Optional Dialog region padding overrides.
+    pub dialog: DialogOverrides,
+    /// Optional Menu surface geometry overrides.
+    pub menu: MenuOverrides,
 }
 
 /// Resolved semantic colors. Components should prefer these roles over the
@@ -194,7 +517,7 @@ impl Default for Theme {
 }
 
 impl Theme {
-    pub const fn light() -> Self {
+    pub fn light() -> Self {
         Self {
             dark: false,
             reduced_motion: false,
@@ -212,10 +535,15 @@ impl Theme {
             disabled_colors: None,
             window_radius: tokens::radius::WINDOW,
             corner_radii: CornerRadii::DEFAULT,
+            preset: PlatformPreset::current(),
+            spacing: SpacingOverrides::default(),
+            card: CardOverrides::default(),
+            dialog: DialogOverrides::default(),
+            menu: MenuOverrides::default(),
         }
     }
 
-    pub const fn dark() -> Self {
+    pub fn dark() -> Self {
         Self {
             dark: true,
             reduced_motion: false,
@@ -233,6 +561,118 @@ impl Theme {
             disabled_colors: None,
             window_radius: tokens::radius::WINDOW,
             corner_radii: CornerRadii::DEFAULT,
+            preset: PlatformPreset::current(),
+            spacing: SpacingOverrides::default(),
+            card: CardOverrides::default(),
+            dialog: DialogOverrides::default(),
+            menu: MenuOverrides::default(),
+        }
+    }
+
+    /// Selects a built-in platform specification.
+    pub fn preset(mut self, preset: PlatformPreset) -> Self {
+        self.preset = preset;
+        self
+    }
+
+    /// Applies host spacing overrides on top of the selected preset.
+    pub fn spacing(mut self, spacing: SpacingOverrides) -> Self {
+        self.spacing = spacing;
+        self
+    }
+
+    /// Applies host Card region padding overrides.
+    pub fn card(mut self, card: CardOverrides) -> Self {
+        self.card = card;
+        self
+    }
+
+    /// Applies host Dialog region padding overrides.
+    pub fn dialog(mut self, dialog: DialogOverrides) -> Self {
+        self.dialog = dialog;
+        self
+    }
+
+    /// Applies host menu geometry overrides.
+    pub fn menu(mut self, menu: MenuOverrides) -> Self {
+        self.menu = menu;
+        self
+    }
+
+    /// Resolves spacing roles from the platform preset and host overrides.
+    pub fn spacing_tokens(&self) -> SpacingTokens {
+        let base = self.preset.spacing();
+        let value = |override_value: Option<f32>, fallback: f32| {
+            override_value
+                .filter(|value| value.is_finite() && *value >= 0.)
+                .unwrap_or(fallback)
+        };
+        SpacingTokens {
+            tiny: value(self.spacing.tiny, base.tiny),
+            small: value(self.spacing.small, base.small),
+            default: value(self.spacing.default, base.default),
+            large: value(self.spacing.large, base.large),
+            row_gutter_x: value(self.spacing.row_gutter_x, base.row_gutter_x),
+            row_gutter_y: value(self.spacing.row_gutter_y, base.row_gutter_y),
+            region_padding: value(self.spacing.region_padding, base.region_padding),
+        }
+    }
+
+    /// Resolves corner roles from the platform preset and the existing
+    /// [`CornerRadii`] host override.
+    pub fn radii(&self) -> RadiusTokens {
+        let base = self.preset.radii();
+        RadiusTokens {
+            small_control: self
+                .corner_radii
+                .for_control(true)
+                .unwrap_or(base.small_control),
+            control: self.corner_radii.for_control(false).unwrap_or(base.control),
+            multiline: self.corner_radii.panel().unwrap_or(base.multiline),
+            panel: self.corner_radii.panel().unwrap_or(base.panel),
+            table: self.corner_radii.panel().unwrap_or(base.table),
+            menu: self.corner_radii.menu().unwrap_or(base.menu),
+            sheet: base.sheet,
+            window: base.window,
+            round: base.round,
+        }
+    }
+
+    /// Resolves Card region padding without ever adding padding to the root.
+    pub fn card_tokens(&self) -> CardTokens {
+        let base = self.preset.card();
+        let value = |override_value: Option<f32>, fallback: f32| {
+            override_value
+                .filter(|value| value.is_finite() && *value >= 0.)
+                .unwrap_or(fallback)
+        };
+        CardTokens {
+            header_padding_x: value(self.card.header_padding_x, base.header_padding_x),
+            header_padding_y: value(self.card.header_padding_y, base.header_padding_y),
+            body_padding_x: value(self.card.body_padding_x, base.body_padding_x),
+            body_padding_y: value(self.card.body_padding_y, base.body_padding_y),
+            footer_padding_x: value(self.card.footer_padding_x, base.footer_padding_x),
+            footer_padding_y: value(self.card.footer_padding_y, base.footer_padding_y),
+            radius: self.radii().panel,
+        }
+    }
+
+    /// Resolves Dialog region padding without ever adding padding to the panel.
+    pub fn dialog_tokens(&self) -> DialogTokens {
+        let base = self.preset.dialog();
+        let value = |override_value: Option<f32>, fallback: f32| {
+            override_value
+                .filter(|value| value.is_finite() && *value >= 0.)
+                .unwrap_or(fallback)
+        };
+        DialogTokens {
+            header_padding_x: value(self.dialog.header_padding_x, base.header_padding_x),
+            header_padding_y: value(self.dialog.header_padding_y, base.header_padding_y),
+            body_padding_x: value(self.dialog.body_padding_x, base.body_padding_x),
+            body_padding_y: value(self.dialog.body_padding_y, base.body_padding_y),
+            footer_padding_x: value(self.dialog.footer_padding_x, base.footer_padding_x),
+            footer_padding_y: value(self.dialog.footer_padding_y, base.footer_padding_y),
+            radius: self.radii().panel,
         }
     }
 
@@ -260,15 +700,19 @@ impl Theme {
         })
     }
 
-    pub(crate) fn resolved_font(&self, cx: &mut App) -> Option<SharedString> {
+    pub fn resolved_font(&self, cx: &mut App) -> Option<SharedString> {
         if let Some(family) = &self.font_family {
             return Some(family.clone());
         }
-        if let Some(default) = cx.try_global::<DefaultFont>() {
-            return default.0.clone();
+        if let Some(default) = cx.try_global::<DefaultFont>()
+            && default.preset == self.preset
+        {
+            return default.family.clone();
         }
         let installed = cx.text_system().all_font_names();
-        let family = FONT_FALLBACKS
+        let family = self
+            .preset
+            .font_candidates()
             .iter()
             .find(|candidate| {
                 installed
@@ -276,7 +720,10 @@ impl Theme {
                     .any(|name| name.eq_ignore_ascii_case(candidate))
             })
             .map(|family| SharedString::from(*family));
-        cx.set_global(DefaultFont(family.clone()));
+        cx.set_global(DefaultFont {
+            preset: self.preset,
+            family: family.clone(),
+        });
         family
     }
 
@@ -339,11 +786,12 @@ impl Theme {
     /// Resolves the library's semantic color roles from defaults, the
     /// high-contrast path, and explicit theme overrides.
     pub fn colors(&self) -> SemanticColors {
+        let preset_brand = self.preset.brand(self.dark);
         let brand = self.brand_color.unwrap_or_else(|| {
             rgb(if self.high_contrast {
-                mix(PRIMARY, 0, 30)
+                mix(preset_brand, 0, 30)
             } else {
-                PRIMARY
+                preset_brand
             })
             .into()
         });
@@ -400,7 +848,7 @@ impl Theme {
         };
         let preferred_focus = self.focus_color.unwrap_or_else(|| {
             rgb(if !self.high_contrast {
-                PRIMARY
+                preset_brand
             } else if self.dark {
                 0x8cc8ff
             } else {
@@ -696,29 +1144,11 @@ impl Theme {
     }
 }
 
-struct DefaultFont(Option<SharedString>);
+struct DefaultFont {
+    preset: PlatformPreset,
+    family: Option<SharedString>,
+}
 impl Global for DefaultFont {}
-
-// Native desktop UI faces first, then CJK coverage and the Theme Chalk web
-// stack, excluding the generic system fallback.
-const FONT_FALLBACKS: &[&str] = &[
-    "SF Pro Text",
-    ".AppleSystemUIFont",
-    "Segoe UI Variable Text",
-    "Segoe UI",
-    "Inter",
-    "Noto Sans",
-    "Cantarell",
-    "Ubuntu",
-    "PingFang SC",
-    "Hiragino Sans GB",
-    "Noto Sans CJK SC",
-    "Microsoft YaHei",
-    "微软雅黑",
-    "Helvetica Neue",
-    "Helvetica",
-    "Arial",
-];
 
 pub(crate) enum Mask {
     Base,
@@ -735,6 +1165,7 @@ pub(crate) enum Fill {
 }
 
 pub(crate) const WHITE: u32 = 0xffffff;
+#[allow(dead_code)]
 pub(crate) const PRIMARY: u32 = 0x409eff;
 pub(crate) const SUCCESS: u32 = 0x67c23a;
 pub(crate) const WARNING: u32 = 0xe6a23c;
@@ -755,18 +1186,19 @@ pub mod tokens {
         pub const LARGE: f32 = 40.;
     }
 
-    /// Element Plus Space `SIZE_MAP` (`components/space/src/use-space.ts`).
+    /// Element Plus Space `SIZE_MAP` with an extra 4 px desktop "tiny" step.
     pub mod spacing {
+        pub const TINY: f32 = 4.;
         pub const SMALL: f32 = 8.;
         pub const DEFAULT: f32 = 12.;
         pub const LARGE: f32 = 16.;
     }
 
-    /// Desktop corner radii. macOS standard controls use about 6 pt and KDE
-    /// Breeze about 3 px; `BASE` takes the middle of that range.
+    /// Shared fallback radii on the desktop 4 px grid. Platform presets
+    /// override these through resolved theme tokens.
     pub mod radius {
-        pub const SMALL: f32 = 3.;
-        pub const BASE: f32 = 5.;
+        pub const SMALL: f32 = 4.;
+        pub const BASE: f32 = 4.;
         /// Bottom corners of a top-attached sheet. The top edge stays square
         /// because it meets the window chrome.
         pub const SHEET: f32 = 12.;
@@ -886,8 +1318,8 @@ mod tests {
 
     #[test]
     fn semantic_roles_cover_defaults_high_contrast_and_overrides() {
-        let light = Theme::light().colors();
-        assert_eq!(light.brand, rgb(PRIMARY).into());
+        let light = Theme::light().preset(PlatformPreset::LinuxKde).colors();
+        assert_eq!(light.brand, rgb(0x3daee9).into());
         assert_eq!(light.surface, rgb(WHITE).into());
         assert!(!light.high_contrast);
         // The upstream white-on-primary pair is below 3:1; that is the
@@ -988,5 +1420,75 @@ mod tests {
             assert!(!card_shadow[0].inset);
         }
         assert!(popup_priority(1) > popup_priority(0));
+    }
+    #[test]
+    fn platform_presets_expose_grid_spacing_and_platform_radii() {
+        for preset in [
+            PlatformPreset::MacOs,
+            PlatformPreset::Windows,
+            PlatformPreset::LinuxKde,
+            PlatformPreset::LinuxGnome,
+        ] {
+            let theme = Theme::light().preset(preset);
+            assert_eq!(theme.spacing_tokens().tiny, 4.);
+            assert_eq!(theme.spacing_tokens().small, 8.);
+            assert_eq!(theme.spacing_tokens().default, 12.);
+            assert_eq!(theme.spacing_tokens().large, 16.);
+            assert_eq!(theme.spacing_tokens().row_gutter_x, 12.);
+            assert_eq!(theme.spacing_tokens().row_gutter_y, 12.);
+            assert_eq!(theme.card_tokens().body_padding_x, 16.);
+            assert_eq!(theme.card_tokens().header_padding_y, 8.);
+            assert_eq!(theme.dialog_tokens().body_padding_y, 16.);
+            assert_eq!(theme.card_tokens().radius, theme.radii().panel);
+            assert_eq!(theme.dialog_tokens().radius, theme.radii().panel);
+            assert_eq!(theme.colors().brand, rgb(preset.brand(false)).into());
+        }
+        let mac = Theme::light().preset(PlatformPreset::MacOs);
+        assert_eq!(mac.radii().control, 8.);
+        assert_eq!(mac.radii().panel, 16.);
+        assert_eq!(mac.radii().menu, 12.);
+        assert_eq!(mac.radii().control, 8.);
+        assert_eq!(mac.radii().multiline, 12.);
+        assert_eq!(mac.radii().table, 12.);
+        let windows = Theme::light().preset(PlatformPreset::Windows);
+        assert_eq!(windows.radii().control, 4.);
+        assert_eq!(windows.radii().panel, 8.);
+        assert_eq!(windows.radii().menu, 8.);
+        let gnome = Theme::light().preset(PlatformPreset::LinuxGnome);
+        assert_eq!(gnome.radii().control, 6.);
+        assert_eq!(gnome.radii().panel, 12.);
+        assert_eq!(gnome.radii().menu, 12.);
+    }
+
+    #[test]
+    fn platform_presets_accept_brand_spacing_radius_and_component_overrides() {
+        let theme = Theme::light()
+            .preset(PlatformPreset::MacOs)
+            .brand_color(rgb(0x123456))
+            .spacing(SpacingOverrides {
+                tiny: Some(6.),
+                row_gutter_y: Some(8.),
+                ..Default::default()
+            })
+            .card(CardOverrides {
+                body_padding_x: Some(20.),
+                ..Default::default()
+            })
+            .dialog(DialogOverrides {
+                footer_padding_y: Some(16.),
+                ..Default::default()
+            })
+            .corner_radii(CornerRadii {
+                control: Some(10.),
+                ..Default::default()
+            });
+        assert_eq!(theme.colors().brand, rgb(0x123456).into());
+        assert_eq!(theme.spacing_tokens().tiny, 6.);
+        assert_eq!(theme.spacing_tokens().small, 8.);
+        assert_eq!(theme.spacing_tokens().row_gutter_y, 8.);
+        assert_eq!(theme.card_tokens().body_padding_x, 20.);
+        assert_eq!(theme.dialog_tokens().footer_padding_y, 16.);
+        assert_eq!(theme.radii().control, 10.);
+        assert_eq!(theme.radii().panel, 16.);
     }
 }

@@ -686,13 +686,15 @@ impl RenderOnce for Splitter {
 
         let sizes = state.read(cx).sizes.clone();
         let lazy_offset = state.read(cx).lazy_offset;
+        let font = theme.resolved_font(cx);
         let mut root = div()
             .id(id.clone())
             .flex()
             .when(!horizontal, |el| el.flex_col())
             .size_full()
             .min_w_0()
-            .min_h_0();
+            .min_h_0()
+            .when_some(font, |el, family| el.font_family(family));
 
         for (index, panel) in self.panels.into_iter().enumerate() {
             let sized = sizes.as_ref().and_then(|sizes| sizes.get(index)).copied();

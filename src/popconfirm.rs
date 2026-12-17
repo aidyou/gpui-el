@@ -269,7 +269,8 @@ impl RenderOnce for Popconfirm {
             .clone()
             .unwrap_or_else(|| locale.popconfirm_cancel().into());
         let theme = Theme::current(cx);
-        let mut main = div().flex().items_start().gap(px(10.));
+        let spacing = theme.spacing_tokens();
+        let mut main = div().flex().items_start().gap(px(spacing.small));
         if !self.hide_icon {
             let warning = theme.colors().warning;
             main = main.child(
@@ -325,11 +326,11 @@ impl RenderOnce for Popconfirm {
             )
             .child(
                 div()
-                    .mt(px(12.))
+                    .mt(px(spacing.default))
                     .flex()
                     .flex_wrap()
                     .justify_end()
-                    .gap(px(10.))
+                    .gap(px(spacing.small))
                     .child(
                         div().debug_selector(|| "popconfirm-cancel".into()).child(
                             button_with_type(
@@ -379,7 +380,7 @@ impl RenderOnce for Popconfirm {
                     ),
             );
         let mut tooltip = Tooltip::new()
-            .keep_default_radius()
+            .multiline_radius()
             .id(self.id)
             .child(self.child)
             .content(content)

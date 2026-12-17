@@ -31,21 +31,27 @@ el_row().container_query("responsive-row").col(
 
 ## Row API
 
-`el_row() -> Row` uses a zero gutter, start justification, and stretch
-alignment.
+`el_row() -> Row` resolves its gutters from the active theme's spacing tokens
+(`12 px` horizontal and `12 px` vertical by default), with start justification
+and stretch alignment.
 
 | Builder | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `gutter` | `f32` | 0 | Logical pixels; negative/non-finite resets to 0. |
+| `gutter` | `f32` | theme `row_gutter_x` / `row_gutter_y` | Logical pixels; sets both horizontal and vertical gutters. Negative/non-finite values clamp to 0. |
+| `gutter_xy` | `f32, f32` | theme | Sets horizontal and vertical gutters independently. |
+| `vertical_gutter` | `f32` | same as horizontal | Sets only the vertical gap between wrapped lines; negative/non-finite values clamp to 0. |
 | `justify` | `RowJustify` | `Start` | `Start`, `End`, `Center`, `SpaceBetween`, `SpaceAround`, `SpaceEvenly`. |
 | `align` | `RowAlign` | `Stretch` | `Stretch`, `Top`, `Middle`, `Bottom`. |
 | `col` | `Col` | none | Append one typed column. |
 | `cols` | `IntoIterator<Item = Col>` | none | Append several columns. |
 | `container_query` | `impl Into<ElementId>` | viewport | Resolve breakpoints against the row's laid-out width instead of the window. |
 
-The gutter is split in half at each column edge, and the row applies a negative
-half-gutter margin so the outer edges stay aligned. Columns receive half-gutter
-horizontal padding.
+The horizontal gutter is split in half at each column edge, and the row applies
+a negative half-gutter horizontal margin so the outer edges stay aligned.
+Columns receive half-gutter horizontal padding. The vertical gutter becomes the
+row's wrapped-line gap; an explicit `gutter(0)` or `vertical_gutter(0)` disables
+it. Host themes can change defaults through `SpacingOverrides::row_gutter_x` and
+`row_gutter_y`.
 
 ## Col API
 
@@ -90,8 +96,9 @@ queries.
 - There is no CSS `display: none` wrapper for a zero span; a zero-span column is
   omitted entirely and occupies no space.
 - The row applies a negative half-gutter margin and each column applies
-  half-gutter horizontal padding; with a gutter active, every column also gets
-  a 1 px minimum height.
+  half-gutter horizontal padding; with a horizontal gutter active, every column
+  also gets a 1 px minimum height. Wrapping adds the vertical gutter as a flex
+  row gap.
 
 ## Source
 

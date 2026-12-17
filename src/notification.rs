@@ -370,6 +370,7 @@ impl RenderOnce for NotificationStack {
             return div().into_any_element();
         }
         let theme = Theme::current(cx);
+        let spacing = theme.spacing_tokens();
         let locale = Locale::current(cx);
         let viewport = window.viewport_size();
         let mut groups = BTreeMap::<NotificationPosition, Vec<_>>::new();
@@ -436,18 +437,18 @@ impl RenderOnce for NotificationStack {
                     .relative()
                     .w(px(330.))
                     .max_w(viewport.width - px(32.))
-                    .px(px(13.))
-                    .pt(px(14.))
-                    .pb(px(14.))
-                    .pr(px(26.))
+                    .px(px(spacing.large))
+                    .py(px(spacing.default))
+                    .pr(px(spacing.large + spacing.small))
                     .flex()
-                    .gap(px(13.))
-                    .rounded(px(8.))
+                    .gap(px(spacing.default))
+                    .rounded(px(theme.radii().multiline))
                     .border_1()
                     .border_color(rgb(theme.border_lighter()))
                     .bg(rgb(theme.overlay_background()))
                     .shadow(theme.overlay_shadow())
                     .text_color(rgb(theme.primary_text()))
+                    .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
                     // Announced as an alert; the title names it and the
                     // message stays available as its content.
                     .role(gpui::Role::Alert)
@@ -490,7 +491,7 @@ impl RenderOnce for NotificationStack {
                     group = group.child(
                         div()
                             .mt(if options.title.is_some() {
-                                px(6.)
+                                px(spacing.tiny)
                             } else {
                                 px(0.)
                             })
@@ -503,23 +504,27 @@ impl RenderOnce for NotificationStack {
                 notification = notification.child(group);
                 if options.show_close {
                     notification = notification.child(
-                        div().absolute().top(px(14.)).right(px(11.)).child(
-                            el_button()
-                                .id(ElementId::NamedChild(
-                                    Arc::new(self.id.clone()),
-                                    format!("close-{id}").into(),
-                                ))
-                                .text()
-                                .small()
-                                .icon(el_component_icon("close").size(16.))
-                                .accessibility_label(locale.tag_close())
-                                .onclick({
-                                    let state = self.state.clone();
-                                    move |_, _, cx| {
-                                        state.update(cx, |state, cx| state.close(id, cx))
-                                    }
-                                }),
-                        ),
+                        div()
+                            .absolute()
+                            .top(px(spacing.default))
+                            .right(px(spacing.default))
+                            .child(
+                                el_button()
+                                    .id(ElementId::NamedChild(
+                                        Arc::new(self.id.clone()),
+                                        format!("close-{id}").into(),
+                                    ))
+                                    .text()
+                                    .small()
+                                    .icon(el_component_icon("close").size(16.))
+                                    .accessibility_label(locale.tag_close())
+                                    .onclick({
+                                        let state = self.state.clone();
+                                        move |_, _, cx| {
+                                            state.update(cx, |state, cx| state.close(id, cx))
+                                        }
+                                    }),
+                            ),
                     );
                 }
                 if options.progress && !options.duration.is_zero() {
@@ -536,8 +541,8 @@ impl RenderOnce for NotificationStack {
                             .left_0()
                             .right_0()
                             .h(px(3.))
-                            .rounded_bl(px(8.))
-                            .rounded_br(px(8.))
+                            .rounded_bl(px(theme.radii().multiline))
+                            .rounded_br(px(theme.radii().multiline))
                             .overflow_hidden()
                             .child(
                                 div()

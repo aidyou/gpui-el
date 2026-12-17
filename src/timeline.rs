@@ -159,6 +159,7 @@ impl Timeline {
 impl RenderOnce for Timeline {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let locale = Locale::current(cx);
+        let theme = Theme::current(cx);
         let label = self
             .accessibility_label
             .clone()
@@ -177,7 +178,8 @@ impl RenderOnce for Timeline {
             .aria_label(label)
             .w_full()
             .flex()
-            .flex_col();
+            .flex_col()
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family));
         match mode {
             TimelineMode::Start => root = root.pl(px(40.)),
             TimelineMode::End => root = root.pr(px(40.)),

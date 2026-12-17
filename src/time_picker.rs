@@ -1450,10 +1450,11 @@ fn render_range_control(
         .items_center()
         .w_full()
         .h(px(size.height()))
-        .rounded(px(theme
-            .corner_radii
-            .for_control(size == InputSize::Small)
-            .unwrap_or(4.)))
+        .rounded(px(if size == InputSize::Small {
+            theme.radii().small_control
+        } else {
+            theme.radii().control
+        }))
         .border_1()
         .border_color(border)
         .bg(bg)
@@ -1769,16 +1770,18 @@ impl RenderOnce for TimePicker {
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "time-picker-panel".into())
-                .w(px(if range { 384. } else { 180. }).min((viewport.width - px(8.)).max(px(0.))))
+                .w(px(if range { 392. } else { 180. }).min((viewport.width - px(8.)).max(px(0.))))
                 .flex_col()
-                .rounded(px(theme.corner_radii.menu().unwrap_or(2.)))
+                .rounded(px(theme.radii().multiline))
+                .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
                 .shadow(theme.overlay_shadow())
                 .occlude();
             if range {
-                let mut content = div().flex().gap(px(8.)).p(px(10.));
+                let spacing = theme.spacing_tokens();
+                let mut content = div().flex().gap(px(spacing.small)).p(px(spacing.small));
                 for side in 0..2 {
                     let time = state.read(cx).time_for_side(side);
                     let header = if side == 0 {
@@ -1813,7 +1816,7 @@ impl RenderOnce for TimePicker {
                             .items_center()
                             .child(
                                 div()
-                                    .mb(px(5.))
+                                    .mb(px(spacing.tiny))
                                     .text_size(px(14.))
                                     .text_color(rgb(theme.regular_text()))
                                     .child(header),
@@ -1822,7 +1825,7 @@ impl RenderOnce for TimePicker {
                                 div()
                                     .w_full()
                                     .flex()
-                                    .rounded(px(2.))
+                                    .rounded(px(theme.radii().small_control))
                                     .border_1()
                                     .border_color(rgb(theme.border(false)))
                                     .overflow_hidden()

@@ -23,26 +23,29 @@ impl Gallery {
                 .child(label)
         };
         let [light, alternate, dark] = colors;
-        let columns = |spans: &[u8], gutter| {
-            el_row()
-                .gutter(gutter)
-                .cols(spans.iter().enumerate().map(|(i, &span)| {
-                    let tone = if spans.len() == 1 {
-                        dark
-                    } else if i % 2 == 0 {
-                        light
-                    } else {
-                        alternate
-                    };
-                    el_col().span(span).child(block(tone, 36., "Content"))
-                }))
+        let columns = |spans: &[u8], gutter: Option<f32>| {
+            let mut row = el_row();
+            if let Some(gutter) = gutter {
+                row = row.gutter(gutter);
+            }
+            row.cols(spans.iter().enumerate().map(|(i, &span)| {
+                let tone = if spans.len() == 1 {
+                    dark
+                } else if i % 2 == 0 {
+                    light
+                } else {
+                    alternate
+                };
+                el_col().span(span).child(block(tone, 36., "Content"))
+            }))
         };
         let basic = stack(20.).children(
-            [&[24][..], &[12, 12], &[8, 8, 8], &[6; 4], &[4; 6]].map(|spans| columns(spans, 0.)),
+            [&[24][..], &[12, 12], &[8, 8, 8], &[6; 4], &[4; 6]].map(|spans| columns(spans, None)),
         );
-        let gutter = columns(&[6; 4], 20.);
-        let mixed = stack(20.)
-            .children([&[16, 8][..], &[8, 8, 4, 4], &[4, 16, 4]].map(|spans| columns(spans, 20.)));
+        let gutter = columns(&[6; 4], Some(20.));
+        let mixed = stack(20.).children(
+            [&[16, 8][..], &[8, 8, 4, 4], &[4, 16, 4]].map(|spans| columns(spans, Some(20.))),
+        );
         let offset = stack(20.)
             .child(
                 el_row()
@@ -100,7 +103,7 @@ impl Gallery {
                         div()
                             .py(px(10.))
                             .bg(rgb(panel))
-                            .child(columns(&[6; 3], 0.).justify(justify)),
+                            .child(columns(&[6; 3], Some(0.)).justify(justify)),
                     )
                 }),
             )

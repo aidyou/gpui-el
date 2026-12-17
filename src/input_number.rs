@@ -780,6 +780,15 @@ fn control_padding(size: InputSize, controls_right: bool, controls: bool) -> (f3
     }
 }
 
+fn stepper_radius(theme: &Theme, size: InputSize) -> f32 {
+    let radii = theme.radii();
+    if size == InputSize::Small {
+        radii.small_control
+    } else {
+        radii.control
+    }
+}
+
 impl RenderOnce for InputNumber {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let InputNumber {
@@ -951,11 +960,10 @@ impl RenderOnce for InputNumber {
             InputSize::Default => 13.,
             InputSize::Large => 14.,
         };
-        // The stepper sits one logical pixel inside the field border.
-        let stepper_radius = px(theme
-            .corner_radii
-            .for_control(size == InputSize::Small)
-            .map_or(4., |radius| (radius - 1.).max(0.)));
+        // The side controls share the outer field's resolved theme radius,
+        // matching upstream's control corners instead of a smaller inset
+        // radius that leaves a visible gap at the corners.
+        let stepper_radius = px(stepper_radius(&theme, size));
         let control = |direction: i32,
                        focus: FocusHandle,
                        focused: bool,
@@ -1400,5 +1408,24 @@ mod tests {
             prefer_character_input: false,
         });
         view.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+    #[test]
+    fn stepper_corners_follow_the_resolved_input_radius() {
+        use crate::PlatformPreset;
+        for preset in [
+            PlatformPreset::MacOs,
+            PlatformPreset::Windows,
+            PlatformPreset::LinuxKde,
+            PlatformPreset::LinuxGnome,
+        ] {
+            let theme = Theme::light().preset(preset);
+            let radii = theme.radii();
+            assert_eq!(stepper_radius(&theme, InputSize::Large), radii.control);
+            assert_eq!(stepper_radius(&theme, InputSize::Default), radii.control);
+            assert_eq!(
+                stepper_radius(&theme, InputSize::Small),
+                radii.small_control
+            );
+        }
     }
 }

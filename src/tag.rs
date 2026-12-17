@@ -323,10 +323,12 @@ impl RenderOnce for Tag {
             // the outer height, so the height is the shorter edge.
             metrics.height / 2.
         } else {
-            theme
-                .corner_radii
-                .for_control(self.size == TagSize::Small)
-                .unwrap_or(tokens::radius::BASE)
+            let radii = theme.radii();
+            if self.size == TagSize::Small {
+                radii.small_control
+            } else {
+                radii.control
+            }
         };
         let accessibility_label = self.accessibility_label.or_else(|| self.label.clone());
         let content = self
@@ -631,10 +633,7 @@ impl RenderOnce for CheckTag {
             // `padding: 7px 15px` in Theme Chalk `check-tag.scss`.
             .py(px(7.))
             .px(px(15.))
-            .rounded(px(theme
-                .corner_radii
-                .for_control(false)
-                .unwrap_or(tokens::radius::BASE)))
+            .rounded(px(theme.radii().control))
             .text_size(px(tokens::font_size::BASE))
             .line_height(px(tokens::font_size::BASE))
             .font_weight(FontWeight::BOLD)
@@ -712,7 +711,7 @@ mod tests {
 
     #[test]
     fn light_effect_state_colors() {
-        let theme = Theme::light();
+        let theme = Theme::light().brand_color(rgb(0x409eff));
         let palette = paint(&theme, TagType::Primary, TagEffect::Light);
         assert_eq!(palette.text, 0x409eff);
         assert_eq!(palette.bg, 0xecf5ff);

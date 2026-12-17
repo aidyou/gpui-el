@@ -686,7 +686,7 @@ pub struct Select {
     multiple_limit: usize,
     size: InputSize,
     radius: Option<InputRadius>,
-    popup_radius: f32,
+    popup_radius: Option<f32>,
     disabled: bool,
     clearable: bool,
     filterable: bool,
@@ -738,7 +738,7 @@ impl Default for Select {
             multiple_limit: 0,
             size: InputSize::Default,
             radius: None,
-            popup_radius: 12.,
+            popup_radius: None,
             disabled: false,
             clearable: false,
             filterable: false,
@@ -860,10 +860,15 @@ impl Select {
         self
     }
 
-    /// Sets the dropdown panel corner radius in logical pixels (default: 12).
-    /// Negative values are treated as zero.
+    /// Sets the dropdown panel corner radius in logical pixels. Without an
+    /// explicit value it uses the active theme's multiline radius.
+    /// Negative and non-finite values become zero.
     pub fn popup_radius(mut self, radius: f32) -> Self {
-        self.popup_radius = radius.max(0.);
+        self.popup_radius = Some(if radius.is_finite() {
+            radius.max(0.)
+        } else {
+            0.
+        });
         self
     }
 
@@ -1023,6 +1028,16 @@ impl Select {
     }
 }
 
+/// macOS fields use the symmetric up/down chevron instead of a rotating
+/// disclosure caret; other platforms rotate the down chevron when open.
+fn select_caret(open: bool, macos: bool) -> (&'static str, f32) {
+    if macos {
+        ("caret-up-down", 0.)
+    } else {
+        ("arrow-down", if open { std::f32::consts::PI } else { 0. })
+    }
+}
+
 fn selected_labels(value: &SelectValue, options: &[SelectOption]) -> Vec<SharedString> {
     match value {
         SelectValue::Single(value) => value
@@ -1165,11 +1180,12 @@ impl RenderOnce for Select {
             .collect::<Vec<_>>()
             .join(", ");
         let theme = Theme::current(cx);
+        let popup_metrics = crate::menu::popup_list_metrics(&theme);
         // Dropdown rows use the configured primary fill and white ink; the
         // selected accent would otherwise disappear against the fill.
         let option_hover_bg = theme.colors().brand;
-        let option_hover_text: Hsla = rgb(0xffffff).into();
-        let option_hover_radius = px(if size == InputSize::Small { 4. } else { 8. });
+        let option_hover_text: Hsla = theme.colors().on_brand;
+        let radii = theme.radii();
         let editing = filterable && (focused || open);
         let selected_values: Vec<SharedString> = match &value {
             SelectValue::Multiple(values) => values.clone(),
@@ -1226,7 +1242,7 @@ impl RenderOnce for Select {
                         .gap(px(2.))
                         .h(px(20.))
                         .px(px(5.))
-                        .rounded(px(theme.corner_radii.for_control(true).unwrap_or(2.)))
+                        .rounded(px(theme.radii().small_control))
                         .bg(rgb(theme.fill(crate::theme::Fill::Light)))
                         .text_size(px(11.))
                         .text_color(rgb(theme.regular_text()))
@@ -1317,15 +1333,16 @@ impl RenderOnce for Select {
                     .into_any_element(),
             );
         }
+        let (caret, caret_rotation) = select_caret(open, cfg!(target_os = "macos"));
         suffix_items.push(
             div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "arrow".into()))
                 .flex()
                 .items_center()
                 .child(
-                    el_component_icon("arrow-down")
+                    el_component_icon(caret)
                         .size(size.font_size())
-                        .rotate(if open { std::f32::consts::PI } else { 0. }),
+                        .rotate(caret_rotation),
                 )
                 .text_color(icon_color)
                 .into_any_element(),
@@ -1421,6 +1438,7 @@ impl RenderOnce for Select {
             .id(id.clone())
             .relative()
             .w_full()
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .role(gpui::Role::ComboBox)
             .child(
                 gpui::canvas(
@@ -1477,7 +1495,7 @@ impl RenderOnce for Select {
             // option labels, but never spills past the window edge.
             let popup_min_width = target.size.width;
             let popup_max_width = (viewport.width - px(8.)).max(popup_min_width);
-            let popup_padding = 6.;
+            let popup_padding = popup_metrics.popup_padding;
             let popup_border = 1.;
             let row_height = 34.;
             let scroll = state.read(cx).scroll.clone();
@@ -1604,7 +1622,8 @@ impl RenderOnce for Select {
                     if group.is_some() && group != last_group {
                         content = content.child(
                             div()
-                                .px(px(8.))
+                                .mx(px(popup_metrics.item_inset))
+                                .px(px(popup_metrics.item_padding_x))
                                 .py(px(6.))
                                 .text_size(px(12.))
                                 .font_weight(gpui::FontWeight::MEDIUM)
@@ -1657,18 +1676,18 @@ impl RenderOnce for Select {
                                 .role(gpui::Role::ListBoxOption)
                                 .flex_none()
                                 .h(px(row_height))
-                                .mx(px(4.))
+                                .mx(px(popup_metrics.item_inset))
                                 .flex()
                                 .items_center()
-                                .px(px(8.))
-                                .pr(px(32.))
+                                .pl(px(popup_metrics.item_padding_x))
+                                .pr(px(popup_metrics.item_padding_x + 24.))
                                 .text_size(px(14.))
                                 .whitespace_nowrap()
                                 .truncate()
                                 .text_color(ink)
                                 .when(selected, |el| el.font_weight(gpui::FontWeight::MEDIUM))
                                 .when(active && !option_unavailable, |el| {
-                                    el.rounded(option_hover_radius)
+                                    el.rounded(px(popup_metrics.item_radius))
                                         .bg(option_hover_bg)
                                         .text_color(option_hover_text)
                                 })
@@ -1682,7 +1701,7 @@ impl RenderOnce for Select {
                                 row = row.child(
                                     div()
                                         .absolute()
-                                        .right(px(20.))
+                                        .right(px(popup_metrics.item_padding_x + 12.))
                                         .debug_selector(move || {
                                             format!("select-checkmark-{option_index}")
                                         })
@@ -1766,14 +1785,14 @@ impl RenderOnce for Select {
                             ))
                             .debug_selector(|| "select-create-option".into())
                             .h(px(34.))
-                            .mx(px(4.))
+                            .mx(px(popup_metrics.item_inset))
                             .flex()
                             .items_center()
-                            .px(px(8.))
+                            .px(px(popup_metrics.item_padding_x))
                             .text_size(px(14.))
                             .text_color(row_text)
                             .when(active && !unavailable, |el| {
-                                el.rounded(option_hover_radius)
+                                el.rounded(px(popup_metrics.item_radius))
                                     .bg(option_hover_bg)
                                     .text_color(option_hover_text)
                             })
@@ -1826,7 +1845,7 @@ impl RenderOnce for Select {
                 .min_w(popup_min_width)
                 .max_w(popup_max_width)
                 .max_h(max_h)
-                .rounded(px(popup_radius))
+                .rounded(px(popup_radius.unwrap_or(radii.multiline)))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
@@ -1870,9 +1889,9 @@ impl gpui::Render for SelectHint {
         let theme = Theme::current(cx);
         let colors = theme.colors();
         div()
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(px(crate::tokens::radius::BASE))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(theme.radii().small_control))
             .text_size(px(12.))
             .bg(if theme.dark {
                 colors.surface_muted
@@ -2831,5 +2850,16 @@ mod tests {
                 SelectValue::Single(Some("interval".into()))
             ]
         );
+    }
+
+    #[test]
+    fn select_caret_uses_up_down_on_macos() {
+        assert_eq!(select_caret(false, false), ("arrow-down", 0.));
+        assert_eq!(
+            select_caret(true, false),
+            ("arrow-down", std::f32::consts::PI)
+        );
+        assert_eq!(select_caret(false, true), ("caret-up-down", 0.));
+        assert_eq!(select_caret(true, true), ("caret-up-down", 0.));
     }
 }

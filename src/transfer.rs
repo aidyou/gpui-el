@@ -548,6 +548,8 @@ impl RenderOnce for Transfer {
         });
         state.update(cx, |state, _| state.sync_value(value));
         let theme = Theme::current(cx);
+        let spacing = theme.spacing_tokens();
+        let font = theme.resolved_font(cx);
         let mut panel = |right: bool| {
             let side = if right { "right" } else { "left" };
             let items = state.read(cx).visible(right);
@@ -561,10 +563,11 @@ impl RenderOnce for Transfer {
                 .id(ElementId::NamedChild(Arc::new(id.clone()), side.into()))
                 .w(px(panel_width))
                 .flex_col()
-                .rounded(px(4.))
+                .rounded(px(theme.radii().panel))
                 .border_1()
                 .border_color(rgb(theme.border_lighter()))
                 .bg(rgb(theme.overlay_background()))
+                .when_some(font.clone(), |el, family| el.font_family(family))
                 .overflow_hidden();
             let title = if right {
                 &state.read(cx).props.titles[1]
@@ -619,7 +622,6 @@ impl RenderOnce for Transfer {
                             ))
                             .value(query)
                             .small()
-                            .radius_small()
                             .placeholder(
                                 filter_placeholder
                                     .clone()
@@ -654,7 +656,7 @@ impl RenderOnce for Transfer {
                 ))
                 .debug_selector(move || format!("transfer-{side}-list"))
                 .h(px(panel_height))
-                .py(px(6.))
+                .py(px(spacing.tiny))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
                 // Each panel list owns the wheel, including at its edges.
@@ -826,38 +828,43 @@ impl RenderOnce for Transfer {
             .items_center()
             .child(panel(false))
             .child(
-                div().flex().flex_col().gap(px(10.)).px(px(20.)).children([
-                    el_button()
-                        .id(ElementId::NamedChild(
-                            Arc::new(id.clone()),
-                            "to-right".into(),
-                        ))
-                        .disabled(!can_right)
-                        .label(state.read(cx).props.button_texts[0].clone())
-                        .icon(el_component_icon("arrow-right"))
-                        .onclick({
-                            let state = state.clone();
-                            move |_, window, cx| {
-                                state.update(cx, |state, cx| state.move_to(true, window, cx));
-                                window.refresh();
-                            }
-                        }),
-                    el_button()
-                        .id(ElementId::NamedChild(
-                            Arc::new(id.clone()),
-                            "to-left".into(),
-                        ))
-                        .disabled(!can_left)
-                        .label(state.read(cx).props.button_texts[1].clone())
-                        .icon(el_component_icon("arrow-left"))
-                        .onclick({
-                            let state = state.clone();
-                            move |_, window, cx| {
-                                state.update(cx, |state, cx| state.move_to(false, window, cx));
-                                window.refresh();
-                            }
-                        }),
-                ]),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing.default))
+                    .px(px(spacing.region_padding))
+                    .children([
+                        el_button()
+                            .id(ElementId::NamedChild(
+                                Arc::new(id.clone()),
+                                "to-right".into(),
+                            ))
+                            .disabled(!can_right)
+                            .label(state.read(cx).props.button_texts[0].clone())
+                            .icon(el_component_icon("arrow-right"))
+                            .onclick({
+                                let state = state.clone();
+                                move |_, window, cx| {
+                                    state.update(cx, |state, cx| state.move_to(true, window, cx));
+                                    window.refresh();
+                                }
+                            }),
+                        el_button()
+                            .id(ElementId::NamedChild(
+                                Arc::new(id.clone()),
+                                "to-left".into(),
+                            ))
+                            .disabled(!can_left)
+                            .label(state.read(cx).props.button_texts[1].clone())
+                            .icon(el_component_icon("arrow-left"))
+                            .onclick({
+                                let state = state.clone();
+                                move |_, window, cx| {
+                                    state.update(cx, |state, cx| state.move_to(false, window, cx));
+                                    window.refresh();
+                                }
+                            }),
+                    ]),
             )
             .child(panel(true))
             .into_any_element()

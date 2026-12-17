@@ -3,7 +3,8 @@ use gpui::{
     prelude::*, px,
 };
 
-const REGION_PADDING: f32 = 20.;
+use crate::Theme;
+
 const BAR_HEIGHT: f32 = 60.;
 const ASIDE_WIDTH: f32 = 300.;
 
@@ -138,13 +139,17 @@ macro_rules! bar {
         }
 
         impl RenderOnce for $name {
-            fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+            fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+                let theme = Theme::current(cx);
+                let padding = theme.spacing_tokens().region_padding;
+                let font = theme.resolved_font(cx);
                 div()
                     .block()
                     .flex_shrink_0()
                     .min_w_0()
-                    .px(px(REGION_PADDING))
+                    .px(px(padding))
                     .h(px(self.height))
+                    .when_some(font, |el, family| el.font_family(family))
                     .when_some(self.background, |el, color| el.bg(color))
                     .children(self.children)
             }
@@ -243,7 +248,7 @@ impl RenderOnce for Aside {
 pub struct Main {
     scrollbar_always: bool,
     id: ElementId,
-    padding: f32,
+    padding: Option<f32>,
     children: Vec<AnyElement>,
 }
 
@@ -260,7 +265,7 @@ impl Main {
         Self {
             scrollbar_always: false,
             id: id.into(),
-            padding: REGION_PADDING,
+            padding: None,
             children: Vec::new(),
         }
     }
@@ -270,7 +275,7 @@ impl Main {
     }
     /// Padding in logical pixels; invalid values restore 20 px.
     pub fn padding(mut self, padding: f32) -> Self {
-        self.padding = valid_length(padding, REGION_PADDING);
+        self.padding = (padding.is_finite() && padding >= 0.).then_some(padding);
         self
     }
 }
@@ -282,24 +287,32 @@ impl ParentElement for Main {
 }
 
 impl RenderOnce for Main {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div().id(self.id).flex_auto().min_w_0().min_h_0().child(
-            crate::el_scrollbar()
-                .id("main-scrollbar")
-                .always(self.scrollbar_always)
-                .child(
-                    div()
-                        .size_full()
-                        .p(px(self.padding))
-                        .children(self.children),
-                ),
-        )
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let padding = self
+            .padding
+            .unwrap_or_else(|| theme.spacing_tokens().region_padding);
+        let font = theme.resolved_font(cx);
+        div()
+            .id(self.id)
+            .flex_auto()
+            .min_w_0()
+            .min_h_0()
+            .when_some(font, |el, family| el.font_family(family))
+            .child(
+                crate::el_scrollbar()
+                    .id("main-scrollbar")
+                    .always(self.scrollbar_always)
+                    .child(div().size_full().p(px(padding)).children(self.children)),
+            )
     }
 }
 
 /// Spacing presets from Element Plus Space, not the control-size scale.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SpaceSize {
+    /// Compact 4 px gap for an input and its inline label.
+    Tiny,
     #[default]
     Small,
     Default,
@@ -307,12 +320,12 @@ pub enum SpaceSize {
 }
 
 impl SpaceSize {
-    fn gap(self) -> f32 {
-        use crate::tokens::spacing;
+    fn gap(self, spacing: &crate::SpacingTokens) -> f32 {
         match self {
-            Self::Small => spacing::SMALL,
-            Self::Default => spacing::DEFAULT,
-            Self::Large => spacing::LARGE,
+            Self::Tiny => spacing.tiny,
+            Self::Small => spacing.small,
+            Self::Default => spacing.default,
+            Self::Large => spacing.large,
         }
     }
 }
@@ -349,6 +362,10 @@ impl Space {
     pub fn size(mut self, size: SpaceSize) -> Self {
         self.size = size;
         self
+    }
+    /// Uses the tiny spacing preset (4 logical pixels).
+    pub fn tiny(self) -> Self {
+        self.size(SpaceSize::Tiny)
     }
     /// Uses the small spacing preset (8 logical pixels).
     pub fn small(self) -> Self {
@@ -392,8 +409,8 @@ impl Space {
         self.spacer = Some(Box::new(move || draw().into_any_element()));
         self
     }
-    fn gaps(&self) -> (f32, f32) {
-        let value = self.size.gap();
+    fn gaps(&self, spacing: &crate::SpacingTokens) -> (f32, f32) {
+        let value = self.size.gap(spacing);
         let default = if self.vertical {
             (0., value)
         } else if self.wrap || self.fill {
@@ -414,8 +431,10 @@ impl ParentElement for Space {
 }
 
 impl RenderOnce for Space {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (x, y) = self.gaps();
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let spacing = theme.spacing_tokens();
+        let (x, y) = self.gaps(&spacing);
         let count = self.children.len();
         let children = self
             .children
@@ -525,21 +544,26 @@ mod tests {
 
     #[test]
     fn spacing_presets_and_overrides_match_contract() {
-        assert_eq!(Space::new().gaps(), (8., 0.));
-        assert_eq!(el_space().small().gaps(), (8., 0.));
+        let spacing = Theme::light().spacing_tokens();
+        assert_eq!(Space::new().gaps(&spacing), (8., 0.));
+        assert_eq!(el_space().tiny().gaps(&spacing), (4., 0.));
+        assert_eq!(el_space().small().gaps(&spacing), (8., 0.));
         assert_eq!(
-            el_space().size(SpaceSize::Default).wrap(true).gaps(),
+            el_space()
+                .size(SpaceSize::Default)
+                .wrap(true)
+                .gaps(&spacing),
             (12., 12.)
         );
-        assert_eq!(el_space().large().gaps(), (16., 0.));
-        assert_eq!(el_space().large().small().gaps(), (8., 0.));
-        assert_eq!(el_space().gap(5., 7.).large().gaps(), (5., 7.));
+        assert_eq!(el_space().large().gaps(&spacing), (16., 0.));
+        assert_eq!(el_space().large().small().gaps(&spacing), (8., 0.));
+        assert_eq!(el_space().gap(5., 7.).large().gaps(&spacing), (5., 7.));
         assert_eq!(
             Space::new()
                 .gap(0., f32::NAN)
                 .size(SpaceSize::Large)
                 .vertical()
-                .gaps(),
+                .gaps(&spacing),
             (0., 16.)
         );
     }

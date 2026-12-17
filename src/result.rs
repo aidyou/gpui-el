@@ -165,6 +165,7 @@ impl RenderOnce for ResultView {
             .items_center()
             .justify_center()
             .text_center()
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .px(px(30.))
             .py(px(40.));
         if let Some(icon) = self.icon {

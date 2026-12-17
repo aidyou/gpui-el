@@ -153,6 +153,7 @@ impl RenderOnce for Empty {
             .items_center()
             .justify_center()
             .gap(px(8.))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .child(
                 div()
                     .debug_selector(|| "empty-illustration".into())

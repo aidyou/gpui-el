@@ -72,8 +72,12 @@ than hand-writing `TitlebarOptions`.
   `WindowControlArea` buttons on the right by default. `native_controls(false)`
   keeps app-drawn buttons, which is required when the close action hides to the
   tray instead of closing the native window.
-- **Linux** draws Windows-style controls only for client-decorated windows;
-  right-click opens the window menu when the compositor supports it.
+- **Linux** draws window controls only for client-decorated windows;
+  right-click opens the window menu when the compositor supports it. Under the
+  `LinuxKde` preset the controls are 24 px circular gray buttons (4 px apart)
+  using `∨` minimize, `∧` maximize, and `×` close glyphs (restore keeps the
+  double-square mark); other presets keep the wider Windows-style caption
+  buttons. The KDE button color follows the active light/dark theme.
 - All three slots are draggable. Interactive children must own their press;
   library `Button`s already call `Window::prevent_default`, so buttons stay
   clickable while the rest of the bar drags the window.

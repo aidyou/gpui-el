@@ -73,7 +73,8 @@ no effect and the box stays open.
 
 The overlay uses a 420 px sheet and hides the dialog close button. With the
 default action row, Confirm receives focus; a custom `.footer(...)` replaces
-that row and its focus target.
+that row and its focus target. Message text is selectable and copyable with
+[`SelectableText`](selectable-text.md) (`Cmd+C`/`Ctrl+C`).
 
 ## Events
 

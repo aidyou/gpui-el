@@ -33,16 +33,18 @@ Regions and layout:
 | `body` | `impl IntoElement` | none | Body content. The body region is always rendered. |
 | `footer_label` | `impl Into<SharedString>` | none | Text footer; clears custom `footer`. |
 | `footer` | `impl IntoElement` | none | Custom footer; clears `footer_label`. |
-| `padding` | `f32` | 16 | Body and horizontal header/footer padding; negative clamps to 0. |
+| `padding` | `f32` | theme | Overrides header/body/footer horizontal insets and body vertical padding; the Card root itself is never padded. Negative values are ignored. |
 | `body_max_height` | `f32` | none | Caps body height and enables internal vertical scrolling; negative values clamp to 0. |
 | `header_divider` | `bool` | `true` | Draws the divider under the header. Pass `false` while a collapsing body is closed. |
 | `hover_border_color` | `impl Into<Hsla>` | none | Outlines the card in this color while hovered; the 1 px width never reflows. |
 | `accessibility_label` | `impl Into<SharedString>` | `header_label` or locale | Accessible group name; a custom `header` element is not used as the name. |
 
-Header and footer are compact regions: 8 px vertical inset, 40 px minimum
-height, and a divider against the body. A text header uses the larger 15 px
-font and primary weight. The card has a 1 px border, a 5 px radius, the theme
-surface background, and clipped children.
+Header and footer are compact regions: platform-token vertical inset (8 px by
+default), 40 px minimum height, and a divider against the body. A text header
+uses the larger 15 px font and primary weight. Header, body and footer each
+own their insets; the root has no padding. The card has a 1 px border, the
+active platform panel radius (16 px macOS, 8 px Windows/KDE, 12 px GNOME), the
+theme surface background, and clipped children.
 
 `header_divider(false)` suppresses only the header's bottom divider. A card
 whose body collapses should bind it to the expanded state: an always-on
@@ -75,12 +77,13 @@ scroll.
 - `CardShadow::Hover` is accepted for API parity but currently draws no shadow
   and does not react to hover; it behaves visually like `Never`. Use `Always`
   for a static shadow or `Never` for a flat card.
-- The default padding is 16 px (desktop density), not the upstream 20 px.
-- `body_max_height` is a native max-height plus overflow viewport, not a CSS
-  `max-height` hook; the host does not receive scroll events.
-- The `padding` builder is horizontal-only for header/footer; both regions also
-  keep a fixed 8 px vertical inset. There is no separate header/footer slot
-  styling API beyond custom content.
+- Region padding resolves from the active theme's `CardTokens`: header `16 × 8`,
+  body `16 × 16`, footer `16 × 8` px by default, with the panel radius from the
+  platform preset. The Card root itself is never padded.
+- The `padding` builder overrides header/body/footer horizontal insets and body
+  vertical padding. Header and footer vertical insets stay controlled by theme
+  tokens and there is no separate header/footer slot styling API beyond custom
+  content.
 - `header_divider` is a native opt-out for collapsing bodies; upstream Card has
   no equivalent prop, and the divider defaults to the upstream behavior.
 

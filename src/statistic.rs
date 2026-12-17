@@ -233,7 +233,8 @@ impl RenderOnce for Statistic {
             .role(gpui::Role::Group)
             .aria_label(self.accessible_name(locale))
             .flex()
-            .flex_col();
+            .flex_col()
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family));
         if let Some(title) = self.title_content {
             root = root.child(
                 div()

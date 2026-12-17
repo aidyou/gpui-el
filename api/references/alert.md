@@ -69,6 +69,7 @@ render the alert conditionally from application state.
 
 The close button and icons resolve through the active icon pack. Icons default
 to Element Plus even when `gpui_el::init` was never called; `init` only changes
-the default pack (see [Application setup](application.md)). Text is supplied by
-the caller and is not localized; the default close accessibility label follows
-`Locale` (English unless set).
+the default pack (see [Application setup](application.md)). Title and description text render through
+[`SelectableText`](selectable-text.md), so users can drag to select and copy
+them with `Cmd+C`/`Ctrl+C`. Text is supplied by the caller and is not localized;
+the default close accessibility label follows `Locale` (English unless set).

@@ -9,7 +9,7 @@ When reading this directory in the full repository, use each page's relative Sou
 | Area | References |
 | --- | --- |
 | Application and windows | [Initialization, locale, theme, tokens and shared types](application.md), [TitleBar](titlebar.md), [WindowFrame](window-frame.md), [DialogWindow](dialog-window.md), [Transition](transition.md) |
-| Basic controls and layout | [Button / ButtonGroup](button.md), [Icon](icon.md), [Text](text.md), [Link](link.md), [Container / Header / Aside / Main / Footer](container.md), [Layout / Row / Col](layout.md), [Space](space.md), [Scrollbar](scrollbar.md), [Splitter / SplitterPanel](splitter.md) |
+| Basic controls and layout | [Button / ButtonGroup](button.md), [Icon](icon.md), [Text](text.md), [SelectableText](selectable-text.md), [Link](link.md), [Container / Header / Aside / Main / Footer](container.md), [Layout / Row / Col](layout.md), [Space](space.md), [Scrollbar](scrollbar.md), [Splitter / SplitterPanel](splitter.md) |
 | Animation | [Loading](loading.md), [Skeleton](skeleton.md), [Progress](progress.md), [Carousel](carousel.md), [TextMarquee](marquee.md) |
 | Inputs and validation | [Form / FormItem](form.md), [Input](input.md), [InputNumber](input-number.md), [Checkbox family](checkbox.md), [Radio family](radio.md), [Switch](switch.md), [Rate](rate.md), [Slider](slider.md), [CapsuleSegments](capsule.md) |
 | Pickers and selection | [Select](select.md), [AutoComplete](auto-complete.md), [ColorPicker](color-picker.md), [DatePicker](date-picker.md), [TimePicker](time-picker.md), [Cascader](cascader.md), [TreeSelect](tree-select.md), [Transfer](transfer.md), [FilePicker](file-picker.md) |

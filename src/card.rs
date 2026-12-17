@@ -39,7 +39,7 @@ pub struct Card {
     body: Option<AnyElement>,
     footer_label: Option<SharedString>,
     footer: Option<AnyElement>,
-    padding: f32,
+    padding: Option<f32>,
     body_max_height: Option<f32>,
     header_divider: bool,
     shadow: CardShadow,
@@ -69,9 +69,9 @@ impl Card {
             body: None,
             footer_label: None,
             footer: None,
-            // Desktop density: 16 LP body/horizontal padding instead of the
-            // upstream 20; header and footer keep a compact vertical inset.
-            padding: 16.,
+            // Resolve the 16 LP desktop padding from the active platform
+            // theme; an explicit `.padding()` overrides the region insets.
+            padding: None,
             body_max_height: None,
             header_divider: true,
             shadow: CardShadow::Always,
@@ -136,7 +136,7 @@ impl Card {
     /// Header and footer also keep a compact 8 LP vertical inset and a 40 LP
     /// minimum height, so action rows stay denser than the body.
     pub fn padding(mut self, padding: f32) -> Self {
-        self.padding = padding.max(0.);
+        self.padding = (padding.is_finite() && padding >= 0.).then_some(padding);
         self
     }
 
@@ -209,10 +209,14 @@ impl RenderOnce for Card {
         let theme = Theme::current(cx);
         let locale = Locale::current(cx);
         let colors = theme.colors();
-        let padding = self.padding;
+        let card_tokens = theme.card_tokens();
+        let header_padding_x = self.padding.unwrap_or(card_tokens.header_padding_x);
+        let body_padding_x = self.padding.unwrap_or(card_tokens.body_padding_x);
+        let body_padding_y = self.padding.unwrap_or(card_tokens.body_padding_y);
+        let footer_padding_x = self.padding.unwrap_or(card_tokens.footer_padding_x);
         // Header/footer are regions, not body: a smaller vertical inset keeps a
         // text title and a 32 LP action row from inflating the card.
-        let region_vertical = 8.;
+        let region_vertical = card_tokens.header_padding_y;
         let shadow = theme.shadow_light();
         let border = self.border.unwrap_or(colors.border_light);
         let mut root = div()
@@ -222,14 +226,12 @@ impl RenderOnce for Card {
             .aria_label(self.accessible_name(locale))
             .flex()
             .flex_col()
-            .rounded(px(self
-                .radius
-                .or_else(|| theme.corner_radii.panel())
-                .unwrap_or(tokens::radius::BASE)))
+            .rounded(px(self.radius.unwrap_or(card_tokens.radius)))
             .border_1()
             .border_color(border)
             .bg(self.background.unwrap_or(colors.surface))
             .text_color(colors.text_primary)
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .overflow_hidden();
         if let Some(hover) = self.hover_border {
             root = root.hover(move |style| style.border_color(hover));
@@ -243,7 +245,7 @@ impl RenderOnce for Card {
         let header_region = move |content: AnyElement| {
             div()
                 .debug_selector(|| "card-header".into())
-                .px(px(padding))
+                .px(px(header_padding_x))
                 .py(px(region_vertical))
                 .min_h(px(40.))
                 .flex()
@@ -266,7 +268,7 @@ impl RenderOnce for Card {
             ));
         }
 
-        let mut body = div().flex_1().p(px(padding));
+        let mut body = div().flex_1().px(px(body_padding_x)).py(px(body_padding_y));
         if let Some(content) = self.body {
             body = body.child(content);
         }
@@ -291,8 +293,8 @@ impl RenderOnce for Card {
             root = root.child(
                 div()
                     .debug_selector(|| "card-footer".into())
-                    .px(px(padding))
-                    .py(px(region_vertical))
+                    .px(px(footer_padding_x))
+                    .py(px(card_tokens.footer_padding_y))
                     .min_h(px(40.))
                     .flex()
                     .items_center()
@@ -304,8 +306,8 @@ impl RenderOnce for Card {
             root = root.child(
                 div()
                     .debug_selector(|| "card-footer".into())
-                    .px(px(padding))
-                    .py(px(region_vertical))
+                    .px(px(footer_padding_x))
+                    .py(px(card_tokens.footer_padding_y))
                     .min_h(px(40.))
                     .flex()
                     .items_center()
@@ -325,7 +327,7 @@ mod tests {
     #[test]
     fn defaults_match_theme_chalk() {
         let card = el_card();
-        assert_eq!(card.padding, 16.);
+        assert!(card.padding.is_none());
         assert_eq!(card.shadow, CardShadow::Always);
         assert!(card.header.is_none());
         assert!(card.body.is_none());
@@ -397,6 +399,10 @@ mod tests {
             content.left() - card.left() >= px(16.),
             "body keeps its horizontal padding"
         );
+        assert!(
+            content.top() - header.bottom() >= px(16.),
+            "body content starts below its own top padding"
+        );
     }
 
     #[test]
@@ -414,7 +420,7 @@ mod tests {
         assert!(card.body.is_some());
         assert!(card.footer.is_some());
         assert!(card.footer_label.is_none());
-        assert_eq!(card.padding, 12.);
+        assert_eq!(card.padding, Some(12.));
         assert_eq!(card.shadow, CardShadow::Hover);
     }
 

@@ -371,6 +371,7 @@ impl RenderOnce for Carousel {
             .unwrap_or_else(|| locale.carousel_label().into());
         let mut root = div()
             .id(self.id.clone())
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
             .debug_selector(|| "carousel".into())
             .role(gpui::Role::Group)
             .aria_label(label)

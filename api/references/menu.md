@@ -87,16 +87,20 @@ menu_state.update(cx, |state, _| {
 | `.unique_opened(bool)` | `false` | Only one open branch at a time. |
 | `.menu_trigger(MenuTrigger)` | `Click` | `Hover` or `Click` for horizontal popup submenus; collapsed sidebars always use hover flyouts. |
 | `.close_on_click_outside(bool)` | `false` | Dismiss popups on outside press. |
-| `.style(MenuStyle)` | OS preset | `Element`, `Mac`, `Windows`, or `Kde` metrics. |
-| `.item_height`, `.item_radius`, `.item_inset`, `.font_size`, `.popup_padding` | preset | Metric overrides. |
+| `.style(MenuStyle)` | OS preset | `Element`, `Mac`, `Windows`, `Kde`, or `Gnome` metrics. |
+| `.item_height`, `.item_radius`, `.item_inset`, `.font_size`, `.popup_padding` | preset | Metric overrides; instance values win over `Theme` menu overrides. |
 | `.border(bool)` | `true` | Menu divider. |
 | `.background_color`, `.text_color`, `.active_color`, `.active_background`, `.hover_color`, `.hover_text_color` | theme | Color overrides. |
 | `.popper_offset(f32)`, `.popper_effect(MenuPopupTheme)`, `.popup_style(Fn(Div) -> Div)` | 6 px / `Dark` | Popup geometry and surface. |
 | `.show_timeout(Duration)`, `.hide_timeout(Duration)` | 300 ms | Hover delays. |
 | `.speed(MotionSpeed)`, `.fast()`, `.normal()`, `.slow()` | `Fast` (0.6×) | Collapse, fade, and chevron speed. |
 
-`MenuStyle::default()` follows the OS (`Mac`, `Windows`, or `Kde`); use
-`MenuStyle::Element` for the 56 px web rows.
+`MenuStyle::default()` follows the active platform preset (`Mac`, `Windows`,
+`Kde`, or `Gnome`); use `MenuStyle::Element` for the 56 px web rows. Desktop
+styles inset and round hover rows so their fill stays inside the rounded popup
+surface; KDE uses 4 px inset, 4 px row radius, and 4 px popup padding. Shared
+dropdown-like popups read the same menu geometry through
+`Theme::menu(MenuOverrides)`.
 
 ### Entries
 

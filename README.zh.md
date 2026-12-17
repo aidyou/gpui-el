@@ -36,6 +36,8 @@ fn configure(cx: &mut gpui::App) -> gpui_el::Result<()> {
 }
 ```
 
+`Theme::light()` / `Theme::dark()` 默认采用当前平台的预设规范（macOS、Windows、Linux KDE、Linux GNOME）；也可以用 `.preset(...)` 显式指定平台，并在同一条链上叠加主色、间距、圆角等覆盖。桌面间距采用 4 px 网格。运行 `cargo run --example gallery` 后，可用标题栏的平台选择下拉实时预览四种预设。
+
 在 GPUI 的 render 方法中使用组件：
 
 ```rust

@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::{
-    Icon, Locale, Theme, TransitionEffect, el_component_icon, el_transition,
+    Icon, Locale, PlatformPreset, Theme, TransitionEffect, el_component_icon, el_transition,
     motion::{self, MotionSpeed},
     theme::popup_priority,
     tokens,
@@ -22,31 +22,39 @@ const COLLAPSED_WIDTH: f32 = 64.;
 
 /// Desktop menu surface presets.
 ///
-/// Element keeps Theme Chalk's web metrics. Mac, Windows and Kde use compact
-/// desktop rows; Mac and Windows use inset highlights, while KDE uses a
-/// flush square fill. The default follows the platform. Individual
-/// knobs on [`Menu`] (`item_height`, `item_radius`, `item_inset`,
-/// `hover_color`, `popup_padding`) override any preset.
+/// Element keeps Theme Chalk's web metrics. Mac, Windows, KDE, and GNOME
+/// use compact rows with inset, rounded highlights so a hovered row never
+/// paints square corners outside the rounded popup surface. The default
+/// follows the platform. Individual knobs on [`Menu`] (`item_height`,
+/// `item_radius`, `item_inset`, `hover_color`, `popup_padding`) override
+/// any preset.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MenuStyle {
     /// Theme Chalk web metrics: 56 px rows, full-bleed hover fill.
     Element,
     /// macOS-like: 24 px rows, inset rounded accent-blue fill, white text.
     Mac,
-    /// KDE/GNOME-like: 28 px rows, flush square gray fill.
+    /// KDE-like: 28 px rows, inset rounded gray fill.
     Kde,
+    /// GNOME/Adwaita-like: 32 px rows with inset rounded highlights.
+    Gnome,
     /// Windows-style compact menu with inset, rounded highlights.
     Windows,
 }
 
 impl Default for MenuStyle {
     fn default() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::Mac
-        } else if cfg!(target_os = "windows") {
-            Self::Windows
-        } else {
-            Self::Kde
+        Self::for_preset(PlatformPreset::current())
+    }
+}
+
+impl MenuStyle {
+    pub const fn for_preset(preset: PlatformPreset) -> Self {
+        match preset {
+            PlatformPreset::MacOs => Self::Mac,
+            PlatformPreset::Windows => Self::Windows,
+            PlatformPreset::LinuxKde => Self::Kde,
+            PlatformPreset::LinuxGnome => Self::Gnome,
         }
     }
 }
@@ -55,6 +63,8 @@ impl Default for MenuStyle {
 enum HoverFill {
     /// `--el-color-primary-light-9`, used by the web preset.
     PrimaryLight,
+    /// The active theme accent, used by native accent-highlight menus.
+    Brand,
     /// `--el-fill-color-light`, the native gray row fill.
     FillLight,
     Custom(Hsla),
@@ -101,21 +111,21 @@ impl MenuStyle {
                 // The web baseline is 14 px, independent of the desktop BASE.
                 font_size: 14.,
             },
-            // 24 px rows at 13 px with a 20 px minimum hit target, like the
-            // macOS menu bar menus.
+            // 24 px rows at 12 px, inset rounded accent highlight, matching
+            // the desktop macOS menu metrics observed in the gallery.
             MenuStyle::Mac => Metrics {
                 item_height: 24.,
                 sub_item_height: 24.,
                 popup_item_height: 24.,
                 horizontal_height: 28.,
-                padding_x: 10.,
-                popup_padding_x: 10.,
-                item_inset: 5.,
-                item_radius: 4.,
-                popup_padding: 5.,
-                popup_radius: 6.,
+                padding_x: 8.,
+                popup_padding_x: 8.,
+                item_inset: 4.,
+                item_radius: 8.,
+                popup_padding: 4.,
+                popup_radius: 12.,
                 popup_min_width: 200.,
-                hover: HoverFill::Custom(rgb(0x0a84ff).into()),
+                hover: HoverFill::Brand,
                 hover_text: Some(rgb(0xffffff).into()),
                 font_size: tokens::font_size::SMALL,
             },
@@ -125,7 +135,7 @@ impl MenuStyle {
                 popup_item_height: 32.,
                 horizontal_height: 32.,
                 padding_x: 12.,
-                popup_padding_x: 10.,
+                popup_padding_x: 8.,
                 item_inset: 4.,
                 item_radius: 4.,
                 popup_padding: 4.,
@@ -135,25 +145,70 @@ impl MenuStyle {
                 hover_text: None,
                 font_size: tokens::font_size::BASE,
             },
-            // 28 px rows at 13 px, flush square highlight, like Breeze menus.
+            // 28 px rows at 12 px, inset rounded highlight, like Breeze menus.
             MenuStyle::Kde => Metrics {
                 item_height: 28.,
                 sub_item_height: 28.,
                 popup_item_height: 28.,
                 horizontal_height: 28.,
-                padding_x: 10.,
-                popup_padding_x: 10.,
-                item_inset: 0.,
-                item_radius: 0.,
+                padding_x: 8.,
+                popup_padding_x: 8.,
+                item_inset: 4.,
+                item_radius: 4.,
                 popup_padding: 4.,
-                popup_radius: 3.,
+                popup_radius: 4.,
                 popup_min_width: 200.,
                 hover: HoverFill::FillLight,
                 hover_text: None,
                 font_size: tokens::font_size::SMALL,
             },
+            // 32 px rows at 14 px, inset rounded highlights, like Adwaita.
+            MenuStyle::Gnome => Metrics {
+                item_height: 32.,
+                sub_item_height: 32.,
+                popup_item_height: 32.,
+                horizontal_height: 32.,
+                padding_x: 12.,
+                popup_padding_x: 8.,
+                item_inset: 4.,
+                item_radius: 6.,
+                popup_padding: 4.,
+                popup_radius: 12.,
+                popup_min_width: 200.,
+                hover: HoverFill::FillLight,
+                hover_text: None,
+                font_size: 14.,
+            },
         }
     }
+}
+
+fn themed_metrics(theme: &Theme, style: Option<MenuStyle>) -> Metrics {
+    let mut metrics = style
+        .unwrap_or_else(|| MenuStyle::for_preset(theme.preset))
+        .metrics();
+    if let Some(value) = theme.menu.popup_padding_x {
+        metrics.popup_padding_x = value;
+    }
+    if let Some(value) = theme.menu.popup_padding_y {
+        metrics.popup_padding = value;
+    }
+    if let Some(value) = theme.menu.popup_radius {
+        metrics.popup_radius = value;
+    }
+    if let Some(value) = theme.menu.item_radius {
+        metrics.item_radius = value;
+    }
+    if let Some(value) = theme.menu.item_inset {
+        metrics.item_inset = value;
+    }
+    if let Some(value) = theme.menu.padding_x {
+        metrics.padding_x = value;
+    }
+    if let Some(value) = theme.menu.font_size {
+        metrics.font_size = value;
+    }
+    metrics
 }
 
 impl Metrics {
@@ -166,6 +221,33 @@ impl Metrics {
     /// Fixed icon column: the glyph plus equal breathing room on both sides.
     fn icon_gutter(&self) -> f32 {
         self.icon_size() + 5.
+    }
+}
+
+/// Resolved popup-list geometry shared by dropdown-like controls.
+///
+/// Looks the same Menu metrics up from the active theme, so `item_inset`,
+/// `item_radius`, `popup_padding`, and `padding_x` overrides apply to
+/// Dropdown, Select, Cascader, TreeSelect, and AutoComplete together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PopupListMetrics {
+    /// Horizontal gap between a row's hover fill and the popup edge.
+    pub item_inset: f32,
+    /// Corner radius of the row hover fill.
+    pub item_radius: f32,
+    /// Horizontal content padding inside a row.
+    pub item_padding_x: f32,
+    /// Vertical padding above the first and below the last row.
+    pub popup_padding: f32,
+}
+
+pub(crate) fn popup_list_metrics(theme: &Theme) -> PopupListMetrics {
+    let metrics = themed_metrics(theme, None);
+    PopupListMetrics {
+        item_inset: metrics.item_inset,
+        item_radius: metrics.item_radius,
+        item_padding_x: metrics.padding_x,
+        popup_padding: metrics.popup_padding,
     }
 }
 /// Gap between a row's icon and its label, and between the label and the
@@ -528,6 +610,14 @@ struct Options {
     onopen: Option<Listener>,
     onclose: Option<Listener>,
     metrics: Metrics,
+    style: Option<MenuStyle>,
+    item_height: Option<f32>,
+    item_radius: Option<f32>,
+    item_inset: Option<f32>,
+    hover: Option<HoverFill>,
+    hover_text: Option<Option<Hsla>>,
+    popup_padding: Option<f32>,
+    font_size: Option<f32>,
     speed: Option<MotionSpeed>,
 }
 impl Default for Options {
@@ -555,6 +645,14 @@ impl Default for Options {
             onopen: None,
             onclose: None,
             metrics: MenuStyle::default().metrics(),
+            style: None,
+            item_height: None,
+            item_radius: None,
+            item_inset: None,
+            hover: None,
+            hover_text: None,
+            popup_padding: None,
+            font_size: None,
             // Desktop menus open and close quickly; `normal()` restores the
             // Element Plus 1x timings.
             speed: Some(MotionSpeed::Fast),
@@ -562,6 +660,32 @@ impl Default for Options {
     }
 }
 impl Options {
+    fn resolve_metrics(&self, theme: &Theme) -> Metrics {
+        let mut metrics = themed_metrics(theme, self.style);
+        if let Some(height) = self.item_height {
+            metrics.item_height = height;
+            metrics.sub_item_height = height;
+        }
+        if let Some(radius) = self.item_radius {
+            metrics.item_radius = radius;
+        }
+        if let Some(inset) = self.item_inset {
+            metrics.item_inset = inset;
+        }
+        if let Some(hover) = self.hover {
+            metrics.hover = hover;
+        }
+        if let Some(hover_text) = self.hover_text {
+            metrics.hover_text = hover_text;
+        }
+        if let Some(padding) = self.popup_padding {
+            metrics.popup_padding = padding;
+        }
+        if let Some(font_size) = self.font_size {
+            metrics.font_size = font_size;
+        }
+        metrics
+    }
     fn horizontal(&self) -> bool {
         self.mode == MenuMode::Horizontal
     }
@@ -659,43 +783,59 @@ impl Menu {
 
     /// Chooses a desktop surface preset; individual knobs still override it.
     pub fn style(mut self, style: MenuStyle) -> Self {
+        self.options.style = Some(style);
         self.options.metrics = style.metrics();
         self
     }
     /// Sets the vertical row height for top-level and inline nested rows.
     pub fn item_height(mut self, height: f32) -> Self {
+        let height = height.max(0.);
+        self.options.item_height = Some(height);
         self.options.metrics.item_height = height;
         self.options.metrics.sub_item_height = height;
         self
     }
     /// Rounds the inset hover fill.
     pub fn item_radius(mut self, radius: f32) -> Self {
+        let radius = radius.max(0.);
+        self.options.item_radius = Some(radius);
         self.options.metrics.item_radius = radius;
         self
     }
     /// Sets the horizontal margin between hover fills and the menu edge.
     pub fn item_inset(mut self, inset: f32) -> Self {
+        let inset = inset.max(0.);
+        self.options.item_inset = Some(inset);
         self.options.metrics.item_inset = inset;
         self
     }
     /// Overrides the hover fill color.
     pub fn hover_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.options.metrics.hover = HoverFill::Custom(color.into());
+        let color = color.into();
+        self.options.hover = Some(HoverFill::Custom(color));
+        self.options.metrics.hover = HoverFill::Custom(color);
         self
     }
     /// Sets the text color while a row is hovered, like macOS white on accent.
     pub fn hover_text_color(mut self, color: impl Into<Hsla>) -> Self {
-        self.options.metrics.hover_text = Some(color.into());
+        let color = Some(color.into());
+        self.options.hover_text = Some(color);
+        self.options.metrics.hover_text = color;
         self
     }
     /// Sets the vertical padding inside floating popups.
     pub fn popup_padding(mut self, padding: f32) -> Self {
+        let padding = padding.max(0.);
+        self.options.popup_padding = Some(padding);
         self.options.metrics.popup_padding = padding;
         self
     }
     /// Sets the menu font size.
     pub fn font_size(mut self, size: f32) -> Self {
-        self.options.metrics.font_size = size;
+        if size.is_finite() && size > 0. {
+            self.options.font_size = Some(size);
+            self.options.metrics.font_size = size;
+        }
         self
     }
     pub fn menu_trigger(mut self, value: MenuTrigger) -> Self {
@@ -861,7 +1001,7 @@ impl MenuItem {
 impl RenderOnce for MenuItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
-        let metrics = MenuStyle::default().metrics();
+        let metrics = themed_metrics(&theme, None);
         let window_active = window.is_window_active() || !cfg!(target_os = "macos");
         let brand = if window_active {
             theme.colors().brand
@@ -1018,8 +1158,10 @@ fn overflow_at(widths: &[Pixels], available: Pixels, more: Pixels) -> usize {
 impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.unwrap_or_else(|| "el-menu".into());
-        let options = Rc::new(self.options);
         let theme = Theme::current(cx);
+        let mut options = self.options;
+        options.metrics = options.resolve_metrics(&theme);
+        let options = Rc::new(options);
         let font = theme.resolved_font(cx);
         let state = self
             .state
@@ -1832,6 +1974,7 @@ impl Frame {
         } else {
             self.theme.colors().inactive_on_accent
         };
+        let hover_group: SharedString = format!("\u{3}menu-row-{key}").into();
         let mut row = div()
             .id(key.clone())
             .role(gpui::Role::MenuItem)
@@ -1874,11 +2017,24 @@ impl Frame {
                 |el, color| el.bg(color),
             )
             .when(top, |el| {
-                el.border_b_2().border_color(if selected {
-                    self.options.active.unwrap_or(brand)
-                } else {
-                    gpui::transparent_black()
-                })
+                el.group(hover_group.clone())
+                    .relative()
+                    .when(selected, |el| {
+                        el.child(
+                            div()
+                                .debug_selector(|| "menu-active-underline".into())
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(2.))
+                                .bg(self.options.active.unwrap_or(brand))
+                                // The inset hover fill is rounded; hiding the
+                                // underline while hovered keeps the bottom
+                                // corners visible on macOS.
+                                .group_hover(hover_group.clone(), |style| style.opacity(0.)),
+                        )
+                    })
             });
         if let Some(icon) = &node.icon {
             row = row.child(
@@ -1948,6 +2104,7 @@ impl Frame {
         }
         let hover: Hsla = match metrics.hover {
             HoverFill::PrimaryLight => rgb(self.theme.tint(brand_u32, 9)).into(),
+            HoverFill::Brand => self.theme.colors().brand,
             HoverFill::FillLight => rgb(self.theme.fill(crate::theme::Fill::Light)).into(),
             HoverFill::Custom(color) => color,
         };
@@ -2506,10 +2663,12 @@ mod tests {
             assert!(s.is_open("theme"), "a grandchild popup opens beside it");
             assert!(s.popup_bounds.contains_key("settings"));
             assert!(s.popup_bounds.contains_key("theme"));
-            // Branch rows fill the popup so the chevron sits at the right edge.
+            // Branch rows fill the popup minus the shared hover inset, so the
+            // chevron sits at the right edge and hover corners stay rounded.
+            let inset = popup_list_metrics(&Theme::current(cx)).item_inset;
             assert_eq!(
-                s.bounds["theme"].size.width,
-                s.popup_bounds["settings"].size.width
+                s.popup_bounds["settings"].size.width - s.bounds["theme"].size.width,
+                px(2. * inset)
             );
         });
         let dark = view.update(|_, cx| state.read(cx).bounds["dark"].center());
@@ -2729,5 +2888,128 @@ mod tests {
         let accent = rgb(0x123456);
         let menu = el_menu().active_background(accent);
         assert_eq!(menu.options.active_bg, Some(accent.into()));
+    }
+    #[test]
+    fn platform_metrics_and_theme_menu_overrides_resolve_together() {
+        let mac = Theme::light().preset(PlatformPreset::MacOs);
+        let metrics = themed_metrics(&mac, None);
+        assert_eq!(metrics.item_radius, 8.);
+        assert_eq!(metrics.popup_radius, 12.);
+        assert_eq!(metrics.popup_padding, 4.);
+        assert_eq!(metrics.popup_padding_x, 8.);
+
+        let overridden = mac.menu(crate::MenuOverrides {
+            popup_padding_x: Some(12.),
+            popup_padding_y: Some(8.),
+            popup_radius: Some(16.),
+            item_radius: Some(4.),
+            item_inset: Some(8.),
+            padding_x: Some(12.),
+            font_size: Some(14.),
+        });
+        let metrics = themed_metrics(&overridden, None);
+        assert_eq!(metrics.popup_padding_x, 12.);
+        assert_eq!(metrics.popup_padding, 8.);
+        assert_eq!(metrics.popup_radius, 16.);
+        assert_eq!(metrics.item_radius, 4.);
+        assert_eq!(metrics.item_inset, 8.);
+        assert_eq!(metrics.padding_x, 12.);
+        assert_eq!(metrics.font_size, 14.);
+    }
+
+    #[test]
+    fn popup_list_metrics_match_menu_preset_and_overrides() {
+        let mac = Theme::light().preset(PlatformPreset::MacOs);
+        let popup = popup_list_metrics(&mac);
+        assert_eq!(popup.item_inset, 4.);
+        assert_eq!(popup.item_radius, 8.);
+        assert_eq!(popup.item_padding_x, 8.);
+        assert_eq!(popup.popup_padding, 4.);
+
+        let overridden = mac.menu(crate::MenuOverrides {
+            popup_padding_y: Some(8.),
+            item_radius: Some(4.),
+            item_inset: Some(8.),
+            padding_x: Some(12.),
+            ..Default::default()
+        });
+        let popup = popup_list_metrics(&overridden);
+        assert_eq!(popup.item_inset, 8.);
+        assert_eq!(popup.item_radius, 4.);
+        assert_eq!(popup.item_padding_x, 12.);
+        assert_eq!(popup.popup_padding, 8.);
+    }
+
+    #[test]
+    fn platform_popup_rows_stay_inside_rounded_panels() {
+        for preset in [
+            PlatformPreset::MacOs,
+            PlatformPreset::Windows,
+            PlatformPreset::LinuxKde,
+            PlatformPreset::LinuxGnome,
+        ] {
+            let theme = Theme::light().preset(preset);
+            let popup = popup_list_metrics(&theme);
+            assert!(
+                popup.item_inset > 0. && popup.item_radius > 0.,
+                "{preset:?} popup rows need inset rounded hovers inside rounded panels"
+            );
+        }
+        let kde = popup_list_metrics(&Theme::light().preset(PlatformPreset::LinuxKde));
+        assert_eq!(kde.item_inset, 4.);
+        assert_eq!(kde.item_radius, 4.);
+        assert_eq!(kde.popup_padding, 4.);
+    }
+
+    #[gpui::test]
+    fn selected_horizontal_underline_hides_while_row_is_hovered(cx: &mut gpui::TestAppContext) {
+        struct Horizontal {
+            state: Entity<MenuState>,
+        }
+        impl gpui::Render for Horizontal {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_menu()
+                        .id("menu-hover-underline")
+                        .state(&self.state)
+                        .mode(MenuMode::Horizontal)
+                        .default_active("home")
+                        .hover_color(rgb(0x123456))
+                        .entry(el_menu_item("home", "Home"))
+                        .entry(el_menu_item("docs", "Docs")),
+                )
+            }
+        }
+        let state = cx.update(|cx| cx.new(|_| MenuState::default()));
+        let (_, view) = cx.add_window_view({
+            let state = state.clone();
+            move |_, _| Horizontal { state }
+        });
+        view.simulate_resize(gpui::size(px(600.), px(120.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_mouse_move(point(px(500.), px(100.)), None, gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let underline_color =
+            view.update(|_, cx| gpui::solid_background(Theme::current(cx).colors().brand));
+        let underline_count = |view: &mut gpui::VisualTestContext| {
+            let color = underline_color;
+            view.update(|window, _| {
+                window
+                    .painted_quads()
+                    .iter()
+                    .filter(|quad| quad.background == color)
+                    .count()
+            })
+        };
+        assert!(view.debug_bounds("menu-active-underline").is_some());
+        assert_eq!(underline_count(view), 1);
+        let home = view.update(|_, cx| state.read(cx).bounds["home"].center());
+        view.simulate_mouse_move(home, None, gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            underline_count(view),
+            0,
+            "the hover fill replaces the active underline"
+        );
     }
 }
