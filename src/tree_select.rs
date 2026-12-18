@@ -396,6 +396,7 @@ fn selected_values(value: &TreeSelectValue) -> Vec<&SharedString> {
 #[must_use]
 pub struct TreeSelect {
     scrollbar_always: bool,
+    max_height: Option<f32>,
     id: ElementId,
     value: TreeSelectValue,
     options: Vec<CascaderOption>,
@@ -427,6 +428,7 @@ impl Default for TreeSelect {
     fn default() -> Self {
         Self {
             scrollbar_always: false,
+            max_height: None,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             value: TreeSelectValue::default(),
             options: Vec::new(),
@@ -454,6 +456,18 @@ impl TreeSelect {
     crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Caps the popup height in logical pixels; overflowing nodes scroll
+    /// inside an internal scrollbar. Unset uses the available window height.
+    /// Values are always clamped to the window viewport.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(if height.is_finite() {
+            height.max(0.)
+        } else {
+            0.
+        });
+        self
     }
 
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
@@ -611,6 +625,7 @@ impl RenderOnce for TreeSelect {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let TreeSelect {
             scrollbar_always,
+            max_height,
             id,
             value,
             options,
@@ -767,7 +782,10 @@ impl RenderOnce for TreeSelect {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let max_h = px(300.).min((viewport.height - px(8.)).max(px(96.)));
+            let viewport_limit = (viewport.height - px(8.)).max(px(0.));
+            let max_h = max_height
+                .map(|height| px(height).min(viewport_limit))
+                .unwrap_or(viewport_limit);
             let rows = state.read(cx).rows();
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
@@ -1248,5 +1266,71 @@ mod tests {
         assert!(!seen.borrow().is_empty());
         assert!(seen.borrow().iter().all(|value| value.as_ref() == "v9999"));
         assert!(painted.get() < 20, "{}", painted.get());
+    }
+
+    #[test]
+    fn max_height_is_configurable() {
+        let tree = el_tree_select().max_height(160.);
+        assert_eq!(tree.max_height, Some(160.));
+        assert_eq!(el_tree_select().max_height(-4.).max_height, Some(0.));
+        assert_eq!(el_tree_select().max_height(f32::NAN).max_height, Some(0.));
+    }
+
+    #[gpui::test]
+    fn max_height_and_window_cap_the_tree_popup(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            max_height: Option<f32>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mut tree = el_tree_select()
+                    .id("height-tree")
+                    .options((0..40).map(|index| {
+                        CascaderOption::new(format!("v{index}"), format!("Option {index}"))
+                    }));
+                if let Some(height) = self.max_height {
+                    tree = tree.max_height(height);
+                }
+                div().p(px(20.)).w(px(240.)).child(tree)
+            }
+        }
+        let (_, capped) = cx.add_window_view(|_, _| Harness {
+            max_height: Some(120.),
+        });
+        capped.simulate_resize(gpui::size(px(800.), px(600.)));
+        capped.update(|window, cx| window.draw(cx).clear(cx));
+        capped.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        capped.update(|window, cx| window.draw(cx).clear(cx));
+        capped.run_until_parked();
+        capped.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = capped
+            .debug_bounds("tree-select-panel")
+            .expect("tree select panel");
+        assert!(
+            panel.size.height <= px(122.),
+            "configured max_height should cap the tree panel, got {}",
+            panel.size.height
+        );
+
+        let (_, window_capped) = cx.add_window_view(|_, _| Harness { max_height: None });
+        window_capped.simulate_resize(gpui::size(px(800.), px(220.)));
+        window_capped.update(|window, cx| window.draw(cx).clear(cx));
+        window_capped.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        window_capped.update(|window, cx| window.draw(cx).clear(cx));
+        window_capped.run_until_parked();
+        window_capped.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = window_capped
+            .debug_bounds("tree-select-panel")
+            .expect("tree select panel");
+        assert!(
+            panel.size.height <= px(214.),
+            "unset max_height should clamp to the 220px window, got {}",
+            panel.size.height
+        );
+        assert!(
+            panel.size.height >= px(160.),
+            "the window cap should still allow a usable panel, got {}",
+            panel.size.height
+        );
     }
 }

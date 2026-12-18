@@ -507,6 +507,11 @@ impl RenderOnce for Dropdown {
             }
         }
         let theme = Theme::current(cx);
+        let viewport_limit = (window.viewport_size().height - px(16.)).max(px(0.));
+        let menu_max_height = self
+            .max_height
+            .map(|height| px(height).min(viewport_limit))
+            .unwrap_or(viewport_limit);
         let popup_metrics = crate::menu::popup_list_metrics(&theme);
         // Hovered rows use the configured primary fill and white ink, matching
         // the select panel and the app's native menu popovers.
@@ -547,11 +552,9 @@ impl RenderOnce for Dropdown {
             .flex()
             .flex_col()
             .py(px(popup_metrics.popup_padding))
-            .when_some(self.max_height, |el, height| {
-                el.max_h(px(height))
-                    .overflow_y_scroll()
-                    .track_scroll(&state.read(cx).scroll)
-            })
+            .max_h(menu_max_height)
+            .overflow_y_scroll()
+            .track_scroll(&state.read(cx).scroll)
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .when_some(menu_focus, |el, focus| {
                 el.track_focus(&focus).tab_stop(false)
@@ -704,16 +707,12 @@ impl RenderOnce for Dropdown {
             });
             menu = menu.child(row);
         }
-        let menu = if self.max_height.is_some() {
-            crate::el_scrollbar()
-                .id((self.id.clone(), "menu-scrollbar"))
-                .axis(gpui::Axis::Vertical)
-                .always(self.scrollbar_always)
-                .decorate(menu, state.read(cx).scroll.clone())
-                .into_any_element()
-        } else {
-            menu.into_any_element()
-        };
+        let menu = crate::el_scrollbar()
+            .id((self.id.clone(), "menu-scrollbar"))
+            .axis(gpui::Axis::Vertical)
+            .always(self.scrollbar_always)
+            .decorate(menu, state.read(cx).scroll.clone())
+            .into_any_element();
         let visible_handler = self.onvisible_change.clone();
         let tooltip = Tooltip::new()
             .multiline_radius()

@@ -542,6 +542,7 @@ fn selection_paths(selection: &CascaderSelection) -> Vec<&Vec<SharedString>> {
 #[must_use]
 pub struct Cascader {
     scrollbar_always: bool,
+    max_height: Option<f32>,
     id: ElementId,
     selection: CascaderSelection,
     options: Vec<CascaderOption>,
@@ -578,6 +579,7 @@ impl Default for Cascader {
     fn default() -> Self {
         Self {
             scrollbar_always: false,
+            max_height: None,
             id: ElementId::CodeLocation(*std::panic::Location::caller()),
             selection: CascaderSelection::default(),
             options: Vec::new(),
@@ -610,6 +612,19 @@ impl Cascader {
     crate::scrollbar::scrollbar_always_setter!(scrollbar_always);
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Caps the cascader column and filter-result height in logical pixels;
+    /// overflowing content scrolls inside internal scrollbars. Unset uses the
+    /// available window height. Values are always clamped to the window
+    /// viewport.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(if height.is_finite() {
+            height.max(0.)
+        } else {
+            0.
+        });
+        self
     }
 
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
@@ -798,6 +813,7 @@ impl RenderOnce for Cascader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Cascader {
             scrollbar_always,
+            max_height,
             id,
             selection,
             options,
@@ -972,7 +988,11 @@ impl RenderOnce for Cascader {
             });
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let column_h = px(274.).min((viewport.height - px(40.)).max(px(96.)));
+            let viewport_limit = (viewport.height - px(16.)).max(px(0.));
+            let list_max_height = max_height
+                .map(|height| px(height).min(viewport_limit))
+                .unwrap_or(viewport_limit);
+            let column_h = list_max_height;
             let mut panel = div()
                 .id(ElementId::NamedChild(Arc::new(id.clone()), "panel".into()))
                 .debug_selector(|| "cascader-panel".into())
@@ -1169,7 +1189,6 @@ impl RenderOnce for Cascader {
                     ))
                     .role(gpui::Role::ListBox)
                     .w(px(280.))
-                    .max_h(px(274.))
                     .py(px(popup_metrics.popup_padding));
                 for (index, path) in paths.into_iter().enumerate() {
                     let labels = path_labels(&path, &options).join(separator.as_ref());
@@ -1216,7 +1235,7 @@ impl RenderOnce for Cascader {
                             .always(scrollbar_always)
                             .axis(gpui::Axis::Vertical)
                             .keyboard(false)
-                            .max_height(274.)
+                            .max_height(f32::from(list_max_height))
                             .child(list),
                     ),
                 );
@@ -1648,5 +1667,72 @@ mod tests {
             painted.get()
         );
         assert!(seen.borrow().iter().any(|value| value.as_ref() == "v9999"));
+    }
+
+    #[test]
+    fn max_height_is_configurable() {
+        let cascader = el_cascader().max_height(160.);
+        assert_eq!(cascader.max_height, Some(160.));
+        assert_eq!(el_cascader().max_height(-4.).max_height, Some(0.));
+        assert_eq!(el_cascader().max_height(f32::NAN).max_height, Some(0.));
+    }
+
+    #[gpui::test]
+    fn max_height_and_window_cap_the_cascader_panel(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            max_height: Option<f32>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let mut cascader =
+                    el_cascader()
+                        .id("height-cascader")
+                        .options((0..40).map(|index| {
+                            CascaderOption::new(format!("v{index}"), format!("Option {index}"))
+                        }));
+                if let Some(height) = self.max_height {
+                    cascader = cascader.max_height(height);
+                }
+                div().p(px(20.)).w(px(240.)).child(cascader)
+            }
+        }
+        let (_, capped) = cx.add_window_view(|_, _| Harness {
+            max_height: Some(120.),
+        });
+        capped.simulate_resize(gpui::size(px(800.), px(600.)));
+        capped.update(|window, cx| window.draw(cx).clear(cx));
+        capped.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        capped.update(|window, cx| window.draw(cx).clear(cx));
+        capped.run_until_parked();
+        capped.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = capped
+            .debug_bounds("cascader-panel")
+            .expect("cascader panel");
+        assert!(
+            panel.size.height <= px(122.),
+            "configured max_height should cap the cascader columns, got {}",
+            panel.size.height
+        );
+
+        let (_, window_capped) = cx.add_window_view(|_, _| Harness { max_height: None });
+        window_capped.simulate_resize(gpui::size(px(800.), px(220.)));
+        window_capped.update(|window, cx| window.draw(cx).clear(cx));
+        window_capped.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        window_capped.update(|window, cx| window.draw(cx).clear(cx));
+        window_capped.run_until_parked();
+        window_capped.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = window_capped
+            .debug_bounds("cascader-panel")
+            .expect("cascader panel");
+        assert!(
+            panel.size.height <= px(208.),
+            "unset max_height should clamp to the 220px window, got {}",
+            panel.size.height
+        );
+        assert!(
+            panel.size.height >= px(150.),
+            "the window cap should still allow a usable panel, got {}",
+            panel.size.height
+        );
     }
 }

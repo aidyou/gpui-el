@@ -3,7 +3,8 @@
 //! Follows `select.md`, `select.vue`, `option.vue`, `useSelect.ts`, and Theme
 //! Chalk `select.scss`/`option.scss`: a 100%-width field, 32/40/24 px sizes,
 //! filterable text, single and multiple selection, clearable values, disabled
-//! options, a 274 px popup, and keyboard navigation. The field reuses
+//! options, a configurable popup height capped by the window, and keyboard
+//! navigation. The field reuses
 //! [`Input`] so filtering keeps native caret, clipboard, and IME behavior.
 //!
 //! Native differences: multiple selections render as removable tag chips in
@@ -687,6 +688,7 @@ pub struct Select {
     size: InputSize,
     radius: Option<InputRadius>,
     popup_radius: Option<f32>,
+    max_height: Option<f32>,
     disabled: bool,
     clearable: bool,
     filterable: bool,
@@ -739,6 +741,7 @@ impl Default for Select {
             size: InputSize::Default,
             radius: None,
             popup_radius: None,
+            max_height: None,
             disabled: false,
             clearable: false,
             filterable: false,
@@ -866,6 +869,18 @@ impl Select {
     pub fn popup_radius(mut self, radius: f32) -> Self {
         self.popup_radius = Some(if radius.is_finite() {
             radius.max(0.)
+        } else {
+            0.
+        });
+        self
+    }
+
+    /// Caps the popup height in logical pixels; overflowing options scroll
+    /// inside the popup. Unset uses the available window height; values are
+    /// always clamped to the window viewport. Non-finite values become zero.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(if height.is_finite() {
+            height.max(0.)
         } else {
             0.
         });
@@ -1075,6 +1090,7 @@ impl RenderOnce for Select {
             size,
             radius,
             popup_radius,
+            max_height,
             disabled,
             clearable,
             filterable,
@@ -1490,7 +1506,10 @@ impl RenderOnce for Select {
 
         if open && let Some(target) = state.read(cx).bounds {
             let viewport = window.viewport_size();
-            let max_h = px(274.).min((viewport.height - px(8.)).max(px(64.)));
+            let viewport_limit = (viewport.height - px(8.)).max(px(0.));
+            let max_h = max_height
+                .map(|height| px(height).min(viewport_limit))
+                .unwrap_or(viewport_limit);
             // The panel starts at the field width and may grow for longer
             // option labels, but never spills past the window edge.
             let popup_min_width = target.size.width;
@@ -1910,6 +1929,100 @@ impl gpui::Render for SelectHint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_height_defaults_to_the_panel_cap_and_is_configurable() {
+        assert_eq!(el_select().max_height, None);
+        assert_eq!(el_select().max_height(160.).max_height, Some(160.));
+        assert_eq!(el_select().max_height(-1.).max_height, Some(0.));
+    }
+
+    #[gpui::test]
+    fn max_height_caps_the_select_popup(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).w(px(240.)).child(
+                    el_select()
+                        .id("max-height-select")
+                        .state(self.state.clone())
+                        .max_height(120.)
+                        .options((0..10).map(|index| {
+                            SelectOption::new(format!("v{index}"), format!("Option {index}"))
+                        })),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| SelectState::default()),
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let target = view
+            .update(|_, cx| cx.read_entity(&state, |state, _| state.bounds))
+            .expect("select bounds");
+        view.simulate_click(target.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("select-popup").expect("select popup");
+        assert!(
+            popup.size.height <= px(120.),
+            "popup {} should respect the configured 120px cap",
+            popup.size.height
+        );
+        assert!(
+            popup.size.height >= px(100.),
+            "popup {} should remain usable near the cap",
+            popup.size.height
+        );
+    }
+
+    #[gpui::test]
+    fn unset_select_max_height_stays_within_the_window(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().p(px(20.)).w(px(240.)).child(
+                    el_select()
+                        .id("window-cap-select")
+                        .state(self.state.clone())
+                        .options((0..20).map(|index| {
+                            SelectOption::new(format!("v{index}"), format!("Option {index}"))
+                        })),
+                )
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| Harness {
+            state: cx.new(|_| SelectState::default()),
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        view.simulate_resize(gpui::size(px(800.), px(220.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let target = view
+            .update(|_, cx| cx.read_entity(&state, |state, _| state.bounds))
+            .expect("select bounds");
+        view.simulate_click(target.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("select-popup").expect("select popup");
+        assert!(
+            popup.size.height <= px(212.),
+            "unset max_height should clamp to the 220px window minus the 8px margin, got {}",
+            popup.size.height
+        );
+        assert!(
+            popup.size.height >= px(160.),
+            "the viewport cap should still allow a usable list, got {}",
+            popup.size.height
+        );
+    }
 
     #[test]
     fn active_color_role_is_optional() {

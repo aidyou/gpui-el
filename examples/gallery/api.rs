@@ -2259,6 +2259,12 @@ const SELECT: &[Row] = &[
         "添加字段前后缀与下拉列表页眉/页脚。",
     ),
     (
+        "max_height",
+        "f32 · unset",
+        "Cap the dropdown height in logical pixels and scroll overflowing options; unset uses the window height, and configured values are clamped to the window viewport.",
+        "限制下拉列表最大高度（逻辑像素），超出时滚动选项；不设置时使用窗口高度，设置值同样受窗口可视区限制。",
+    ),
+    (
         "loading_text, no_data_text, no_match_text",
         "SharedString · locale",
         "Override the built-in loading, empty, and no-match messages.",
@@ -2812,6 +2818,12 @@ const CASCADER: &[Row] = &[
         "Add content above and below the cascader columns.",
         "在级联列上方与下方添加内容。",
     ),
+    (
+        "max_height",
+        "f32 · unset",
+        "Cap the column and filter-result height in logical pixels and scroll overflow internally; unset uses the window height and configured values are clamped to the viewport.",
+        "限制级联列与过滤结果最大高度（逻辑像素），超出时内部滚动；不设置时使用窗口高度，设置值同样受窗口可视区限制。",
+    ),
 ];
 const CASCADER_EVENTS: &[Row] = &[
     (
@@ -2893,6 +2905,12 @@ const TREE_SELECT: &[Row] = &[
         "SharedString · locale / unset",
         "Set the empty-state hint and accessible field name.",
         "设置空态提示与字段无障碍名称。",
+    ),
+    (
+        "max_height",
+        "f32 · unset",
+        "Cap the popup height in logical pixels and scroll overflow internally; unset uses the window height and configured values are clamped to the viewport.",
+        "限制弹出面板最大高度（逻辑像素），超出时内部滚动；不设置时使用窗口高度，设置值同样受窗口可视区限制。",
     ),
 ];
 const TREE_SELECT_EVENTS: &[Row] = &[
@@ -4479,6 +4497,12 @@ const POPOVER: &[Row] = &[
         "SharedString / IntoElement / f32 · 150",
         "Set the title, rich body, and minimum width.",
         "设置标题、富正文与最小宽度。",
+    ),
+    (
+        "max_height",
+        "f32 · unset",
+        "Cap the content height in logical pixels and scroll taller content inside an internal scrollbar; unset is bounded only by the window height.",
+        "限制内容最大高度（逻辑像素），超出时通过内部滚动条滚动；不设置时仅受窗口高度约束。",
     ),
     (
         "placement, effect, trigger, visible, disabled",

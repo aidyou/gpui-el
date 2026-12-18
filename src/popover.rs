@@ -2,7 +2,9 @@
 //!
 //! Follows `popover.md`, `components/popover/src`, and Theme Chalk
 //! `popover.scss`: a light, titled 150 px popup built on the native Tooltip
-//! positioning and interaction model.
+//! positioning and interaction model. An optional `max_height` caps rich body
+//! content and scrolls overflow inside an internal scrollbar; unset content
+//! still stays within the window height.
 
 use std::{rc::Rc, time::Duration};
 
@@ -28,6 +30,7 @@ pub struct Popover {
     title: Option<SharedString>,
     content: AnyElement,
     width: Option<f32>,
+    max_height: Option<f32>,
     placement: PopupPlacement,
     effect: TooltipEffect,
     trigger: TooltipTrigger,
@@ -59,6 +62,7 @@ impl Default for Popover {
             title: None,
             content: String::new().into_any_element(),
             width: None,
+            max_height: None,
             placement: PopupPlacement::Bottom,
             effect: TooltipEffect::Light,
             trigger: TooltipTrigger::Click,
@@ -107,6 +111,18 @@ impl Popover {
     /// this call the content sizes itself between 180 and 320 px.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width.max(150.));
+        self
+    }
+
+    /// Caps the popover content height in logical pixels and enables internal
+    /// vertical scrolling with [`crate::Scrollbar`]. Unset leaves the content
+    /// unbounded. Non-finite values become zero.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(if height.is_finite() {
+            height.max(0.)
+        } else {
+            0.
+        });
         self
     }
 
@@ -201,6 +217,18 @@ impl RenderOnce for Popover {
             .read(cx)
             .clone();
         let auto_width = self.width.is_none();
+        let viewport = window.viewport_size();
+        let has_title = self.title.as_ref().is_some_and(|title| !title.is_empty());
+        // Keep the whole popup inside the window: 16 LP window margin, 12 LP
+        // padding per side, a hairline border, and one 16 LP title line + 12 LP
+        // gap when present.
+        let body_viewport_limit =
+            (viewport.height - px(16.) - px(26.) - px(if has_title { 28. } else { 0. }))
+                .max(px(0.));
+        let body_max_height = self
+            .max_height
+            .map(|height| px(height).min(body_viewport_limit))
+            .unwrap_or(body_viewport_limit);
         let mut content = div()
             .flex()
             .flex_col()
@@ -216,10 +244,20 @@ impl RenderOnce for Popover {
                     .line_height(px(16.))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(theme.primary_text()))
+                    .whitespace_nowrap()
+                    .truncate()
                     .child(title),
             );
         }
-        content = content.child(self.content);
+        let body = crate::el_scrollbar()
+            .id((self.id.clone(), "content-scrollbar"))
+            .viewport_debug("popover-content")
+            .axis(gpui::Axis::Vertical)
+            .keyboard(false)
+            .max_height(f32::from(body_max_height))
+            .child(self.content)
+            .into_any_element();
+        content = content.child(body);
         let mut tooltip = Tooltip::new()
             .multiline_radius()
             .id(self.id)
@@ -282,6 +320,144 @@ mod tests {
             Popover::default().width(120.).width,
             Some(150.),
             "explicit width keeps the 150 px minimum"
+        );
+    }
+
+    #[test]
+    fn max_height_defaults_to_unbounded_and_accepts_a_pixel_cap() {
+        assert_eq!(Popover::default().max_height, None);
+        assert_eq!(Popover::default().max_height(160.).max_height, Some(160.));
+        assert_eq!(Popover::default().max_height(-20.).max_height, Some(0.));
+    }
+
+    #[gpui::test]
+    fn max_height_wraps_tall_content_in_an_internal_scrollbar(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_popover()
+                        .id("popover-max-height")
+                        .trigger(TooltipTrigger::Click)
+                        .title("Details")
+                        .width(240.)
+                        .max_height(120.)
+                        .content(
+                            div()
+                                .debug_selector(|| "popover-tall".into())
+                                .w_full()
+                                .h(px(360.))
+                                .child("Tall body"),
+                        )
+                        .child(crate::el_button().label("Open")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("tooltip-popup").expect("popover popup");
+        let viewport = view
+            .debug_bounds("popover-content")
+            .expect("scrollable popover content");
+        let tall = view.debug_bounds("popover-tall").expect("tall content");
+        assert_eq!(viewport.size.height, px(120.));
+        assert!(tall.size.height >= px(360.));
+        assert!(popup.size.height < px(360.));
+        assert!(tall.right() <= popup.right() + px(1.));
+
+        let before = tall.origin.y;
+        view.simulate_event(gpui::ScrollEvent {
+            position: viewport.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-80.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let after = view
+            .debug_bounds("popover-tall")
+            .expect("scrolled tall content");
+        assert!(
+            after.origin.y < before,
+            "the internal scrollbar should scroll tall popover content"
+        );
+    }
+
+    #[gpui::test]
+    fn without_max_height_tall_content_stays_unbounded(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_popover()
+                        .id("popover-unbounded")
+                        .trigger(TooltipTrigger::Click)
+                        .content(div().w_full().h(px(360.)).child("Tall body"))
+                        .child(crate::el_button().label("Open")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("tooltip-popup").expect("popover popup");
+        assert!(popup.size.height >= px(360.));
+        let viewport = view
+            .debug_bounds("popover-content")
+            .expect("scrollable popover content");
+        assert_eq!(
+            viewport.size.height,
+            px(360.),
+            "unset max_height should not impose a fixed cap before the window limit"
+        );
+    }
+
+    #[gpui::test]
+    fn popover_height_is_clamped_to_the_window(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    el_popover()
+                        .id("popover-window-cap")
+                        .trigger(TooltipTrigger::Click)
+                        .content(div().w_full().h(px(360.)).child("Tall body"))
+                        .child(crate::el_button().label("Open")),
+                )
+            }
+        }
+        let (_, view) = cx.add_window_view(|_, _| Harness);
+        view.simulate_resize(gpui::size(px(800.), px(240.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let trigger = view.debug_bounds("tooltip-root").expect("popover trigger");
+        view.simulate_click(trigger.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let popup = view.debug_bounds("tooltip-popup").expect("popover popup");
+        let viewport = view
+            .debug_bounds("popover-content")
+            .expect("scrollable popover content");
+        assert!(
+            popup.size.height <= px(240.),
+            "popup {} should not exceed the 240px window height",
+            popup.size.height
+        );
+        assert!(
+            viewport.size.height < px(360.),
+            "tall content must be clamped inside the window"
         );
     }
 
