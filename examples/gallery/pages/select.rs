@@ -16,6 +16,7 @@ pub(crate) struct State {
     grouped: Option<SharedString>,
     created: Option<SharedString>,
     multiple: Vec<SharedString>,
+    multiple_filterable: Vec<SharedString>,
     clearable: Option<SharedString>,
     sized: Option<SharedString>,
     disabled: Option<SharedString>,
@@ -30,6 +31,7 @@ impl Default for State {
             grouped: Some("daily".into()),
             created: Some("daily".into()),
             multiple: vec!["daily".into(), "once".into()],
+            multiple_filterable: vec!["daily".into(), "interval".into()],
             clearable: Some("daily".into()),
             sized: Some("default".into()),
             disabled: Some("once".into()),
@@ -215,6 +217,37 @@ impl Gallery {
                     ),
             ),
         );
+        let multiple_filterable = row().child(
+            div()
+                .w(px(320.))
+                .max_w_full()
+                .debug_selector(|| "select-multiple-filterable".into())
+                .child(
+                    el_select()
+                        .id("select-multiple-filterable")
+                        .multiple(true)
+                        .filterable(true)
+                        .clearable(true)
+                        .values(self.select.multiple_filterable.clone())
+                        .options(options([
+                            ("daily", s.select_daily.as_str()),
+                            ("interval", s.select_interval.as_str()),
+                            ("once", s.select_once.as_str()),
+                            ("weekdays", s.select_weekdays.as_str()),
+                        ]))
+                        .onchange({
+                            let view = view.clone();
+                            move |value, _, cx| {
+                                if let SelectValue::Multiple(values) = value {
+                                    view.update(cx, |this, cx| {
+                                        this.select.multiple_filterable = values;
+                                        cx.notify();
+                                    });
+                                }
+                            }
+                        }),
+                ),
+        );
         let clearable = row().child(
             div().w(px(240.)).max_w_full().child(
                 field(2, "select-clearable".into(), self.select.clearable.clone())
@@ -338,6 +371,15 @@ impl Gallery {
                 &s.select_multiple,
                 || "el_select().multiple(true).multiple_limit(3);".into(),
                 multiple.into_any_element(),
+            ))
+            .child(self.section(
+                cx,
+                "select-multiple-filterable",
+                &s.select_multiple_filterable,
+                || "el_select().multiple(true).filterable(true).clearable(true)
+    .values(tags)
+    .options([\n        SelectOption::new(\"daily\", \"Daily\"),\n        SelectOption::new(\"interval\", \"Interval\"),\n    ]);".into(),
+                multiple_filterable.into_any_element(),
             ))
             .child(self.section(
                 cx,

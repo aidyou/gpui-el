@@ -566,6 +566,7 @@ select_create: Create new options
 select_group_one: Group One
 select_group_two: Group Two
 select_multiple: Multiple selection
+select_multiple_filterable: Filterable multiple selection
 select_clearable: Clearable and value on clear
 select_sizes: Sizes
 select_disabled: Disabled option and disabled select

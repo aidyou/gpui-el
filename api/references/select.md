@@ -85,7 +85,7 @@ not apply the removal again in `onremove`.
 | `allow_create` | `bool` · `false` | Turns a filtered query into a new option. Requires `filterable(true)`. |
 | `default_first_option` | `bool` · `false` | Highlights the first matching row when the query changes. |
 | `loading`, `loading_text` | `bool` / text | Popup loading row. |
-| `reserve_keyword` | `bool` · `true` | When false, a multiple selection clears the filter query after picking. |
+| `reserve_keyword` | `bool` · `false` | When true, a multiple selection keeps the filter query after picking instead of clearing it. |
 | `value_on_clear` | `Option<SharedString>` | Single-mode value committed by clear (ignored in multiple mode); default `None`. |
 | `placeholder`, `accessibility_label` | `SharedString` | Empty hint and accessible name. |
 | `active_color` | `Hsla` | Selected/active option color. |
@@ -115,8 +115,9 @@ not apply the removal again in `onremove`.
   multiple mode. Feeding a `Single` value into a multiple select (or the
   reverse) selects nothing useful; keep the mode and builder aligned.
 - Multiple selections render as removable tags for the first three values, then
-  a `+N` count. While filtering, the query replaces the chips. Backspace removes
-  the last enabled selection and emits both `onchange` and `onremove`.
+  a `+N` count. A non-empty filter query replaces the chips; with an empty query
+  the chips stay visible while opened or focused. Backspace removes the last
+  enabled selection and emits both `onchange` and `onremove`.
 - Clearing a multiple select keeps selected values whose options are disabled,
   because those values cannot be removed from the UI.
 - On macOS the field suffix uses the bundled `caret-up-down` glyph instead of
@@ -128,6 +129,11 @@ not apply the removal again in `onremove`.
 - `filter_method` and `remote` are caller-driven and only apply with
   `filterable(true)`: update `.options()` in response. Imperative focus/blur
   exposes are not mapped.
+- A single or multiple filterable selection clears the filter query
+  immediately, so the selected label or tags replace the typed filter text in
+  the field even while it still has focus. Set `reserve_keyword(true)` to keep
+  the query after multiple picks. The caret moves to the end of the displayed
+  value after a selection.
 - GPUI 0.1.19 lacks an accesskit disabled state, so disabled options and the
   multiple limit have no dedicated screen-reader attribute.
 

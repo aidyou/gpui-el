@@ -1922,6 +1922,35 @@ fn caret_blink(
     entity.read(cx).caret_blink_visible.get()
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static RENDERED_INPUTS: RefCell<Vec<(ElementId, gpui::Entity<InputState>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn record_rendered_input(id: ElementId, state: gpui::Entity<InputState>) {
+    RENDERED_INPUTS.with(|states| {
+        let mut states = states.borrow_mut();
+        if let Some((_, existing)) = states.iter_mut().find(|(key, _)| *key == id) {
+            *existing = state;
+        } else {
+            states.push((id, state));
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn rendered_input_state(id: &ElementId) -> Option<gpui::Entity<InputState>> {
+    RENDERED_INPUTS.with(|states| {
+        states
+            .borrow()
+            .iter()
+            .find(|(key, _)| key == id)
+            .map(|(_, state)| state.clone())
+    })
+}
+
 impl RenderOnce for Input {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let locale = crate::Locale::current(cx);
@@ -1982,6 +2011,9 @@ impl RenderOnce for Input {
         let external_state = supplied_state.is_some();
         let state = supplied_state
             .unwrap_or_else(|| window.use_keyed_state(id.clone(), cx, InputState::new));
+        #[cfg(test)]
+        record_rendered_input(id.clone(), state.clone());
+        let previous_value = state.read(cx).props.borrow().value.clone();
         let edit_menu_id = ElementId::NamedChild(Arc::new(id.clone()), "edit-menu".into());
         if autofocus && !disabled && !state.read(cx).autofocused {
             state.update(cx, |state, _| state.autofocused = true);
@@ -2038,6 +2070,13 @@ impl RenderOnce for Input {
         } else {
             prop_value.clone()
         };
+        if !external_state && state.read(cx).marked.is_none() && value != previous_value {
+            let end = value.len();
+            state.update(cx, |state, _| {
+                state.caret = end;
+                state.anchor = end;
+            });
+        }
         let placeholder = if placeholder.is_empty() {
             state.read(cx).placeholder.clone()
         } else {

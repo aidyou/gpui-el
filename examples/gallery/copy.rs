@@ -516,6 +516,7 @@ copy_fields!(
     select_group_one,
     select_group_two,
     select_multiple,
+    select_multiple_filterable,
     select_clearable,
     select_sizes,
     select_disabled,

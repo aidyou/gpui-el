@@ -147,7 +147,7 @@ impl Default for SelectProps {
             clearable: false,
             filterable: false,
             remote: false,
-            reserve_keyword: true,
+            reserve_keyword: false,
             value_on_clear: None,
             filter_method: None,
             debounce: std::time::Duration::ZERO,
@@ -423,7 +423,7 @@ impl SelectState {
         {
             handler(value, window, cx);
         }
-        if self.props.multiple && !self.props.reserve_keyword {
+        if !self.props.multiple || !self.props.reserve_keyword {
             self.query.clear();
         }
     }
@@ -615,6 +615,22 @@ impl SelectState {
     }
 }
 
+fn field_display(
+    show_tags: bool,
+    editing: bool,
+    open: bool,
+    query: &str,
+    summary: &str,
+) -> SharedString {
+    if show_tags {
+        SharedString::default()
+    } else if editing && (open || !query.is_empty()) {
+        query.into()
+    } else {
+        summary.into()
+    }
+}
+
 fn filtered_indices(props: &SelectProps, query: &str) -> Vec<usize> {
     if !props.filterable || query.trim().is_empty() || props.remote || props.filter_method.is_some()
     {
@@ -749,7 +765,7 @@ impl Default for Select {
             allow_create: false,
             default_first_option: false,
             remote: false,
-            reserve_keyword: true,
+            reserve_keyword: false,
             value_on_clear: None,
             placeholder: None,
             accessibility_label: None,
@@ -920,6 +936,8 @@ impl Select {
         self
     }
 
+    /// Keeps the filter query after multiple picks instead of clearing it.
+    /// Defaults to false, so selecting shows the selected tags immediately.
     pub fn reserve_keyword(mut self, reserve: bool) -> Self {
         self.reserve_keyword = reserve;
         self
@@ -1207,14 +1225,8 @@ impl RenderOnce for Select {
             SelectValue::Multiple(values) => values.clone(),
             SelectValue::Single(value) => value.iter().cloned().collect(),
         };
-        let show_tags = multiple && !editing && !selected_values.is_empty();
-        let display: SharedString = if show_tags {
-            SharedString::default()
-        } else if editing {
-            query.clone().into()
-        } else {
-            summary.clone().into()
-        };
+        let show_tags = multiple && query.is_empty() && !selected_values.is_empty();
+        let display = field_display(show_tags, editing, open, &query, &summary);
         let locale = Locale::current(cx);
         let placeholder = placeholder.unwrap_or_else(|| locale.select_placeholder().into());
         let placeholder = if show_tags {
@@ -2063,6 +2075,70 @@ mod tests {
     }
 
     #[test]
+    fn filterable_single_display_returns_to_the_selected_label_when_closed() {
+        assert_eq!(
+            field_display(false, true, false, "", "Interval").as_ref(),
+            "Interval"
+        );
+        assert_eq!(
+            field_display(false, true, true, "", "Interval").as_ref(),
+            ""
+        );
+        assert_eq!(
+            field_display(false, true, true, "int", "Interval").as_ref(),
+            "int"
+        );
+        assert_eq!(
+            field_display(true, false, false, "", "Interval").as_ref(),
+            ""
+        );
+    }
+
+    #[gpui::test]
+    fn filtering_then_selecting_clears_the_query_immediately(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+        }
+        impl gpui::Render for Harness {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                div()
+            }
+        }
+        let (harness, view) = cx.add_window_view(|_, cx| {
+            let state = cx.new(|_| SelectState::default());
+            state.update(cx, |state, _| {
+                state.props.options = options().into();
+                state.props.filterable = true;
+                state.focused = true;
+            });
+            Harness { state }
+        });
+        view.update(|window, cx| {
+            let state = harness.read(cx).state.clone();
+            state.update(cx, |state, cx| {
+                state.accept_query("int".into(), window, cx);
+                assert_eq!(state.query, "int");
+                assert!(state.open);
+                state.select_option(options()[1].clone(), window, cx);
+                assert_eq!(state.query, "");
+                assert!(!state.open);
+                assert_eq!(
+                    state.props.value,
+                    SelectValue::Single(Some("interval".into()))
+                );
+                assert_eq!(
+                    field_display(false, true, state.open, &state.query, "Interval").as_ref(),
+                    "Interval"
+                );
+            });
+        });
+    }
+
+    #[test]
     fn allow_create_offers_only_new_nonempty_queries() {
         let mut props = SelectProps {
             options: options().into(),
@@ -2542,6 +2618,236 @@ mod tests {
                 .map(SharedString::from)
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[gpui::test]
+    fn selecting_a_filtered_single_option_moves_the_caret_to_the_end(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::cell::RefCell;
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+            values: Rc<RefCell<Option<SharedString>>>,
+            root_id: ElementId,
+        }
+        impl gpui::Render for Harness {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let current = self.values.borrow().clone();
+                let mirror = self.values.clone();
+                let view = cx.entity();
+                div().p(px(20.)).w(px(320.)).child(
+                    el_select()
+                        .id(self.root_id.clone())
+                        .state(self.state.clone())
+                        .filterable(true)
+                        .value(current)
+                        .options(options())
+                        .onchange(move |value, _, cx| {
+                            if let SelectValue::Single(value) = value {
+                                *mirror.borrow_mut() = value;
+                            }
+                            view.update(cx, |_, cx| cx.notify());
+                        }),
+                )
+            }
+        }
+        let values = Rc::new(RefCell::new(None));
+        let root_id: ElementId = "caret-select".into();
+        let input_id = ElementId::NamedChild(Arc::new(root_id.clone()), "input".into());
+        let (harness, view) = cx.add_window_view({
+            let values = values.clone();
+            let root_id = root_id.clone();
+            move |_, cx| Harness {
+                state: cx.new(|_| SelectState::default()),
+                values,
+                root_id,
+            }
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_input("i");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let input = crate::input::rendered_input_state(&input_id).expect("input state");
+        assert_eq!(
+            input.read_with(view, |input, _| input.value().to_string()),
+            "i"
+        );
+        let option = view
+            .update(|_, cx| {
+                cx.read_entity(&state, |state, _| {
+                    state
+                        .option_bounds
+                        .get(&SharedString::from("interval"))
+                        .copied()
+                })
+            })
+            .expect("interval option after filtering");
+        view.simulate_click(option.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(*values.borrow(), Some(SharedString::from("interval")));
+        let input = crate::input::rendered_input_state(&input_id).expect("input state");
+        let (value, caret) =
+            input.read_with(view, |input, _| (input.value().to_string(), input.cursor()));
+        assert_eq!(value, "Interval");
+        assert_eq!(caret, "Interval".len());
+    }
+
+    #[gpui::test]
+    fn filtered_multiple_selection_clears_query_shows_tags_and_toggles(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::cell::RefCell;
+        struct Harness {
+            state: gpui::Entity<SelectState>,
+            values: Rc<RefCell<Vec<SharedString>>>,
+            root_id: ElementId,
+        }
+        impl gpui::Render for Harness {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let current = self.values.borrow().clone();
+                let mirror = self.values.clone();
+                let view = cx.entity();
+                div().p(px(20.)).w(px(320.)).child(
+                    el_select()
+                        .id(self.root_id.clone())
+                        .state(self.state.clone())
+                        .multiple(true)
+                        .filterable(true)
+                        .values(current)
+                        .options(vec![
+                            SelectOption::new("daily", "Daily"),
+                            SelectOption::new("interval", "Interval"),
+                            SelectOption::new("once", "Once"),
+                        ])
+                        .onchange(move |value, _, cx| {
+                            if let SelectValue::Multiple(selected) = value {
+                                *mirror.borrow_mut() = selected;
+                            }
+                            view.update(cx, |_, cx| cx.notify());
+                        }),
+                )
+            }
+        }
+        let values = Rc::new(RefCell::new(vec![
+            SharedString::from("daily"),
+            SharedString::from("interval"),
+        ]));
+        let root_id: ElementId = "multi-filter-select".into();
+        let input_id = ElementId::NamedChild(Arc::new(root_id.clone()), "input".into());
+        let (harness, view) = cx.add_window_view({
+            let values = values.clone();
+            let root_id = root_id.clone();
+            move |_, cx| Harness {
+                state: cx.new(|_| SelectState::default()),
+                values,
+                root_id,
+            }
+        });
+        let state = view.update(|_, cx| harness.read(cx).state.clone());
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_input("o");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        let option = view
+            .update(|_, cx| {
+                cx.read_entity(&state, |state, _| {
+                    state
+                        .option_bounds
+                        .get(&SharedString::from("once"))
+                        .copied()
+                })
+            })
+            .expect("once option after filtering");
+        view.simulate_click(option.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            *values.borrow(),
+            vec![
+                SharedString::from("daily"),
+                SharedString::from("interval"),
+                SharedString::from("once"),
+            ]
+        );
+        assert!(view.debug_bounds("select-tag-0").is_some());
+        assert!(view.debug_bounds("select-tag-2").is_some());
+        let input = crate::input::rendered_input_state(&input_id).expect("input state");
+        let (value, caret) =
+            input.read_with(view, |input, _| (input.value().to_string(), input.cursor()));
+        assert_eq!(value, "");
+        assert_eq!(caret, 0);
+
+        let option = view
+            .update(|_, cx| {
+                cx.read_entity(&state, |state, _| {
+                    state
+                        .option_bounds
+                        .get(&SharedString::from("once"))
+                        .copied()
+                })
+            })
+            .expect("once option remains visible before toggling off");
+        view.simulate_click(option.center(), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            *values.borrow(),
+            vec![SharedString::from("daily"), SharedString::from("interval")]
+        );
+        assert!(view.debug_bounds("select-tag-2").is_none());
+    }
+
+    #[gpui::test]
+    fn filterable_multiple_tags_stay_visible_with_an_empty_query(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            values: Rc<std::cell::RefCell<Vec<SharedString>>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let current = self.values.borrow().clone();
+                div().p(px(20.)).w(px(320.)).child(
+                    el_select()
+                        .id("filterable-tag-select")
+                        .multiple(true)
+                        .filterable(true)
+                        .values(current)
+                        .options(options()),
+                )
+            }
+        }
+        let values = Rc::new(std::cell::RefCell::new(vec![
+            SharedString::from("daily"),
+            SharedString::from("interval"),
+        ]));
+        let (_, view) = cx.add_window_view({
+            let values = values.clone();
+            move |_, _| Harness { values }
+        });
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        view.simulate_click(gpui::point(px(100.), px(36.)), gpui::Modifiers::default());
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("select-tag-0").is_some());
+        assert!(view.debug_bounds("select-tag-1").is_some());
+
+        view.simulate_input("int");
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.debug_bounds("select-tag-0").is_none());
     }
 
     #[gpui::test]
