@@ -1,6 +1,6 @@
 [package]
 name = "gpui-el"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 description = "Native Rust GPUI component library inspired by Element Plus, adapted for desktop applications"
 documentation = "https://docs.rs/gpui-el"
