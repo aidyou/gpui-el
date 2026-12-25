@@ -416,7 +416,7 @@ pub use splitter::{
 };
 pub use statistic::{Statistic, el_statistic};
 pub use steps::{StepItem, StepStatus, Steps, StepsDirection, el_steps};
-pub use switch::{Switch, SwitchSize, el_switch};
+pub use switch::{Switch, SwitchLabelPosition, SwitchSize, el_switch};
 pub use table::{
     CellSpan, Column, Table, TableAlign, TableFixed, TableRowSelection, TableSize, TableSort,
     TableSortOrder, el_table,

@@ -72,6 +72,12 @@ let config = el_file_picker()
 - **Search** is a toolbar icon that opens a floating field. It filters
   recursively below the current directory, with a bounded depth/result count.
   Clearing the field returns to the current directory.
+- **New folder** is a toolbar plus button that opens an inline name field.
+  Enter or Create makes one directory directly under the open directory,
+  refreshes the list and focuses the new entry; an active search is cleared.
+  Empty, dot-prefixed, path-separator and duplicate names keep the field open
+  with a localized error. Escape or Cancel closes the field and returns focus
+  to the browser.
 - **Double-click** a directory to enter it; double-click a file to select and
   confirm it. A single click focuses/selects without leaving the directory.
 - **Shift+click** extends a range from the last anchor. **Ctrl+click** on

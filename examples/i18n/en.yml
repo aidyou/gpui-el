@@ -429,6 +429,8 @@ switch_basic: Basic usage
 switch_values: Custom active and inactive values
 switch_sizes: Sizes
 switch_text: Text description
+switch_label_position: Label position
+switch_on_off: On/Off labels
 switch_icons: Icons
 switch_colors: Colors
 switch_disabled: Disabled and loading
@@ -771,7 +773,7 @@ rate_fair: Fair
 rate_good: Good
 rate_excellent: Excellent
 
-file_picker_intro: In-window file and directory picker with places, a clickable breadcrumb, icon-triggered recursive search, multi-select and keyboard navigation.
+file_picker_intro: In-window file and directory picker with places, a clickable breadcrumb, new-folder creation, icon-triggered recursive search, multi-select and keyboard navigation.
 file_picker_page: FilePicker
 file_picker_directory: Directory picker
 file_picker_file: File picker with extensions

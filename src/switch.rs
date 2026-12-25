@@ -16,7 +16,7 @@ use gpui::{
 use std::sync::Arc;
 
 use crate::{
-    Theme,
+    Locale, SemanticColors, Theme,
     loading::inline_spinner,
     motion::{self, MotionSpeed},
     tokens,
@@ -34,6 +34,15 @@ pub enum SwitchSize {
     #[default]
     Default,
     Small,
+}
+
+/// Side of the core where outside `active_text` / `inactive_text` or their
+/// icons are placed. Inline prompts ignore this position.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SwitchLabelPosition {
+    #[default]
+    Left,
+    Right,
 }
 
 struct Metrics {
@@ -91,12 +100,22 @@ impl SwitchSize {
 /// brief feedback the library's other one-shot motion uses.
 const SLIDE_SECS: f64 = 0.2;
 
+/// Gap between an outside text/icon label and the core, on the desktop 4 px
+/// spacing grid instead of upstream `switch__label`'s 10 px margin.
+const LABEL_GAP: f32 = tokens::spacing::TINY;
+
 /// The core width, clamped so the knob and its insets always stay visible
 /// even when a caller passes a very small [`Switch::width`].
 fn core_width(width: Option<f32>, metrics: &Metrics) -> f32 {
     width
         .unwrap_or(metrics.core_width)
         .max(metrics.button + 2. + 2. * metrics.content_padding)
+}
+
+/// Inline text on the inactive track picks black or white to stay readable
+/// against the resolved track color in both light and dark themes.
+fn off_foreground(track: Hsla) -> Hsla {
+    rgb(Theme::contrast_text(SemanticColors::to_u32(track))).into()
 }
 
 /// One knob slide, kept in window state keyed by the switch's ID.
@@ -133,6 +152,8 @@ pub struct Switch {
     disabled: bool,
     loading: bool,
     inline_prompt: bool,
+    show_on_off: bool,
+    label_position: SwitchLabelPosition,
     size: SwitchSize,
     /// Overrides `$switch-core-width` in logical pixels, like upstream's
     /// numeric `width` prop. Percentage widths are a Web-only convenience.
@@ -189,6 +210,23 @@ impl Switch {
     /// Moves the text or icon inside the core instead of beside it.
     pub fn inline_prompt(mut self, inline: bool) -> Self {
         self.inline_prompt = inline;
+        self
+    }
+
+    /// Draws the localized On/Off text inside the core, like an inline
+    /// prompt. The checked text uses the on-brand foreground (white in the
+    /// default theme); the unchecked text picks black or white to contrast
+    /// with the inactive track in both light and dark themes. Explicit
+    /// `active_text`/`inactive_text` replace the built-in labels.
+    pub fn show_on_off(mut self, show: bool) -> Self {
+        self.show_on_off = show;
+        self
+    }
+
+    /// Places outside text or icon labels on the left (default) or right of
+    /// the core, with a 4 px gap. Ignored while an inline prompt is active.
+    pub fn label_position(mut self, position: SwitchLabelPosition) -> Self {
+        self.label_position = position;
         self
     }
 
@@ -343,9 +381,18 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::current(cx);
         let colors = theme.colors();
+        let locale = Locale::current(cx);
         let metrics = self.size.metrics();
-        let active_text = self.active_text.clone();
-        let inactive_text = self.inactive_text.clone();
+        let show_on_off = self.show_on_off;
+        let inline_prompt = self.inline_prompt || show_on_off;
+        let active_text = self
+            .active_text
+            .clone()
+            .or_else(|| show_on_off.then(|| SharedString::from(locale.switch_on())));
+        let inactive_text = self
+            .inactive_text
+            .clone()
+            .or_else(|| show_on_off.then(|| SharedString::from(locale.switch_off())));
         let core_width = core_width(self.width, &metrics);
         let active_window = window.is_window_active() || !cfg!(target_os = "macos");
         let on = if active_window {
@@ -361,6 +408,8 @@ impl RenderOnce for Switch {
         let off = self
             .inactive_color
             .unwrap_or_else(|| rgb(theme.border(false)).into());
+        let off_text = off_foreground(off);
+        let inline_text = if self.checked { on_text } else { off_text };
 
         let label = |icon: Option<AnyElement>, text: Option<SharedString>| {
             icon.or_else(|| {
@@ -380,38 +429,48 @@ impl RenderOnce for Switch {
         let active_label = label(self.active_icon, active_text.clone());
 
         // Outside labels: upstream fades both in and out; the native control
-        // shows the label that belongs to the current state. An inline prompt
-        // moves the text into the core instead.
-        let side = |content: Option<AnyElement>, margin_left: bool| {
+        // shows the label that belongs to the current state. Both states keep
+        // that label on the configured side so toggling never moves the text
+        // across the switch. An inline prompt moves the text into the core
+        // instead.
+        let label_position = self.label_position;
+        let side = |content: Option<AnyElement>| {
             content.map(|content| {
                 div()
+                    .debug_selector(move || match label_position {
+                        SwitchLabelPosition::Left => "switch-label-left".into(),
+                        SwitchLabelPosition::Right => "switch-label-right".into(),
+                    })
                     .flex()
                     .items_center()
-                    .when(margin_left, |el| el.ml(px(10.)))
-                    .when(!margin_left, |el| el.mr(px(10.)))
+                    .when(label_position == SwitchLabelPosition::Left, |el| {
+                        el.mr(px(LABEL_GAP))
+                    })
+                    .when(label_position == SwitchLabelPosition::Right, |el| {
+                        el.ml(px(LABEL_GAP))
+                    })
                     .child(content)
                     .into_any_element()
             })
         };
-        let (left, right) = if self.inline_prompt {
-            (None, None)
+        let side_label = if inline_prompt {
+            None
         } else if self.checked {
-            (None, active_label)
+            active_label
         } else {
-            (inactive_label, None)
+            inactive_label
         };
-
-        let root = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(metrics.height))
-            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
-            .children(side(left, false))
-            .children(side(right, true));
+        let side = side(side_label);
 
         let Some(id) = self.id else {
-            return root.into_any_element();
+            return div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(metrics.height))
+                .when_some(theme.resolved_font(cx), |el, family| el.font_family(family))
+                .children(side)
+                .into_any_element();
         };
 
         let state = window.use_keyed_state(id.clone(), cx, |_, _| Knob::default());
@@ -469,7 +528,7 @@ impl RenderOnce for Switch {
             self.inactive_action_icon
                 .unwrap_or_else(|| div().into_any_element())
         };
-        let inner = if self.inline_prompt {
+        let inner = if inline_prompt {
             // Upstream pads the inner text away from the knob; the native
             // control pins it to the opposite side of the core.
             let text = if self.checked {
@@ -485,7 +544,7 @@ impl RenderOnce for Switch {
                     .flex()
                     .items_center()
                     .text_size(px(tokens::font_size::SMALL))
-                    .text_color(on_text)
+                    .text_color(inline_text)
                     .when(self.checked, |el| el.left(px(metrics.content_padding)))
                     .when(!self.checked, |el| el.right(px(metrics.content_padding)))
                     .overflow_hidden()
@@ -507,6 +566,7 @@ impl RenderOnce for Switch {
 
         let mut core = div()
             .id(ElementId::NamedChild(Arc::new(id.clone()), "core".into()))
+            .debug_selector(|| "switch-core".into())
             .relative()
             .flex()
             .items_center()
@@ -577,7 +637,17 @@ impl RenderOnce for Switch {
                 });
         }
 
-        let mut root = root.id(id).child(core);
+        let mut root = div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(metrics.height))
+            .when_some(theme.resolved_font(cx), |el, family| el.font_family(family));
+        root = match label_position {
+            SwitchLabelPosition::Left => root.children(side).child(core),
+            SwitchLabelPosition::Right => root.child(core).children(side),
+        };
         if self.disabled || self.loading {
             // Upstream dims the whole control while disabled; loading only
             // replaces the knob content and blocks activation.
@@ -590,6 +660,105 @@ impl RenderOnce for Switch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn show_on_off_is_an_opt_in_inline_prompt() {
+        assert!(!el_switch().show_on_off);
+        assert!(el_switch().show_on_off(true).show_on_off);
+    }
+
+    #[test]
+    fn outside_labels_use_the_4px_spacing_grid() {
+        assert_eq!(LABEL_GAP, 4.);
+    }
+
+    struct LabelHarness {
+        checked: bool,
+        position: SwitchLabelPosition,
+    }
+
+    impl gpui::Render for LabelHarness {
+        fn render(&mut self, _: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().child(
+                el_switch()
+                    .id("label-probe")
+                    .active_text("On")
+                    .inactive_text("Off")
+                    .label_position(self.position)
+                    .checked(self.checked),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn outside_labels_choose_left_or_right_with_a_4px_gap(cx: &mut gpui::TestAppContext) {
+        for position in [SwitchLabelPosition::Left, SwitchLabelPosition::Right] {
+            for checked in [false, true] {
+                let (_, view) = cx.add_window_view(|_, cx| {
+                    cx.set_reduce_motion(true);
+                    LabelHarness { checked, position }
+                });
+                view.simulate_resize(gpui::size(px(200.), px(60.)));
+                view.update(|window, cx| window.draw(cx).clear(cx));
+                let selector = match position {
+                    SwitchLabelPosition::Left => "switch-label-left",
+                    SwitchLabelPosition::Right => "switch-label-right",
+                };
+                let label = view.debug_bounds(selector).expect("side label");
+                let core = view.debug_bounds("switch-core").expect("switch core");
+                let gap = match position {
+                    SwitchLabelPosition::Left => {
+                        assert!(label.right() <= core.left(), "label must sit left of core");
+                        core.left() - label.right()
+                    }
+                    SwitchLabelPosition::Right => {
+                        assert!(core.right() <= label.left(), "label must sit right of core");
+                        label.left() - core.right()
+                    }
+                };
+                assert_eq!(
+                    gap,
+                    px(LABEL_GAP),
+                    "position={position:?}, checked={checked}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn label_position_defaults_to_left() {
+        assert_eq!(el_switch().label_position, SwitchLabelPosition::Left);
+        assert_eq!(
+            el_switch()
+                .label_position(SwitchLabelPosition::Right)
+                .label_position,
+            SwitchLabelPosition::Right
+        );
+    }
+
+    #[test]
+    fn inactive_inline_text_contrasts_in_light_and_dark_themes() {
+        for theme in [Theme::light(), Theme::dark()] {
+            let off: Hsla = rgb(theme.border(false)).into();
+            let text = off_foreground(off);
+            let contrast = SemanticColors::contrast_ratio(text, off);
+            assert!(
+                contrast >= 4.5,
+                "{} theme inactive text contrast {contrast}",
+                if theme.dark { "dark" } else { "light" }
+            );
+        }
+        let custom: Hsla = rgb(0x1f2937).into();
+        assert!(
+            SemanticColors::contrast_ratio(off_foreground(custom), custom) >= 4.5,
+            "custom inactive track text contrast"
+        );
+        let high = Theme::light().high_contrast(true).colors();
+        assert!(
+            SemanticColors::contrast_ratio(high.on_brand, high.brand) >= 4.5,
+            "high-contrast active text"
+        );
+    }
 
     #[test]
     fn the_handle_color_is_separate_from_the_track() {

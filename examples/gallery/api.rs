@@ -3185,8 +3185,8 @@ const FILE_PICKER: &[Row] = &[
     (
         "browser",
         "automatic",
-        "Places, clickable breadcrumb, recursive search, Shift/Ctrl/Cmd multi-select, double-click entry and keyboard navigation (Up/Down/Home/End/Enter/Space/Backspace/Alt+Up). Directory reads run on the background executor and stale results are discarded.",
-        "位置侧栏、可点击面包屑、递归搜索、Shift/Ctrl/Cmd 多选、双击进入以及键盘导航（Up/Down/Home/End/Enter/Space/Backspace/Alt+Up）。目录读取在后台执行，过期结果会被丢弃。",
+        "Places, clickable breadcrumb, recursive search, new-folder creation in the current directory, Shift/Ctrl/Cmd multi-select, double-click entry and keyboard navigation (Up/Down/Home/End/Enter/Space/Backspace/Alt+Up). Directory reads run on the background executor and stale results are discarded.",
+        "位置侧栏、可点击面包屑、递归搜索、在当前目录新建目录、Shift/Ctrl/Cmd 多选、双击进入以及键盘导航（Up/Down/Home/End/Enter/Space/Backspace/Alt+Up）。目录读取在后台执行，过期结果会被丢弃。",
     ),
     (
         "onpick",
@@ -3658,8 +3658,8 @@ const SWITCH: &[Row] = &[
     (
         "active_text, inactive_text",
         "SharedString · —",
-        "Labels beside the core; the current state's label is shown. With inline_prompt they move inside the core.",
-        "轨道两侧的文字；只显示当前状态一侧。inline_prompt 时改为显示在轨道内。",
+        "Labels beside the core on the left (4 px gap); the current state's label is shown. With inline_prompt they move inside the core.",
+        "轨道左侧的文字（距轨道 4 px）；只显示当前状态。inline_prompt 时改为显示在轨道内。",
     ),
     (
         "active_value, inactive_value",
@@ -3690,6 +3690,18 @@ const SWITCH: &[Row] = &[
         "bool · false",
         "Draw the text inside the core instead of beside it.",
         "把文字显示在轨道内部而不是两侧。",
+    ),
+    (
+        "label_position",
+        "SwitchLabelPosition · Left",
+        "Place outside text/icon labels on the left or right of the core with a 4 px gap; ignored by inline prompts.",
+        "将轨道外侧文字/图标放到开关左侧或右侧，间距 4 px；轨道内文案忽略此项。",
+    ),
+    (
+        "show_on_off",
+        "bool · false",
+        "Show localized On/Off text inside the core. On uses the on-brand foreground; Off auto-contrasts with the inactive track in light and dark themes. Explicit active_text/inactive_text win.",
+        "在轨道内显示本地化 On/Off 文案。On 使用品牌前景色；Off 在明暗主题下按未激活轨道自动取黑/白对比色。显式设置的 active_text/inactive_text 仍优先。",
     ),
     (
         "disabled, loading",

@@ -1,5 +1,5 @@
 use gpui::{Context, prelude::*, rgb};
-use gpui_el::{Space, SwitchSize, el_button, el_icon, el_switch};
+use gpui_el::{Space, SwitchLabelPosition, SwitchSize, el_button, el_icon, el_switch};
 
 use crate::{
     Gallery,
@@ -11,6 +11,8 @@ pub(crate) struct State {
     basic: bool,
     sizes: [bool; 3],
     text: bool,
+    label_positions: [bool; 2],
+    on_off: [bool; 2],
     inline: bool,
     icons: bool,
     colors: [bool; 2],
@@ -26,6 +28,8 @@ impl Default for State {
             basic: true,
             sizes: [true, true, false],
             text: false,
+            label_positions: [true, false],
+            on_off: [true, false],
             inline: true,
             icons: false,
             colors: [true, false],
@@ -113,6 +117,44 @@ impl Gallery {
                         })
                     })
             });
+        let label_positions = row().children(self.switch.label_positions.iter().enumerate().map(
+            |(i, &checked)| {
+                let view = cx.entity();
+                el_switch()
+                    .id(("switch-label-position", i as u32))
+                    .label_position(if i == 0 {
+                        SwitchLabelPosition::Left
+                    } else {
+                        SwitchLabelPosition::Right
+                    })
+                    .active_text(s.switch_on.as_str())
+                    .inactive_text(s.switch_off.as_str())
+                    .checked(checked)
+                    .onchange(move |checked, _, cx| {
+                        view.update(cx, |this, cx| {
+                            if let Some(slot) = this.switch.label_positions.get_mut(i) {
+                                *slot = checked;
+                                cx.notify();
+                            }
+                        })
+                    })
+            },
+        ));
+        let on_off = row().children(self.switch.on_off.iter().enumerate().map(|(i, &checked)| {
+            let view = cx.entity();
+            el_switch()
+                .id(("switch-on-off", i as u32))
+                .show_on_off(true)
+                .checked(checked)
+                .onchange(move |checked, _, cx| {
+                    view.update(cx, |this, cx| {
+                        if let Some(slot) = this.switch.on_off.get_mut(i) {
+                            *slot = checked;
+                            cx.notify();
+                        }
+                    })
+                })
+        }));
         let icons = row()
             .child({
                 let view = cx.entity();
@@ -246,6 +288,22 @@ el_switch().small().checked(size_small);"#,
 el_switch().inline_prompt(true).active_text("On").inactive_text("Off")
     .width(56.).checked(on);"#,
                 text.into_any_element(),
+            ))
+            .child(section(
+                "switch-label-position",
+                &s.switch_label_position,
+                r#"el_switch().label_position(SwitchLabelPosition::Left)
+    .active_text("On").inactive_text("Off").checked(on);
+el_switch().label_position(SwitchLabelPosition::Right)
+    .active_text("On").inactive_text("Off").checked(on);"#,
+                label_positions.into_any_element(),
+            ))
+            .child(section(
+                "switch-on-off",
+                &s.switch_on_off,
+                r#"el_switch().show_on_off(true).checked(true);
+el_switch().show_on_off(true).checked(false);"#,
+                on_off.into_any_element(),
             ))
             .child(section(
                 "switch-icons",

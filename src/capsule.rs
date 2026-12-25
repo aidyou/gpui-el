@@ -357,6 +357,7 @@ impl RenderOnce for CapsuleSegments {
                 .flex()
                 .items_center()
                 .justify_center()
+                .when(width == CapsuleWidth::Fill, |el| el.flex_1().min_w_0())
                 .h(px(height))
                 .px(px(8.))
                 .pt(px(0.))

@@ -7,6 +7,9 @@ navigation:
   tabs_scroll_left: 向左滚动标签页
   tabs_scroll_right: 向右滚动标签页
   tabs_close: 关闭标签页
+switch:
+  on: 开
+  off: 关
 scrollbar:
   label: 可滚动区域
 empty:
@@ -32,6 +35,13 @@ file_picker:
   videos: 视频
   computer: 此电脑
   loading: 加载中…
+  new_folder: 新建目录
+  folder_name: 目录名称
+  create: 创建
+  name_required: 请输入目录名称
+  name_invalid: 请输入有效的目录名称
+  name_exists: 同名文件或目录已存在
+  create_error: 无法创建该目录
 avatar:
   label: 头像
   group_label: 头像组

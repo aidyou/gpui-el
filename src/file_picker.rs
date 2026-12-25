@@ -80,9 +80,15 @@ struct FilePickerDialog {
     search_open: bool,
     search_focused: bool,
     search_generation: u64,
+    creating_dir: bool,
+    new_dir_name: SharedString,
+    new_dir_focused: bool,
+    new_dir_generation: u64,
+    new_dir_error: Option<SharedString>,
     loading: bool,
     error: Option<SharedString>,
     generation: u64,
+    focus_after_load: Option<PathBuf>,
     task: Option<Task<()>>,
     locations: Vec<Location>,
     scroll: ScrollHandle,
@@ -111,9 +117,15 @@ impl FilePickerDialog {
             search_open: false,
             search_focused: false,
             search_generation: 0,
+            creating_dir: false,
+            new_dir_name: SharedString::default(),
+            new_dir_focused: false,
+            new_dir_generation: 0,
+            new_dir_error: None,
             loading: false,
             error: None,
             generation: 0,
+            focus_after_load: None,
             task: None,
             locations,
             scroll: ScrollHandle::new(),
@@ -128,6 +140,8 @@ impl FilePickerDialog {
         self.search_open = false;
         self.search_focused = false;
         self.query = SharedString::default();
+        self.reset_new_dir();
+        self.focus_after_load = None;
         self.selected.clear();
         self.load(cx, false);
     }
@@ -137,6 +151,8 @@ impl FilePickerDialog {
         self.search_open = false;
         self.search_focused = false;
         self.query = SharedString::default();
+        self.reset_new_dir();
+        self.focus_after_load = None;
         self.selected.clear();
         self.loading = false;
         self.task = None;
@@ -154,6 +170,7 @@ impl FilePickerDialog {
         if self.search_open {
             self.close_search(cx);
         } else {
+            self.reset_new_dir();
             self.search_open = true;
             self.search_focused = false;
             self.search_generation = self.search_generation.wrapping_add(1);
@@ -164,6 +181,7 @@ impl FilePickerDialog {
     fn close_search(&mut self, cx: &mut gpui::Context<Self>) {
         self.search_open = false;
         self.search_focused = false;
+        self.focus_after_load = None;
         if !self.query.is_empty() {
             self.query = SharedString::default();
             self.selected.clear();
@@ -172,6 +190,73 @@ impl FilePickerDialog {
             self.load(cx, false);
         } else {
             cx.notify();
+        }
+    }
+
+    fn reset_new_dir(&mut self) {
+        self.creating_dir = false;
+        self.new_dir_name = SharedString::default();
+        self.new_dir_focused = false;
+        self.new_dir_error = None;
+    }
+
+    fn toggle_new_dir(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.creating_dir {
+            self.close_new_dir(cx);
+            return;
+        }
+        self.search_open = false;
+        self.search_focused = false;
+        self.focus_after_load = None;
+        if !self.query.is_empty() {
+            self.query = SharedString::default();
+            self.selected.clear();
+            self.focused = None;
+            self.anchor = None;
+            self.load(cx, false);
+        }
+        self.reset_new_dir();
+        self.creating_dir = true;
+        self.new_dir_generation = self.new_dir_generation.wrapping_add(1);
+        cx.notify();
+    }
+
+    fn close_new_dir(&mut self, cx: &mut gpui::Context<Self>) {
+        self.reset_new_dir();
+        self.focus_pending = true;
+        cx.notify();
+    }
+
+    fn set_new_dir_name(&mut self, value: SharedString, cx: &mut gpui::Context<Self>) {
+        if self.new_dir_name == value {
+            return;
+        }
+        self.new_dir_name = value;
+        self.new_dir_error = None;
+        cx.notify();
+    }
+
+    fn create_directory(&mut self, cx: &mut gpui::Context<Self>) {
+        let locale = Locale::current(cx);
+        match create_subdirectory(&self.current, &self.new_dir_name) {
+            Ok(path) => {
+                self.reset_new_dir();
+                self.focus_pending = true;
+                self.search_open = false;
+                self.search_focused = false;
+                if !self.query.is_empty() {
+                    self.query = SharedString::default();
+                    self.selected.clear();
+                    self.focused = None;
+                    self.anchor = None;
+                }
+                self.focus_after_load = Some(path);
+                self.load(cx, false);
+            }
+            Err(error) => {
+                self.new_dir_error = Some(error.message(locale).into());
+                cx.notify();
+            }
         }
     }
 
@@ -209,6 +294,7 @@ impl FilePickerDialog {
                     return;
                 }
                 this.loading = false;
+                let focus_after_load = this.focus_after_load.take();
                 match result {
                     Ok(entries) => {
                         this.entries = entries;
@@ -223,6 +309,13 @@ impl FilePickerDialog {
                                 .map(|index| index.min(this.entries.len() - 1))
                                 .or(Some(0))
                         };
+                        if let Some(path) = focus_after_load
+                            && let Some(index) =
+                                this.entries.iter().position(|entry| entry.path == path)
+                        {
+                            this.focused = Some(index);
+                            this.scroll.scroll_to_item(index);
+                        }
                     }
                     Err(_) => {
                         this.entries.clear();
@@ -250,6 +343,7 @@ impl FilePickerDialog {
         self.selected.clear();
         self.focused = None;
         self.anchor = None;
+        self.focus_after_load = None;
         self.load(cx, false);
     }
 
@@ -267,6 +361,7 @@ impl FilePickerDialog {
         self.selected.clear();
         self.focused = None;
         self.anchor = None;
+        self.focus_after_load = None;
         self.load(cx, true);
     }
 
@@ -387,6 +482,15 @@ impl FilePickerDialog {
         if self.search_focused {
             if key == "escape" {
                 self.close_search(cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        if self.new_dir_focused {
+            if key == "escape" {
+                self.close_new_dir(cx);
                 window.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
@@ -533,6 +637,7 @@ impl Render for FilePickerDialog {
         let body_height = (f32::from(window.viewport_size().height) - PICKER_CHROME)
             .clamp(0., PICKER_HEIGHT - PICKER_CHROME);
         let accent = theme.colors().brand;
+        let danger = theme.colors().danger;
         let text: Hsla = rgb(theme.regular_text()).into();
         let muted: Hsla = rgb(theme.secondary_text()).into();
         let hover: Hsla = rgb(theme.fill(Fill::Light)).into();
@@ -546,6 +651,14 @@ impl Render for FilePickerDialog {
             .icon(el_component_icon("ArrowUp"))
             .accessibility_label(locale.file_picker_up())
             .onclick(cx.listener(|this, _, _, cx| this.go_up(cx)));
+        let new_folder = el_button()
+            .id("file-picker-new-folder")
+            .text()
+            .circle()
+            .when(self.creating_dir, |button| button.primary())
+            .icon(el_component_icon("Plus"))
+            .accessibility_label(locale.file_picker_new_folder())
+            .onclick(cx.listener(|this, _, _, cx| this.toggle_new_dir(cx)));
         let search = el_button()
             .id("file-picker-search-button")
             .text()
@@ -579,6 +692,62 @@ impl Render for FilePickerDialog {
                 .min_w_0()
                 .child(input)
                 .into_any_element()
+        });
+        let new_dir_panel = self.creating_dir.then(|| {
+            let focus_view = cx.entity();
+            let blur_view = cx.entity();
+            let key_view = cx.entity();
+            let input = el_input()
+                .id(SharedString::from(format!(
+                    "file-picker-new-folder-{}",
+                    self.new_dir_generation
+                )))
+                .value(self.new_dir_name.clone())
+                .placeholder(locale.file_picker_folder_name())
+                .accessibility_label(locale.file_picker_folder_name())
+                .autofocus(true)
+                .oninput(cx.processor(|this, value, _, cx| this.set_new_dir_name(value, cx)))
+                .onfocus(move |_, cx| {
+                    focus_view.update(cx, |this, _| this.new_dir_focused = true);
+                })
+                .onblur(move |_, cx| {
+                    blur_view.update(cx, |this, _| this.new_dir_focused = false);
+                })
+                .onkeydown(move |event, _, cx| match event.keystroke.key.as_str() {
+                    "enter" => {
+                        key_view.update(cx, |this, cx| this.create_directory(cx));
+                        true
+                    }
+                    "escape" => {
+                        key_view.update(cx, |this, cx| this.close_new_dir(cx));
+                        true
+                    }
+                    _ => false,
+                });
+            let mut panel = div().flex().flex_col().flex_none().gap(px(4.)).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().child(input))
+                    .child(
+                        el_button()
+                            .id("file-picker-new-folder-create")
+                            .primary()
+                            .label(locale.file_picker_create())
+                            .onclick(cx.listener(|this, _, _, cx| this.create_directory(cx))),
+                    )
+                    .child(
+                        el_button()
+                            .id("file-picker-new-folder-cancel")
+                            .label(locale.file_picker_cancel())
+                            .onclick(cx.listener(|this, _, _, cx| this.close_new_dir(cx))),
+                    ),
+            );
+            if let Some(error) = self.new_dir_error.clone() {
+                panel = panel.child(div().text_size(px(12.)).text_color(danger).child(error));
+            }
+            panel.into_any_element()
         });
 
         let mut sidebar = div()
@@ -743,9 +912,11 @@ impl Render for FilePickerDialog {
                     .gap(px(6.))
                     .child(search)
                     .child(up)
+                    .child(new_folder)
                     .child(div().flex_1().min_w_0().child(self.render_breadcrumb(cx))),
             )
             .when_some(search_panel, |el, panel| el.child(panel))
+            .when_some(new_dir_panel, |el, panel| el.child(panel))
             .child(
                 div()
                     .flex()
@@ -802,6 +973,52 @@ fn matches_extension(path: &Path, extensions: &[String]) -> bool {
         .and_then(|extension| extension.to_str())
         .map(|extension| extension.to_ascii_lowercase())
         .is_some_and(|extension| extensions.iter().any(|allowed| allowed == &extension))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NewFolderError {
+    Required,
+    Invalid,
+    Exists,
+    Failed,
+}
+
+impl NewFolderError {
+    fn message(self, locale: Locale) -> &'static str {
+        match self {
+            Self::Required => locale.file_picker_name_required(),
+            Self::Invalid => locale.file_picker_name_invalid(),
+            Self::Exists => locale.file_picker_name_exists(),
+            Self::Failed => locale.file_picker_create_error(),
+        }
+    }
+}
+
+/// Creates one directory directly under `current`. Dot-prefixed names are
+/// rejected because the browser omits hidden entries; separators and `.`/`..`
+/// are rejected so a name cannot escape the browsed directory.
+fn create_subdirectory(current: &Path, name: &str) -> Result<PathBuf, NewFolderError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(NewFolderError::Required);
+    }
+    if name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return Err(NewFolderError::Invalid);
+    }
+    let path = current.join(name);
+    match std::fs::create_dir(&path) {
+        Ok(()) => Ok(path),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(NewFolderError::Exists)
+        }
+        Err(_) => Err(NewFolderError::Failed),
+    }
 }
 
 fn list_entries(
@@ -1406,5 +1623,118 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, target);
         assert!(entries[0].is_dir);
+    }
+
+    #[test]
+    fn new_folder_names_stay_inside_the_current_directory() {
+        assert_eq!(
+            create_subdirectory(Path::new("."), "   "),
+            Err(NewFolderError::Required)
+        );
+        for invalid in [".", "..", ".hidden", "a/b", "a\\b", "a\0b"] {
+            assert_eq!(
+                create_subdirectory(Path::new("."), invalid),
+                Err(NewFolderError::Invalid),
+                "name {invalid:?} should be rejected"
+            );
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let created = create_subdirectory(temp.path(), " 新建目录 ").unwrap();
+        assert_eq!(created, temp.path().join("新建目录"));
+        assert!(created.is_dir());
+        assert_eq!(
+            create_subdirectory(temp.path(), "新建目录"),
+            Err(NewFolderError::Exists)
+        );
+    }
+
+    #[gpui::test]
+    fn new_folder_panel_creates_folder_and_focuses_it(cx: &mut gpui::TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let spec = DialogSpec {
+            scrollbar_always: false,
+            mode: FilePickerMode::Directories,
+            initial: Some(temp.path().to_path_buf()),
+            extensions: Vec::new(),
+            multiple: false,
+            onpick: None,
+        };
+        let executor = cx.executor();
+        let (picker, view) = cx.add_window_view(|_, cx| {
+            Locale::English.set(cx);
+            let mut picker = FilePickerDialog::new(cx, spec);
+            picker.open_picker(cx);
+            picker
+        });
+        view.simulate_resize(gpui::size(px(320.), px(240.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+        executor.advance_clock(Duration::from_millis(10));
+        view.run_until_parked();
+
+        picker.update(view, |picker, cx| {
+            picker.toggle_new_dir(cx);
+            picker.set_new_dir_name(" 新建目录 ".into(), cx);
+            picker.create_directory(cx);
+        });
+        let target = temp.path().join("新建目录");
+        assert!(target.is_dir());
+        executor.advance_clock(Duration::from_millis(10));
+        view.run_until_parked();
+
+        picker.read_with(view, |picker, _| {
+            assert!(!picker.creating_dir);
+            assert!(picker.new_dir_error.is_none());
+            assert!(picker.focus_after_load.is_none());
+            let index = picker
+                .entries
+                .iter()
+                .position(|entry| entry.path == target)
+                .expect("created folder should be listed");
+            assert_eq!(picker.focused, Some(index));
+        });
+    }
+
+    #[gpui::test]
+    fn new_folder_errors_keep_the_panel_open(cx: &mut gpui::TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("existing")).unwrap();
+        let spec = DialogSpec {
+            scrollbar_always: false,
+            mode: FilePickerMode::Directories,
+            initial: Some(temp.path().to_path_buf()),
+            extensions: Vec::new(),
+            multiple: false,
+            onpick: None,
+        };
+        let (picker, view) = cx.add_window_view(|_, cx| {
+            Locale::English.set(cx);
+            let mut picker = FilePickerDialog::new(cx, spec);
+            picker.open_picker(cx);
+            picker
+        });
+        view.simulate_resize(gpui::size(px(320.), px(240.)));
+        view.update(|window, cx| window.draw(cx).clear(cx));
+
+        picker.update(view, |picker, cx| {
+            picker.toggle_new_dir(cx);
+            picker.set_new_dir_name("   ".into(), cx);
+            picker.create_directory(cx);
+        });
+        picker.read_with(view, |picker, _| {
+            assert!(picker.creating_dir);
+            assert_eq!(picker.new_dir_error.as_deref(), Some("Enter a folder name"));
+        });
+
+        picker.update(view, |picker, cx| {
+            picker.set_new_dir_name("existing".into(), cx);
+            picker.create_directory(cx);
+        });
+        picker.read_with(view, |picker, _| {
+            assert!(picker.creating_dir);
+            assert_eq!(
+                picker.new_dir_error.as_deref(),
+                Some("A file or folder with this name already exists")
+            );
+        });
     }
 }

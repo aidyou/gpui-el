@@ -128,11 +128,7 @@ impl Gallery {
     }
 
     fn command_results(&self, s: &'static Copy) -> Vec<Page> {
-        let query = self.component_search.trim();
-        Page::ALL
-            .into_iter()
-            .filter(|page| page_matches(*page, query, s))
-            .collect()
+        search_pages(self.component_search.trim(), s)
     }
 
     fn open_command_palette(&mut self, cx: &mut Context<Self>) {
@@ -204,7 +200,7 @@ fn nav_glyph(name: &'static str) -> gpui_el::Icon {
     catalog::icon(name)
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
     Button,
@@ -665,20 +661,50 @@ fn normalized_search_text(text: &str) -> String {
     text.to_lowercase().replace([' ', '-', '_'], "")
 }
 
-fn page_matches(page: Page, query: &str, s: &'static Copy) -> bool {
+fn match_level(text: &str, query: &str, compact: &str) -> Option<u8> {
+    let lower = text.to_lowercase();
+    let normalized = normalized_search_text(&lower);
+    if lower == query || (!compact.is_empty() && normalized == compact) {
+        Some(3)
+    } else if lower.starts_with(query) || (!compact.is_empty() && normalized.starts_with(compact)) {
+        Some(2)
+    } else if lower.contains(query) || (!compact.is_empty() && normalized.contains(compact)) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+fn page_score(page: Page, query: &str, s: &'static Copy) -> Option<u16> {
     let query = query.trim();
     if query.is_empty() {
-        return true;
+        return Some(0);
     }
     let query = query.to_lowercase();
     let compact = normalized_search_text(&query);
-    [page.title(s), page.key(), page.description(s)]
+    [
+        (page.title(s), 600_u16),
+        (page.key(), 400),
+        (page.description(s), 200),
+    ]
+    .into_iter()
+    .filter_map(|(text, base)| match_level(text, &query, &compact).map(|level| base + level as u16))
+    .max()
+}
+
+#[cfg(test)]
+fn page_matches(page: Page, query: &str, s: &'static Copy) -> bool {
+    page_score(page, query, s).is_some()
+}
+
+fn search_pages(query: &str, s: &'static Copy) -> Vec<Page> {
+    let mut ranked: Vec<(Page, u16, usize)> = Page::ALL
         .into_iter()
-        .any(|text| {
-            let text = text.to_lowercase();
-            text.contains(&query)
-                || (!compact.is_empty() && normalized_search_text(&text).contains(&compact))
-        })
+        .enumerate()
+        .filter_map(|(index, page)| page_score(page, query, s).map(|score| (page, score, index)))
+        .collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2)));
+    ranked.into_iter().map(|(page, _, _)| page).collect()
 }
 
 fn catalog_menu(

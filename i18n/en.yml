@@ -7,6 +7,9 @@ navigation:
   tabs_scroll_left: Scroll tabs left
   tabs_scroll_right: Scroll tabs right
   tabs_close: Close tab
+switch:
+  on: On
+  off: Off
 scrollbar:
   label: Scrollable area
 empty:
@@ -32,6 +35,13 @@ file_picker:
   videos: Videos
   computer: Computer
   loading: Loading…
+  new_folder: New folder
+  folder_name: Folder name
+  create: Create
+  name_required: Enter a folder name
+  name_invalid: Enter a valid folder name
+  name_exists: A file or folder with this name already exists
+  create_error: Cannot create this folder
 avatar:
   label: Avatar
   group_label: Avatar group

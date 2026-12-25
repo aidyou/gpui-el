@@ -43,6 +43,15 @@ fn component_search_matches_titles_keys_and_descriptions() {
     assert!(!page_matches(Page::Marquee, "复选框", zh));
 }
 
+#[test]
+fn component_search_ranks_title_matches_before_description_matches() {
+    let en = copy::strings(Locale::English);
+    assert_eq!(
+        search_pages("Switch", en),
+        [Page::Switch, Page::Tabs, Page::Dialog, Page::ScenarioTable]
+    );
+}
+
 #[gpui::test]
 fn gallery_titlebar_reserves_height_for_macos_controls(cx: &mut gpui::TestAppContext) {
     let (_, view) = cx.add_window_view(|_, _| Gallery::default());

@@ -57,7 +57,7 @@
 | InputNumber | `input_number.rs`：步进、长按、键盘、精度、解析/格式化、表单接入。 | 宿主 formatter/parser 可组合而非内置本地数字分组；维持最终值钳制，不照抄上游可能越界的精度次序。 |
 | InputTag / InputOTP / Mention | 无独立 API；Select 标签、Input 选区与 AutoComplete 列表是可复用部件。 | 标签自由输入、验证码整码粘贴、聊天 `@` 触发各有真实需求，不把组合部件算作等价组件。 |
 | Select / Select V2 | `select.rs`：分组、单/多选、远程、防抖、创建、虚拟列表、已选项居中/可选勾号。 | V2 按原决定合并，分组/自定义布局有窗口化边界。打开后的浮层位置、标签折叠数量与外观仍缺细粒度选项；大量选项与标签移除的实机交互待验收。 |
-| Switch | `switch.rs`：自定义值、图标/文字、loading、同步守卫、开关语义。 | 异步确认可由宿主先驱动 Dialog；不是同等异步 `before-change`，文档需保持这一区别。 |
+| Switch | `switch.rs`：自定义值、图标/文字、内置 On/Off 文案、loading、同步守卫、开关语义。 | 异步确认可由宿主先驱动 Dialog；不是同等异步 `before-change`，文档需保持这一区别。On/Off 文案的未激活前景在明暗主题下自动取黑白对比色；外侧标签可用 `SwitchLabelPosition` 统一放左侧（默认）或右侧，并按桌面 4 px 网格取 4 px 间距（上游左右分布且为 10 px）。 |
 | TimePicker / TimeSelect | `time_picker.rs`：范围、分段、禁用时分秒、滚列、确认。 | TimeSelect 尚是业务可组合方案，不等价内置起止/步长；真实视觉与 IME 表现待验收。 |
 | Transfer | `transfer.rs`：双面板、过滤、移动/勾选、顺序、插槽、虚拟窗口。 | 缺默认勾选列表、Shift 批选；过滤继续由宿主谓词决定。 |
 | TreeSelect | `tree_select.rs`：层级选择、strict、懒加载、可过滤、窗口化。 | 缺上游 `cache-data` 契约及默认展开控制等；大量节点和禁用值组合仍需实测。 |

@@ -19,6 +19,7 @@ impl Global for Locale {}
 struct Messages {
     button: ButtonMessages,
     menu: MenuMessages,
+    switch: SwitchMessages,
     navigation: NavigationMessages,
     scrollbar: ScrollbarMessages,
     tag: TagMessages,
@@ -66,6 +67,13 @@ struct MenuMessages {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SwitchMessages {
+    on: String,
+    off: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NavigationMessages {
     breadcrumb: String,
     breadcrumb_current: String,
@@ -106,6 +114,13 @@ struct FilePickerMessages {
     videos: String,
     computer: String,
     loading: String,
+    new_folder: String,
+    folder_name: String,
+    create: String,
+    name_required: String,
+    name_invalid: String,
+    name_exists: String,
+    create_error: String,
 }
 
 #[derive(Deserialize)]
@@ -442,6 +457,10 @@ impl Messages {
             menu: MenuMessages {
                 more: "More".into(),
             },
+            switch: SwitchMessages {
+                on: "On".into(),
+                off: "Off".into(),
+            },
             tag: TagMessages {
                 close: "Close".into(),
             },
@@ -609,6 +628,13 @@ impl Messages {
                 videos: "Videos".into(),
                 computer: "Computer".into(),
                 loading: "Loading…".into(),
+                new_folder: "New folder".into(),
+                folder_name: "Folder name".into(),
+                create: "Create".into(),
+                name_required: "Enter a folder name".into(),
+                name_invalid: "Enter a valid folder name".into(),
+                name_exists: "A file or folder with this name already exists".into(),
+                create_error: "Cannot create this folder".into(),
             },
             avatar: AvatarMessages {
                 label: "Avatar".into(),
@@ -706,6 +732,14 @@ impl Locale {
     pub(crate) fn menu_more(self) -> &'static str {
         &self.messages().menu.more
     }
+
+    pub(crate) fn switch_on(self) -> &'static str {
+        &self.messages().switch.on
+    }
+
+    pub(crate) fn switch_off(self) -> &'static str {
+        &self.messages().switch.off
+    }
     pub(crate) fn breadcrumb_label(self) -> &'static str {
         &self.messages().navigation.breadcrumb
     }
@@ -798,6 +832,27 @@ impl Locale {
     }
     pub(crate) fn file_picker_loading(self) -> &'static str {
         &self.messages().file_picker.loading
+    }
+    pub(crate) fn file_picker_new_folder(self) -> &'static str {
+        &self.messages().file_picker.new_folder
+    }
+    pub(crate) fn file_picker_folder_name(self) -> &'static str {
+        &self.messages().file_picker.folder_name
+    }
+    pub(crate) fn file_picker_create(self) -> &'static str {
+        &self.messages().file_picker.create
+    }
+    pub(crate) fn file_picker_name_required(self) -> &'static str {
+        &self.messages().file_picker.name_required
+    }
+    pub(crate) fn file_picker_name_invalid(self) -> &'static str {
+        &self.messages().file_picker.name_invalid
+    }
+    pub(crate) fn file_picker_name_exists(self) -> &'static str {
+        &self.messages().file_picker.name_exists
+    }
+    pub(crate) fn file_picker_create_error(self) -> &'static str {
+        &self.messages().file_picker.create_error
     }
     pub(crate) fn avatar_label(self) -> &'static str {
         &self.messages().avatar.label
@@ -1172,6 +1227,54 @@ mod tests {
     fn both_built_in_locales_define_loading() {
         assert_eq!(Locale::default().button_loading(), "Loading");
         assert_eq!(Locale::SimplifiedChinese.button_loading(), "加载中");
+        assert_eq!(Locale::default().switch_on(), "On");
+        assert_eq!(Locale::SimplifiedChinese.switch_on(), "开");
+        assert_eq!(Locale::default().switch_off(), "Off");
+        assert_eq!(Locale::SimplifiedChinese.switch_off(), "关");
+        assert_eq!(Locale::default().file_picker_new_folder(), "New folder");
+        assert_eq!(
+            Locale::SimplifiedChinese.file_picker_new_folder(),
+            "新建目录"
+        );
+        assert_eq!(Locale::default().file_picker_folder_name(), "Folder name");
+        assert_eq!(
+            Locale::SimplifiedChinese.file_picker_folder_name(),
+            "目录名称"
+        );
+        assert_eq!(Locale::default().file_picker_create(), "Create");
+        assert_eq!(Locale::SimplifiedChinese.file_picker_create(), "创建");
+        assert_eq!(
+            Locale::default().file_picker_name_required(),
+            "Enter a folder name"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.file_picker_name_required(),
+            "请输入目录名称"
+        );
+        assert_eq!(
+            Locale::default().file_picker_name_invalid(),
+            "Enter a valid folder name"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.file_picker_name_invalid(),
+            "请输入有效的目录名称"
+        );
+        assert_eq!(
+            Locale::default().file_picker_name_exists(),
+            "A file or folder with this name already exists"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.file_picker_name_exists(),
+            "同名文件或目录已存在"
+        );
+        assert_eq!(
+            Locale::default().file_picker_create_error(),
+            "Cannot create this folder"
+        );
+        assert_eq!(
+            Locale::SimplifiedChinese.file_picker_create_error(),
+            "无法创建该目录"
+        );
         assert_eq!(Locale::default().tag_close(), "Close");
         assert_eq!(Locale::SimplifiedChinese.tag_close(), "关闭");
         assert_eq!(Locale::default().scrollbar_label(), "Scrollable area");
@@ -1577,6 +1680,33 @@ mod tests {
         assert_eq!(
             fallback.settings_list.reorder,
             embedded.settings_list.reorder
+        );
+        assert_eq!(fallback.switch.on, embedded.switch.on);
+        assert_eq!(fallback.switch.off, embedded.switch.off);
+        assert_eq!(
+            fallback.file_picker.new_folder,
+            embedded.file_picker.new_folder
+        );
+        assert_eq!(
+            fallback.file_picker.folder_name,
+            embedded.file_picker.folder_name
+        );
+        assert_eq!(fallback.file_picker.create, embedded.file_picker.create);
+        assert_eq!(
+            fallback.file_picker.name_required,
+            embedded.file_picker.name_required
+        );
+        assert_eq!(
+            fallback.file_picker.name_invalid,
+            embedded.file_picker.name_invalid
+        );
+        assert_eq!(
+            fallback.file_picker.name_exists,
+            embedded.file_picker.name_exists
+        );
+        assert_eq!(
+            fallback.file_picker.create_error,
+            embedded.file_picker.create_error
         );
         assert_eq!(fallback.scrollbar.label, embedded.scrollbar.label);
     }

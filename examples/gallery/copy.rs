@@ -417,6 +417,8 @@ copy_fields!(
     switch_values,
     switch_sizes,
     switch_text,
+    switch_label_position,
+    switch_on_off,
     switch_icons,
     switch_colors,
     switch_disabled,
